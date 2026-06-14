@@ -1,5 +1,5 @@
 {
-  "name": "rapia",
+  "name": "@rapia/bootstrap",
   "version": "0.1.0",
   "description": "SAP RAP and UI5 fullstack vibe coding bootstrap for BAS workspaces.",
   "type": "module",

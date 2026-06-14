@@ -5,6 +5,13 @@ RAPIA bootstraps a BAS workspace for SAP RAP backend development and UI5/Fiori f
 ## Quick Start
 
 ```bash
+npx @rapia/bootstrap init --agent all --profile public-cloud --download-vsp
+npx @rapia/bootstrap doctor
+```
+
+For local development from this repository:
+
+```bash
 node bin/rapia.js init --agent all --profile public-cloud --download-vsp
 node bin/rapia.js doctor
 ```
