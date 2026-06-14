@@ -22,7 +22,7 @@
     "url": "git+https://github.com/YimFun9/RAPIA.git"
   },
   "bin": {
-    "rapia": "./bin/rapia.js"
+    "rapia": "bin/rapia.js"
   },
   "files": [
     "bin/",
