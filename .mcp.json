@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "sap-adt": {
+      "command": ".sap-vibe/tools/vsp",
+      "env": {
+        "SAP_MODE": "focused",
+        "SAP_ALLOWED_PACKAGES": "Z*,Y*,$TMP"
+      }
+    }
+  }
+}

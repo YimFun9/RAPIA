@@ -1,0 +1,18 @@
+{
+  "name": "rapia",
+  "version": "0.1.0",
+  "description": "SAP RAP and UI5 fullstack vibe coding bootstrap for BAS workspaces.",
+  "type": "module",
+  "bin": {
+    "rapia": "./bin/rapia.js"
+  },
+  "scripts": {
+    "start": "node ./bin/rapia.js",
+    "doctor": "node ./bin/rapia.js doctor",
+    "init": "node ./bin/rapia.js init"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "MIT"
+}

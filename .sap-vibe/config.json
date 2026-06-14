@@ -1,0 +1,37 @@
+{
+  "name": "RAPIA",
+  "profile": "public-cloud",
+  "agents": [
+    "claude",
+    "codex",
+    "gemini"
+  ],
+  "mcpServers": {
+    "vsp": {
+      "enabled": true,
+      "command": ".sap-vibe/tools/vsp",
+      "mode": "focused"
+    },
+    "sapDocs": {
+      "enabled": true,
+      "command": "sap-docs-mcp"
+    },
+    "ui5": {
+      "enabled": true,
+      "command": "ui5-mcp"
+    }
+  },
+  "sap": {
+    "urlEnv": "SAP_URL",
+    "userEnv": "SAP_USER",
+    "passwordEnv": "SAP_PASSWORD",
+    "clientEnv": "SAP_CLIENT",
+    "auth": "env-password",
+    "allowedPackages": [
+      "Z*",
+      "Y*",
+      "$TMP"
+    ],
+    "profile": "public-cloud"
+  }
+}

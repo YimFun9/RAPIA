@@ -1,0 +1,7 @@
+[mcp_servers.sap-adt]
+command = ".sap-vibe/tools/vsp"
+enabled = true
+
+[mcp_servers.sap-adt.env]
+SAP_MODE = "focused"
+SAP_ALLOWED_PACKAGES = "Z*,Y*,$TMP"
