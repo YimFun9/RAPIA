@@ -1,0 +1,17 @@
+# Dependencies
+node_modules/
+
+# Generated RAPIA workspace files
+.sap-vibe/
+.mcp.json
+codex.toml
+.gemini/
+
+# Logs and local environment
+*.log
+.env
+.env.*
+
+# OS/editor
+.DS_Store
+Thumbs.db

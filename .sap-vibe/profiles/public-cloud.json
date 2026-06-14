@@ -1,9 +1,0 @@
-{
-  "name": "public-cloud",
-  "sapProfile": "SAP S/4HANA Cloud Public Edition / ABAP Cloud",
-  "cleanCore": true,
-  "releasedApisOnly": true,
-  "defaultProtocol": "OData V4",
-  "vspMode": "focused",
-  "allowedPackages": ["Z*", "Y*", "$TMP"]
-}
