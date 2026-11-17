@@ -1,0 +1,70 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { buildLaunch, EXPECT_ENABLED, TRANSPORT_CHOICE } from '../src/vsp-launch.mjs';
+
+const base = { id: '0a1b2c3d', name: 's', customer: '', env: 'dev', url: 'https://s.example.invalid', client: '080', sid: 'abc', language: 'ko', auth: 'saml', user: 'u@example.invalid', cookieFile: '', readOnly: false, extraArgs: [] };
+test('saml launch on a writable system: flags, env, and no password in args', () => {
+  const l = buildLaunch(base, { vspPath: '/x/vsp', secret: 'pw!', baseEnv: { PATH: '/bin', SAP_COOKIE_FILE: '/old', VSP_X: '1' } });
+  assert.equal(l.command, '/x/vsp'); assert.deepEqual(l.args.slice(0, 3), ['--mode', 'focused', '--saml-auth']);
+  assert.ok(l.args.includes('--allow-transportable-edits')); assert.equal(l.args.includes('--read-only'), false);
+  assert.equal(l.args[l.args.indexOf('--language') + 1], 'KO'); assert.equal(l.args[l.args.indexOf('--call-timeout') + 1], '600');
+  assert.equal(l.args.join(' ').includes('pw!'), false);
+  assert.equal(l.env.SAP_SAML_USER, 'u@example.invalid'); assert.equal(l.env.SAP_SAML_PASSWORD, 'pw!');
+  assert.equal(l.env.SAP_URL, 'https://s.example.invalid'); assert.equal(l.env.SAP_CLIENT, '080');
+  assert.equal(l.env.PATH, '/bin'); assert.equal('SAP_COOKIE_FILE' in l.env, false); assert.equal('VSP_X' in l.env, false);
+});
+test('transport choice is passed on writable systems when configured', { skip: !TRANSPORT_CHOICE }, () => {
+  const a = buildLaunch(base, { vspPath: 'v', secret: 'p', baseEnv: {} }).args; assert.equal(a[a.indexOf('--transport-choice') + 1], TRANSPORT_CHOICE);
+});
+test('expect flag uses upper-case SID and client when enabled', { skip: !EXPECT_ENABLED }, () => {
+  const a = buildLaunch(base, { vspPath: 'v', secret: 'p', baseEnv: {} }).args; assert.equal(a[a.indexOf('--expect') + 1], 'ABC.080');
+});
+test('read-only system and forceReadOnly both add --read-only and drop the write flags', () => {
+  for (const l of [buildLaunch({ ...base, readOnly: true }, { vspPath: 'v', secret: 'p', baseEnv: {} }), buildLaunch(base, { vspPath: 'v', secret: 'p', baseEnv: {}, forceReadOnly: true })]) {
+    assert.ok(l.args.includes('--read-only')); assert.equal(l.args.includes('--allow-transportable-edits'), false); assert.equal(l.args.includes('--transport-choice'), false);
+  }
+});
+test('extraArgs are appended last', () => {
+  const a = buildLaunch({ ...base, extraArgs: ['--allowed-packages', 'Z*', '--block-free-sql'] }, { vspPath: 'v', secret: 'p', baseEnv: {} }).args;
+  assert.deepEqual(a.slice(-3), ['--allowed-packages', 'Z*', '--block-free-sql']);
+});
+test('delete is always disallowed, exactly once, on writable, read-only and secondary launches', () => {
+  const ops = (l) => l.args.filter((x) => x === '--disallowed-ops').length === 1 ? l.args[l.args.indexOf('--disallowed-ops') + 1] : null;
+  assert.equal(ops(buildLaunch(base, { vspPath: 'v', secret: 'p', baseEnv: {} })), 'D');
+  assert.equal(ops(buildLaunch({ ...base, readOnly: true }, { vspPath: 'v', secret: 'p', baseEnv: {} })), 'D');
+  assert.equal(ops(buildLaunch(base, { vspPath: 'v', secret: 'p', baseEnv: {}, forceReadOnly: true })), 'D');
+});
+test('a user-supplied --disallowed-ops is merged with D and cannot remove it', () => {
+  const l = buildLaunch({ ...base, extraArgs: ['--disallowed-ops', 'CA', '--block-free-sql'] }, { vspPath: 'v', secret: 'p', baseEnv: {} });
+  assert.equal(l.args.filter((x) => x === '--disallowed-ops').length, 1); assert.equal(l.args[l.args.indexOf('--disallowed-ops') + 1], 'DCA');
+  assert.deepEqual(l.args.slice(-1), ['--block-free-sql']);
+});
+test('multiple, duplicate and trailing --disallowed-ops are merged; inputs are not mutated', () => {
+  const extraArgs = ['--disallowed-ops', 'CDA', '--x', '--disallowed-ops', 'AU', '--disallowed-ops'];
+  const sys = { ...base, extraArgs };
+  const l = buildLaunch(sys, { vspPath: 'v', secret: 'p', baseEnv: {} });
+  assert.equal(l.args.filter((x) => x === '--disallowed-ops').length, 1);
+  assert.equal(l.args[l.args.indexOf('--disallowed-ops') + 1], 'DCAU');
+  assert.deepEqual(l.args.slice(-1), ['--x']);
+  assert.deepEqual(extraArgs, ['--disallowed-ops', 'CDA', '--x', '--disallowed-ops', 'AU', '--disallowed-ops']);
+  assert.deepEqual(sys.extraArgs, extraArgs);
+});
+test('parent SAP_ and VSP_ variables are dropped case-insensitively', () => {
+  const l = buildLaunch(base, { vspPath: 'v', secret: 'p', baseEnv: { Sap_User: 'x', vsp_y: '1', PATH: '/bin' } });
+  assert.equal('Sap_User' in l.env, false); assert.equal('vsp_y' in l.env, false); assert.equal(l.env.PATH, '/bin');
+});
+test('basic uses SAP_USER and SAP_PASSWORD and no --saml-auth', () => {
+  const l = buildLaunch({ ...base, auth: 'basic' }, { vspPath: 'v', secret: 'p', baseEnv: {} });
+  assert.equal(l.env.SAP_USER, 'u@example.invalid'); assert.equal(l.env.SAP_PASSWORD, 'p'); assert.equal(l.args.includes('--saml-auth'), false);
+});
+test('cookie uses SAP_COOKIE_FILE and needs no secret', () => {
+  const f = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'r-')), 'c.txt'); fs.writeFileSync(f, '# Netscape HTTP Cookie File\n');
+  assert.equal(buildLaunch({ ...base, auth: 'cookie', user: '', cookieFile: f }, { vspPath: 'v', secret: null, baseEnv: {} }).env.SAP_COOKIE_FILE, f);
+});
+test('missing secret and missing cookie file are readable errors', () => {
+  assert.throws(() => buildLaunch(base, { vspPath: 'v', secret: null, baseEnv: {} }), /비번이 등록되지 않았습니다/);
+  assert.throws(() => buildLaunch({ ...base, auth: 'cookie', cookieFile: '/no/such.txt' }, { vspPath: 'v', secret: null, baseEnv: {} }), /\/no\/such\.txt/);
+});

@@ -1,0 +1,81 @@
+// How the vsp child process is launched for a registered SAP system.
+import fs from 'node:fs';
+import { getSetting } from './store.mjs';
+
+// Confirmed on the real system: --expect SID.client works with SAML and a wrong pin is refused before logon.
+export const EXPECT_ENABLED = true;
+// Check still pending: no keepalive option is passed until a value is confirmed.
+export const KEEPALIVE = '';
+// Check still pending: no transport-choice option is passed until a value is confirmed.
+export const TRANSPORT_CHOICE = '';
+// Confirmed read-only lookup used by the relay to verify a fresh connection.
+export const PROBE = { name: 'SearchObject', arguments: { query: 'CL_ABAP_TYPEDESCR', maxResults: 1 } };
+
+const OPT = '--disallowed-ops';
+
+/**
+ * Splits extraArgs into the remaining args and the merged disallowed-ops letters.
+ * D always comes first; other letters keep first-seen order without duplicates.
+ */
+function splitDisallowedOps(extraArgs) {
+  const rest = [];
+  const letters = ['D'];
+  for (let i = 0; i < extraArgs.length; i++) {
+    if (extraArgs[i] !== OPT) {
+      rest.push(extraArgs[i]);
+      continue;
+    }
+    if (i + 1 < extraArgs.length) {
+      for (const ch of String(extraArgs[i + 1])) if (!letters.includes(ch)) letters.push(ch);
+      i++; // the value belongs to the option
+    }
+  }
+  return { rest, value: letters.join('') };
+}
+
+/**
+ * @param {object} system registered system (read only)
+ * @param {{ vspPath: string, secret: string | null, baseEnv?: object, forceReadOnly?: boolean }} opts
+ * @returns {{ command: string, args: string[], env: object }}
+ */
+export function buildLaunch(system, opts) {
+  const { vspPath, secret, baseEnv = process.env, forceReadOnly = false } = opts;
+  const readOnly = Boolean(system.readOnly || forceReadOnly);
+
+  if ((system.auth === 'saml' || system.auth === 'basic') && secret == null) {
+    throw new Error('비번이 등록되지 않았습니다');
+  }
+  if (system.auth === 'cookie' && !fs.existsSync(system.cookieFile)) {
+    throw new Error(`쿠키 파일을 찾을 수 없습니다: ${system.cookieFile}`);
+  }
+
+  const args = ['--mode', 'focused'];
+  if (system.auth === 'saml') args.push('--saml-auth');
+  if (readOnly) args.push('--read-only');
+  else args.push('--allow-transportable-edits');
+  if (TRANSPORT_CHOICE && !readOnly) args.push('--transport-choice', TRANSPORT_CHOICE);
+  if (system.sid && EXPECT_ENABLED) args.push('--expect', `${String(system.sid).toUpperCase()}.${system.client}`);
+  if (system.language) args.push('--language', String(system.language).toUpperCase());
+  if (KEEPALIVE) args.push('--keepalive', KEEPALIVE);
+  args.push('--call-timeout', String(getSetting('callTimeoutSec')));
+  const { rest, value } = splitDisallowedOps(system.extraArgs || []);
+  args.push(OPT, value, ...rest);
+
+  const env = {};
+  for (const [k, v] of Object.entries(baseEnv)) {
+    if (!/^(SAP_|VSP_)/i.test(k)) env[k] = v;
+  }
+  env.SAP_URL = system.url;
+  env.SAP_CLIENT = system.client;
+  if (system.auth === 'saml') {
+    env.SAP_SAML_USER = system.user;
+    env.SAP_SAML_PASSWORD = secret;
+  } else if (system.auth === 'basic') {
+    env.SAP_USER = system.user;
+    env.SAP_PASSWORD = secret;
+  } else if (system.auth === 'cookie') {
+    env.SAP_COOKIE_FILE = system.cookieFile;
+  }
+
+  return { command: vspPath, args, env };
+}
