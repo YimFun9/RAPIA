@@ -1,0 +1,177 @@
+import crypto from 'node:crypto';
+import { dataPath } from './paths.mjs';
+import { readJson, writeJsonAtomic } from './store.mjs';
+
+/** Fields that can only be changed from the terminal (or by import). */
+export const PROTECTED_FIELDS = ['readOnly', 'auth', 'cookieFile', 'extraArgs'];
+
+const STRING_FIELDS = ['customer', 'url', 'client', 'sid', 'language', 'user', 'cookieFile'];
+const ENVS = ['dev', 'qa', 'prd'];
+const AUTHS = ['saml', 'basic', 'cookie'];
+
+// extraArgs elements starting with one of these change address, account, auth, mode or read-only.
+const FORBIDDEN_ARG_PREFIXES = [
+  '--url', '--service', '--client', '--user', '-u', '--password', '--pass', '-p',
+  '--saml-', '--cookie-', '--sso', '--browser-auth', '--credential-cmd',
+  '--transport-cmd', '--transport-arg', '--mode', '--read-only', '--insecure',
+  '--system', '-s', '--expect', '--language', '--allowed-ops',
+  '--enable-transports', '--allow-transportable-edits', '--transport-choice',
+];
+
+function file() {
+  return dataPath('systems.json');
+}
+
+function load() {
+  const data = readJson(file(), { systems: [] });
+  return Array.isArray(data.systems) ? data.systems : [];
+}
+
+function save(systems) {
+  writeJsonAtomic(file(), { systems });
+}
+
+function nameKey(name) {
+  return String(name ?? '').trim().toLowerCase();
+}
+
+export function listSystems() {
+  return load();
+}
+
+export function findSystem(ref) {
+  const text = String(ref ?? '').trim();
+  const systems = load();
+  if (/^\d+$/.test(text)) {
+    const n = Number(text);
+    return n >= 1 ? systems[n - 1] ?? null : null;
+  }
+  const key = nameKey(text);
+  return systems.find((s) => nameKey(s.name) === key) ?? null;
+}
+
+function normalizeField(key, value) {
+  if (key === 'name') return String(value ?? '').trim();
+  if (key === 'readOnly') return value === true;
+  if (key === 'extraArgs') return Array.isArray(value) ? [...value] : value;
+  if (key === 'env' || key === 'auth') return value;
+  let text = String(value ?? '').trim();
+  if (key === 'url') text = text.replace(/\/+$/, '');
+  return text;
+}
+
+function sameValue(a, b) {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+export function upsertSystem(input, opts = {}) {
+  const allowProtected = opts.allowProtected === true;
+  const systems = load();
+  const key = nameKey(input.name);
+  const index = systems.findIndex((s) => nameKey(s.name) === key);
+  const created = index < 0;
+
+  const given = {};
+  for (const k of ['env', 'name', ...STRING_FIELDS, 'readOnly', 'extraArgs']) {
+    if (input[k] !== undefined) given[k] = normalizeField(k, input[k]);
+  }
+  if (input.auth !== undefined) given.auth = input.auth;
+
+  let system;
+  const changed = [];
+  if (created) {
+    const env = given.env ?? 'dev';
+    system = {
+      id: crypto.randomBytes(4).toString('hex'),
+      name: given.name ?? '',
+      customer: given.customer ?? '',
+      env,
+      url: given.url ?? '',
+      client: given.client ?? '',
+      sid: given.sid ?? '',
+      language: given.language ?? '',
+      auth: given.auth ?? 'saml',
+      user: given.user ?? '',
+      cookieFile: given.cookieFile ?? '',
+      readOnly: allowProtected && typeof given.readOnly === 'boolean' ? given.readOnly : env !== 'dev',
+      extraArgs: allowProtected && given.extraArgs !== undefined ? given.extraArgs : [],
+    };
+  } else {
+    system = { ...systems[index] };
+    for (const [k, v] of Object.entries(given)) {
+      if (k === 'name') continue; // keep the stored spelling of the name
+      if (!allowProtected && PROTECTED_FIELDS.includes(k)) continue;
+      if (!sameValue(system[k], v)) {
+        system[k] = v;
+        changed.push(k);
+      }
+    }
+  }
+
+  const problems = validateSystem(system);
+  if (problems.length > 0) throw new Error(problems.join('\n'));
+
+  if (created) systems.push(system);
+  else systems[index] = system;
+  save(systems);
+  return { system, created, changed };
+}
+
+export function removeSystem(ref) {
+  const target = findSystem(ref);
+  if (!target) return null;
+  save(load().filter((s) => s.id !== target.id));
+  return target;
+}
+
+export function validateSystem(s) {
+  const problems = [];
+  if (!s.name || !String(s.name).trim()) problems.push('이름이 비어 있습니다.');
+  if (!/^https:\/\/\S+$/.test(s.url ?? '')) problems.push('주소는 https:// 로 시작해야 합니다.');
+  if (!/^\d{3}$/.test(s.client ?? '')) problems.push('클라이언트는 숫자 3자리여야 합니다.');
+  if (!ENVS.includes(s.env)) problems.push('환경은 dev, qa, prd 중 하나여야 합니다.');
+  if (!AUTHS.includes(s.auth)) problems.push('인증 방식은 saml, basic, cookie 중 하나여야 합니다.');
+  if ((s.auth === 'saml' || s.auth === 'basic') && !s.user) problems.push('이 인증 방식에는 사용자가 필요합니다.');
+  if (s.auth === 'cookie' && !s.cookieFile) problems.push('쿠키 인증에는 쿠키 파일이 필요합니다.');
+  if (s.sid && !/^[A-Za-z0-9]{3}$/.test(s.sid)) problems.push('SID는 비우거나 영숫자 3자여야 합니다.');
+  if (s.language && !/^[A-Za-z]{2}$/.test(s.language)) problems.push('언어는 비우거나 영문 2자여야 합니다.');
+  const args = s.extraArgs ?? [];
+  if (!Array.isArray(args) || args.some((a) => typeof a !== 'string')) {
+    problems.push('추가 옵션은 문자열 목록이어야 합니다.');
+  } else {
+    const bad = args.filter((a) => FORBIDDEN_ARG_PREFIXES.some((p) => a.startsWith(p)));
+    if (bad.length > 0) problems.push(`추가 옵션에 허용되지 않는 값이 있습니다: ${bad.join(' ')}`);
+  }
+  return problems;
+}
+
+export function maskUser(user) {
+  const text = String(user ?? '');
+  const at = text.indexOf('@');
+  const local = at >= 0 ? text.slice(0, at) : text;
+  const head = local.length <= 4 ? local.slice(0, 1) : local.slice(0, 4);
+  return `${head}***${at >= 0 ? '@…' : ''}`;
+}
+
+export function describeSystem(s) {
+  const who = s.auth === 'cookie' ? '쿠키' : maskUser(s.user);
+  return [s.name, who, s.readOnly ? '읽기 전용' : null].filter(Boolean).join('  ');
+}
+
+export function exportSystems() {
+  return { rapiaExport: 1, systems: load().map(({ id, ...rest }) => rest) };
+}
+
+export function importSystems(data) {
+  if (!data || data.rapiaExport !== 1 || !Array.isArray(data.systems)) {
+    throw new Error('RAPIA 내보내기 파일이 아닙니다.');
+  }
+  const added = [];
+  const updated = [];
+  for (const item of data.systems) {
+    const { id, ...rest } = item;
+    const r = upsertSystem(rest, { allowProtected: true });
+    (r.created ? added : updated).push(r.system.name);
+  }
+  return { added, updated };
+}
