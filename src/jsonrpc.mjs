@@ -31,15 +31,26 @@ export function createLineReader(onMessage, onBadLine) {
     push(chunk) {
       let start = 0;
       let idx;
+      let failed = false;
+      let firstError;
       // Scan only the new chunk, so a huge line is not re-scanned per push.
       while ((idx = chunk.indexOf(LF, start)) !== -1) {
         pending.push(chunk.subarray(start, idx));
         const lineBuf = pending.length === 1 ? pending[0] : Buffer.concat(pending);
         pending = [];
-        emit(lineBuf);
         start = idx + 1;
+        // Framing state is already advanced; a throwing callback must not corrupt it.
+        try {
+          emit(lineBuf);
+        } catch (err) {
+          if (!failed) {
+            failed = true;
+            firstError = err;
+          }
+        }
       }
       if (start < chunk.length) pending.push(chunk.subarray(start));
+      if (failed) throw firstError;
     },
   };
 }

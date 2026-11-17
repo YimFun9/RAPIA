@@ -52,3 +52,25 @@ test('writeMessage writes one JSON line', () => {
   writeMessage(out, { id: 1, t: '한글' });
   assert.equal(out.read().toString('utf8'), '{"id":1,"t":"한글"}\n');
 });
+
+test('a throwing handler does not drop later lines in the same chunk; push rethrows', () => {
+  const got = [];
+  const boom = new Error('boom');
+  const r = createLineReader((m) => {
+    if (m.id === 1) throw boom;
+    got.push(m);
+  });
+  assert.throws(() => r.push(Buffer.from('{"id":1}\n{"id":2}\n')), (e) => e === boom);
+  assert.deepEqual(got, [{ id: 2 }]);
+});
+
+test('after a throw, a trailing partial line is completed by the next push', () => {
+  const got = [];
+  const r = createLineReader((m) => {
+    if (m.id === 1) throw new Error('boom');
+    got.push(m);
+  });
+  assert.throws(() => r.push(Buffer.from('{"id":1}\n{"id":2,"t":')), /boom/);
+  r.push(Buffer.from('"x"}\n'));
+  assert.deepEqual(got, [{ id: 2, t: 'x' }]);
+});
