@@ -11,8 +11,8 @@ const WRITE_PREFIXES = [
   'Lock', 'Unlock', 'SetTextElements', 'Install', 'CallRFC', 'RunReport', 'Execute',
 ];
 
-/** Tools starting with Delete that do not delete SAP objects. */
-export const DELETE_EXCEPTIONS = ['DeleteBreakpoint'];
+/** Tools starting with Delete that do not delete SAP objects (matched case-insensitively). */
+export const DELETE_EXCEPTIONS = Object.freeze(['DeleteBreakpoint']);
 
 const pad = (n) => String(n).padStart(2, '0');
 
@@ -25,27 +25,39 @@ function dayNumber(y, m, d) {
   return Math.round(Date.UTC(y, m, d) / 86400000);
 }
 
+/** Fails closed: a non-string name counts as a write tool. */
 export function isWriteTool(name) {
-  if (typeof name !== 'string') return false;
-  return name === 'SAP' || WRITE_PREFIXES.some((p) => name.startsWith(p));
+  if (typeof name !== 'string') return true;
+  const n = name.toLowerCase();
+  return n === 'sap' || WRITE_PREFIXES.some((p) => n.startsWith(p.toLowerCase()));
 }
 
+/** Fails closed: a non-string name counts as a delete tool. */
 export function isDeleteTool(name) {
-  return typeof name === 'string' && name.startsWith('Delete') && !DELETE_EXCEPTIONS.includes(name);
+  if (typeof name !== 'string') return true;
+  const n = name.toLowerCase();
+  return n.startsWith('delete') && !DELETE_EXCEPTIONS.some((x) => x.toLowerCase() === n);
 }
 
-export function objectOf(toolArgs) {
+/** Target of a tool call. The query key is used only for Search* tools. */
+export function objectOf(toolArgs, tool) {
   if (!toolArgs || typeof toolArgs !== 'object') return '';
+  const isSearch = typeof tool === 'string' && tool.toLowerCase().startsWith('search');
   for (const k of OBJECT_KEYS) {
-    if (typeof toolArgs[k] === 'string') return toolArgs[k].slice(0, 200);
+    if (k === 'query' && !isSearch) continue;
+    if (typeof toolArgs[k] === 'string' && toolArgs[k] !== '') return toolArgs[k].slice(0, 200);
   }
   return '';
 }
 
 /** Delete log files older than keepDays (by local date in the file name). Returns the count deleted. */
-export function pruneLogs(keepDays = getSetting('logKeepDays'), now = () => new Date()) {
+export function pruneLogs(keepDays, now = () => new Date()) {
   let deleted = 0;
   try {
+    if (keepDays === undefined) {
+      try { keepDays = getSetting('logKeepDays'); } catch { keepDays = 14; }
+    }
+    if (typeof keepDays !== 'number' || !Number.isFinite(keepDays)) keepDays = 14;
     const n = now();
     const today = dayNumber(n.getFullYear(), n.getMonth(), n.getDate());
     for (const f of fs.readdirSync(dataPath('logs'))) {
@@ -86,16 +98,20 @@ export function createLogger(opts = {}) {
     event(type, fields = {}) {
       try {
         const d = now();
-        let line = JSON.stringify({ ts: d.toISOString(), session, type, ...fields });
-        let list = [];
-        try { list = secrets() || []; } catch { /* scrub what we can */ }
-        line = scrub(line, list);
+        const base = { ts: d.toISOString(), session, type };
+        let line;
+        try {
+          const list = secrets() || [];
+          line = scrub(JSON.stringify({ ...fields, ...base }), list);
+        } catch {
+          line = JSON.stringify({ ...base, scrubFailed: true });
+        }
         fs.mkdirSync(dataPath('logs'), { recursive: true });
         fs.appendFileSync(dataPath('logs', localDate(d) + '.log'), line + '\n');
       } catch { /* logging must never break the caller */ }
     },
   };
-  pruneLogs(undefined, now);
+  try { pruneLogs(undefined, now); } catch { /* never throw */ }
   return logger;
 }
 
@@ -111,7 +127,7 @@ export function readEvents(filter = {}) {
       if (!raw.trim()) continue;
       let e;
       try { e = JSON.parse(raw); } catch { continue; }
-      if (!e || typeof e !== 'object') continue;
+      if (!e || typeof e !== 'object' || Array.isArray(e)) continue;
       if (filter.since && !(new Date(e.ts) >= filter.since)) continue;
       if (filter.session && e.session !== filter.session) continue;
       if (filter.system && e.system !== filter.system) continue;
@@ -123,24 +139,57 @@ export function readEvents(filter = {}) {
   return limit > 0 ? out.slice(-limit) : out;
 }
 
+const secs = (ms) => (ms / 1000).toFixed(1) + '초';
+
 function summary(e) {
-  const parts = [];
-  if (e.type === 'tool_call') {
-    if (e.tool) parts.push(e.tool);
-    if (e.object) parts.push(e.object);
-    if (e.write === true) parts.push('쓰기');
-    if (e.ok === false) parts.push('실패');
-    if (typeof e.ms === 'number') parts.push((e.ms / 1000).toFixed(1) + '초');
-    return parts.join(' ');
+  const p = [];
+  switch (e.type) {
+    case 'tool_call':
+      if (e.tool) p.push(e.tool);
+      if (e.object) p.push(e.object);
+      if (e.write === true) p.push('쓰기');
+      if (e.secondary) p.push('보조');
+      if (e.blocked !== undefined) p.push('차단');
+      if (e.ok === false) p.push('실패');
+      if (typeof e.ms === 'number') p.push(secs(e.ms));
+      return p.join(' ');
+    case 'connect':
+      if (e.auth) p.push(String(e.auth));
+      if (e.readOnly) p.push('읽기 전용');
+      if (e.secondary) p.push('보조');
+      if (typeof e.ms === 'number') p.push(secs(e.ms));
+      return p.join(' ');
+    case 'disconnect':
+      return e.secondary ? '보조' : '';
+    case 'session_start':
+    case 'session_end':
+      if (e.rapiaVersion) p.push('rapia ' + e.rapiaVersion);
+      if (e.vspVersion) p.push('vsp ' + e.vspVersion);
+      return p.join(' ');
+    case 'auth_blocked':
+      return e.failures !== undefined ? `연속 실패 ${e.failures}회` : '';
+    case 'expired':
+      if (e.recovered === true) p.push('재로그인 성공');
+      else if (e.retried === true) p.push('재로그인 실패');
+      else if (e.retried === false) p.push('재시도 안 함');
+      return p.join(' ');
+    case 'connect_failed':
+      if (e.reason) p.push(String(e.reason));
+      if (e.authFailure === true) p.push('로그인 실패');
+      return p.join(' ');
+    case 'timeout':
+      if (e.tool) p.push(e.tool);
+      if (typeof e.sec === 'number') p.push(`${e.sec}초 초과`);
+      return p.join(' ');
+    default:
+      if (e.tool) p.push(e.tool);
+      if (e.reason) p.push(String(e.reason));
+      if (e.from || e.to) p.push(`${e.from ?? ''}->${e.to ?? ''}`);
+      if (Array.isArray(e.changed) && e.changed.length) p.push(e.changed.join(','));
+      if (e.code !== undefined && e.code !== null) p.push('code=' + e.code);
+      if (e.ok === false) p.push('실패');
+      return p.join(' ');
   }
-  if (e.tool) parts.push(e.tool);
-  if (e.reason) parts.push(String(e.reason));
-  if (e.from || e.to) parts.push(`${e.from ?? ''}->${e.to ?? ''}`);
-  if (Array.isArray(e.changed) && e.changed.length) parts.push(e.changed.join(','));
-  if (e.code !== undefined && e.code !== null) parts.push('code=' + e.code);
-  if (typeof e.sec === 'number') parts.push(e.sec + '초');
-  if (e.ok === false) parts.push('실패');
-  return parts.join(' ');
 }
 
 export function formatEvent(e) {
