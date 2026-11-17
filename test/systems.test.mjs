@@ -31,16 +31,54 @@ test('upsert by same name (case and spaces ignored) updates in place, keeps id, 
   assert.equal(b.created, false); assert.equal(b.system.id, a.system.id); assert.deepEqual(b.changed, ['user']); assert.equal(listSystems().length, 1);
 });
 test('protected fields cannot be changed on update without allowProtected', () => {
-  assert.deepEqual(PROTECTED_FIELDS, ['readOnly', 'auth', 'cookieFile', 'extraArgs']);
+  assert.deepEqual(PROTECTED_FIELDS, ['url', 'readOnly', 'auth', 'cookieFile', 'extraArgs']);
   upsertSystem({ name: 'p', env: 'prd', url: 'https://p.example.invalid', client: '100', user: 'u' });
   const r = upsertSystem({ name: 'p', readOnly: false, auth: 'basic', extraArgs: ['--block-free-sql'] });
   assert.equal(r.system.readOnly, true); assert.equal(r.system.auth, 'saml'); assert.deepEqual(r.system.extraArgs, []);
   assert.equal(upsertSystem({ name: 'p', readOnly: false }, { allowProtected: true }).system.readOnly, false);
 });
-test('create accepts auth and cookieFile but ignores readOnly and extraArgs', () => {
-  const r = upsertSystem({ name: 'c', url: 'https://c.example.invalid', client: '100', auth: 'cookie', cookieFile: '/tmp/c.txt', env: 'qa', readOnly: false, extraArgs: ['--block-free-sql'] });
-  assert.equal(r.system.auth, 'cookie'); assert.equal(r.system.cookieFile, '/tmp/c.txt');
-  assert.equal(r.system.readOnly, true); assert.deepEqual(r.system.extraArgs, []);
+test('create ignores readOnly, extraArgs, cookieFile; cookie create needs allowProtected', () => {
+  const input = { name: 'c', url: 'https://c.example.invalid', client: '100', auth: 'cookie', cookieFile: '/tmp/c.txt', env: 'qa' };
+  assert.throws(() => upsertSystem(input), /쿠키 방식 시스템은 터미널에서만 등록할 수 있습니다/);
+  assert.equal(listSystems().length, 0);
+  const r = upsertSystem(input, { allowProtected: true });
+  assert.equal(r.system.auth, 'cookie'); assert.equal(r.system.cookieFile, '/tmp/c.txt'); assert.equal(r.system.readOnly, true);
+  const d = upsertSystem({ name: 'd', url: 'https://d.example.invalid', client: '100', user: 'u', cookieFile: '/x', readOnly: false, extraArgs: ['--block-free-sql'] });
+  assert.equal(d.system.cookieFile, ''); assert.equal(d.system.readOnly, false); assert.deepEqual(d.system.extraArgs, []);
+});
+test('url is protected on update; allowProtected changes it and reports it', () => {
+  upsertSystem({ name: 'u', url: 'https://u.example.invalid', client: '100', user: 'u' });
+  const a = upsertSystem({ name: 'u', url: 'https://evil.example.invalid' });
+  assert.equal(a.system.url, 'https://u.example.invalid'); assert.deepEqual(a.changed, []);
+  const b = upsertSystem({ name: 'u', url: 'https://new.example.invalid/' }, { allowProtected: true });
+  assert.equal(b.system.url, 'https://new.example.invalid'); assert.deepEqual(b.changed, ['url']);
+});
+test('url with userinfo is rejected', () => {
+  const base = { id: 'x', name: 'n', customer: '', env: 'dev', client: '100', sid: '', language: '', auth: 'saml', user: 'u', cookieFile: '', readOnly: false, extraArgs: [] };
+  assert.equal(validateSystem({ ...base, url: 'https://me:pw@h.example.invalid' }).length, 1);
+  assert.equal(validateSystem({ ...base, url: 'https://h.example.invalid/a@b' }).length, 0);
+});
+test('non-boolean readOnly and null extraArgs are invalid; import stores nothing', () => {
+  for (const bad of ['true', 1, null]) {
+    const data = { rapiaExport: 1, systems: [{ name: 'ro', url: 'https://r.example.invalid', client: '100', user: 'u', readOnly: bad }] };
+    assert.throws(() => importSystems(data), /^Error: ro: /, String(bad));
+    assert.equal(listSystems().length, 0);
+  }
+  const base = { id: 'x', name: 'n', customer: '', env: 'dev', url: 'https://n.example.invalid', client: '100', sid: '', language: '', auth: 'saml', user: 'u', cookieFile: '', readOnly: false };
+  assert.equal(validateSystem({ ...base, extraArgs: null }).length, 1);
+});
+test('stray keys in systems.json are dropped on any save', () => {
+  upsertSystem({ name: 'a', url: 'https://a.example.invalid', client: '100', user: 'u' });
+  const f = dataPath('systems.json');
+  const j = JSON.parse(fs.readFileSync(f, 'utf8')); j.systems[0].password = 'hunter2'; fs.writeFileSync(f, JSON.stringify(j));
+  upsertSystem({ name: 'b', url: 'https://b.example.invalid', client: '100', user: 'u' });
+  assert.equal(fs.readFileSync(f, 'utf8').includes('hunter2'), false);
+});
+test('import is atomic and the error names the failing item', () => {
+  const ok = { name: 'ok', url: 'https://o.example.invalid', client: '100', user: 'u' };
+  assert.throws(() => importSystems({ rapiaExport: 1, systems: [ok, { name: 'broken', url: 'http://x', client: '100', user: 'u' }] }), /^Error: broken: /);
+  assert.equal(listSystems().length, 0);
+  assert.throws(() => importSystems({ rapiaExport: 1, systems: [ok, { url: 'http://x' }] }), /^Error: #2: /);
 });
 test('findSystem by number and by name; out of range is null', () => {
   upsertSystem({ name: '가나 (dev)', url: 'https://g.example.invalid', client: '080', user: 'u' });

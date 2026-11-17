@@ -3,9 +3,10 @@ import { dataPath } from './paths.mjs';
 import { readJson, writeJsonAtomic } from './store.mjs';
 
 /** Fields that can only be changed from the terminal (or by import). */
-export const PROTECTED_FIELDS = ['readOnly', 'auth', 'cookieFile', 'extraArgs'];
+export const PROTECTED_FIELDS = ['url', 'readOnly', 'auth', 'cookieFile', 'extraArgs'];
 
 const STRING_FIELDS = ['customer', 'url', 'client', 'sid', 'language', 'user', 'cookieFile'];
+const SYSTEM_KEYS = ['id', 'name', 'customer', 'env', 'url', 'client', 'sid', 'language', 'auth', 'user', 'cookieFile', 'readOnly', 'extraArgs'];
 const ENVS = ['dev', 'qa', 'prd'];
 const AUTHS = ['saml', 'basic', 'cookie'];
 
@@ -28,7 +29,10 @@ function load() {
 }
 
 function save(systems) {
-  writeJsonAtomic(file(), { systems });
+  // Rebuild from known keys so stray keys (for example a hand-added password) never survive a save.
+  const clean = systems.map((sys) =>
+    Object.fromEntries(SYSTEM_KEYS.filter((k) => sys[k] !== undefined).map((k) => [k, sys[k]])));
+  writeJsonAtomic(file(), { systems: clean });
 }
 
 function nameKey(name) {
@@ -52,9 +56,9 @@ export function findSystem(ref) {
 
 function normalizeField(key, value) {
   if (key === 'name') return String(value ?? '').trim();
-  if (key === 'readOnly') return value === true;
+  // readOnly, env and auth are kept as given so validateSystem can reject bad values.
+  if (key === 'readOnly' || key === 'env' || key === 'auth') return value;
   if (key === 'extraArgs') return Array.isArray(value) ? [...value] : value;
-  if (key === 'env' || key === 'auth') return value;
   let text = String(value ?? '').trim();
   if (key === 'url') text = text.replace(/\/+$/, '');
   return text;
@@ -64,22 +68,24 @@ function sameValue(a, b) {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
-export function upsertSystem(input, opts = {}) {
+/** Apply one upsert to the in-memory list. Validates; does not save. */
+function applyUpsert(systems, input, opts) {
   const allowProtected = opts.allowProtected === true;
-  const systems = load();
   const key = nameKey(input.name);
   const index = systems.findIndex((s) => nameKey(s.name) === key);
   const created = index < 0;
 
   const given = {};
-  for (const k of ['env', 'name', ...STRING_FIELDS, 'readOnly', 'extraArgs']) {
+  for (const k of ['env', 'name', 'auth', ...STRING_FIELDS, 'readOnly', 'extraArgs']) {
     if (input[k] !== undefined) given[k] = normalizeField(k, input[k]);
   }
-  if (input.auth !== undefined) given.auth = input.auth;
 
   let system;
   const changed = [];
   if (created) {
+    if (!allowProtected && given.auth === 'cookie') {
+      throw new Error('쿠키 방식 시스템은 터미널에서만 등록할 수 있습니다');
+    }
     const env = given.env ?? 'dev';
     system = {
       id: crypto.randomBytes(4).toString('hex'),
@@ -92,8 +98,8 @@ export function upsertSystem(input, opts = {}) {
       language: given.language ?? '',
       auth: given.auth ?? 'saml',
       user: given.user ?? '',
-      cookieFile: given.cookieFile ?? '',
-      readOnly: allowProtected && typeof given.readOnly === 'boolean' ? given.readOnly : env !== 'dev',
+      cookieFile: allowProtected ? given.cookieFile ?? '' : '',
+      readOnly: allowProtected && given.readOnly !== undefined ? given.readOnly : env !== 'dev',
       extraArgs: allowProtected && given.extraArgs !== undefined ? given.extraArgs : [],
     };
   } else {
@@ -113,8 +119,14 @@ export function upsertSystem(input, opts = {}) {
 
   if (created) systems.push(system);
   else systems[index] = system;
-  save(systems);
   return { system, created, changed };
+}
+
+export function upsertSystem(input, opts = {}) {
+  const systems = load();
+  const result = applyUpsert(systems, input, opts);
+  save(systems);
+  return result;
 }
 
 export function removeSystem(ref) {
@@ -128,6 +140,7 @@ export function validateSystem(s) {
   const problems = [];
   if (!s.name || !String(s.name).trim()) problems.push('이름이 비어 있습니다.');
   if (!/^https:\/\/\S+$/.test(s.url ?? '')) problems.push('주소는 https:// 로 시작해야 합니다.');
+  else if (/^https:\/\/[^/?#]*@/.test(s.url)) problems.push('주소에 계정 정보를 넣을 수 없습니다');
   if (!/^\d{3}$/.test(s.client ?? '')) problems.push('클라이언트는 숫자 3자리여야 합니다.');
   if (!ENVS.includes(s.env)) problems.push('환경은 dev, qa, prd 중 하나여야 합니다.');
   if (!AUTHS.includes(s.auth)) problems.push('인증 방식은 saml, basic, cookie 중 하나여야 합니다.');
@@ -135,7 +148,8 @@ export function validateSystem(s) {
   if (s.auth === 'cookie' && !s.cookieFile) problems.push('쿠키 인증에는 쿠키 파일이 필요합니다.');
   if (s.sid && !/^[A-Za-z0-9]{3}$/.test(s.sid)) problems.push('SID는 비우거나 영숫자 3자여야 합니다.');
   if (s.language && !/^[A-Za-z]{2}$/.test(s.language)) problems.push('언어는 비우거나 영문 2자여야 합니다.');
-  const args = s.extraArgs ?? [];
+  if (typeof s.readOnly !== 'boolean') problems.push('읽기 전용은 true 또는 false여야 합니다');
+  const args = s.extraArgs === undefined ? [] : s.extraArgs;
   if (!Array.isArray(args) || args.some((a) => typeof a !== 'string')) {
     problems.push('추가 옵션은 문자열 목록이어야 합니다.');
   } else {
@@ -162,16 +176,26 @@ export function exportSystems() {
   return { rapiaExport: 1, systems: load().map(({ id, ...rest }) => rest) };
 }
 
+/** All-or-nothing: every item is applied in memory, saved once at the end. */
 export function importSystems(data) {
   if (!data || data.rapiaExport !== 1 || !Array.isArray(data.systems)) {
     throw new Error('RAPIA 내보내기 파일이 아닙니다.');
   }
+  const systems = load();
   const added = [];
   const updated = [];
-  for (const item of data.systems) {
-    const { id, ...rest } = item;
-    const r = upsertSystem(rest, { allowProtected: true });
-    (r.created ? added : updated).push(r.system.name);
-  }
+  data.systems.forEach((item, i) => {
+    const isObj = item && typeof item === 'object';
+    const label = isObj && String(item.name ?? '').trim() ? String(item.name).trim() : `#${i + 1}`;
+    try {
+      if (!isObj) throw new Error('항목 형식이 올바르지 않습니다.');
+      const { id, ...rest } = item;
+      const r = applyUpsert(systems, rest, { allowProtected: true });
+      (r.created ? added : updated).push(r.system.name);
+    } catch (e) {
+      throw new Error(`${label}: ${e.message}`);
+    }
+  });
+  save(systems);
   return { added, updated };
 }
