@@ -2,9 +2,10 @@ import fs from 'node:fs';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { dataPath } from './paths.mjs';
-import { clearAuthFailures } from './authguard.mjs';
+import os from 'node:os';
+import path from 'node:path';
+import { clearAuthFailures, checkId } from './authguard.mjs';
 
-const ID_RE = /^[0-9a-f]{8}$/;
 const PS_COMMON = "$ErrorActionPreference='Stop';Add-Type -AssemblyName System.Security;" +
   '$b=[Convert]::FromBase64String([Console]::In.ReadToEnd().Trim());';
 const PS_PROTECT = PS_COMMON +
@@ -13,10 +14,6 @@ const PS_PROTECT = PS_COMMON +
 const PS_UNPROTECT = PS_COMMON +
   '$r=[Security.Cryptography.ProtectedData]::Unprotect($b,$null,[Security.Cryptography.DataProtectionScope]::CurrentUser);' +
   '[Console]::Out.Write([Convert]::ToBase64String($r))';
-
-function checkId(id) {
-  if (typeof id !== 'string' || !ID_RE.test(id)) throw new Error('시스템 ID 형식이 올바르지 않습니다.');
-}
 
 export function secretBackend() {
   return process.platform === 'win32' ? 'dpapi' : 'file';
@@ -28,7 +25,11 @@ function secretFile(id) {
 
 /** Run a DPAPI script. Data goes through stdin only; the script text holds no secret. */
 function runPs(script, inputB64, failMsg) {
-  const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
+  // Absolute path and a neutral cwd: a bare name could resolve to a planted file in the working folder.
+  const exe = path.join(process.env.SystemRoot || 'C:\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  if (!fs.existsSync(exe)) throw new Error(failMsg);
+  const r = spawnSync(exe, ['-NoProfile', '-NonInteractive', '-Command', script], {
+    cwd: os.tmpdir(),
     input: inputB64,
     encoding: 'utf8',
     windowsHide: true,
@@ -51,7 +52,7 @@ function writeFileAtomic(file, text, mode) {
 
 export function setSecret(id, value) {
   checkId(id);
-  if (typeof value !== 'string') throw new Error('비밀번호 값이 올바르지 않습니다.');
+  if (typeof value !== 'string' || value === '') throw new Error('비밀번호 값이 올바르지 않습니다.');
   const dir = dataPath('secrets');
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   if (secretBackend() === 'dpapi') {

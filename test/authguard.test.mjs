@@ -57,3 +57,13 @@ test('isNetworkError', () => {
   assert.equal(isNetworkError('x509: certificate signed by unknown authority'), true);
   assert.equal(isNetworkError('SAML login failed: invalid credentials'), false);
 });
+
+test('corrupt state: clear recovers, record and isBlocked fail closed', () => {
+  fs.mkdirSync(dataPath('state'), { recursive: true });
+  const f = dataPath('state', 'auth-fail.json');
+  fs.writeFileSync(f, '{not json');
+  assert.throws(() => isAuthBlocked('0a1b2c3d'));
+  assert.throws(() => recordAuthFailure('0a1b2c3d'));
+  clearAuthFailures('0a1b2c3d');
+  assert.deepEqual(readJson(f, null), {});
+});

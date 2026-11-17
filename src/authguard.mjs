@@ -6,7 +6,7 @@ export const MAX_AUTH_FAILURES = 2;
 const ID_RE = /^[0-9a-f]{8}$/;
 const NETWORK_RE = /ENOTFOUND|ECONNREFUSED|ECONNRESET|ETIMEDOUT|EAI_AGAIN|no such host|connection refused|i\/o timeout|certificate|x509|dial tcp/i;
 
-function checkId(id) {
+export function checkId(id) {
   if (typeof id !== 'string' || !ID_RE.test(id)) throw new Error('시스템 ID 형식이 올바르지 않습니다.');
 }
 
@@ -14,8 +14,14 @@ function stateFile() {
   return dataPath('state', 'auth-fail.json');
 }
 
-function load() {
-  const data = readJson(stateFile(), {});
+function load(lenient = false) {
+  let data;
+  try {
+    data = readJson(stateFile(), {});
+  } catch (e) {
+    if (!lenient) throw e;
+    data = {};
+  }
   return data && typeof data === 'object' && !Array.isArray(data) ? data : {};
 }
 
@@ -31,8 +37,14 @@ export function recordAuthFailure(id) {
 
 export function clearAuthFailures(id) {
   checkId(id);
-  const data = load();
-  if (!Object.hasOwn(data, id)) return;
+  let corrupt = false;
+  try {
+    readJson(stateFile(), {});
+  } catch {
+    corrupt = true;
+  }
+  const data = load(true);
+  if (!corrupt && !Object.hasOwn(data, id)) return;
   delete data[id];
   writeJsonAtomic(stateFile(), data);
 }

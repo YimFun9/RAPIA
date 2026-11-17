@@ -67,3 +67,30 @@ test('setting a new password clears the block', () => {
   assert.equal(isAuthBlocked('0a1b2c3d'), false);
   assert.equal(readJson(dataPath('state', 'auth-fail.json'), {})['0a1b2c3d'], undefined);
 });
+
+test('rejects empty and non-string values before touching disk', () => {
+  assert.throws(() => setSecret('0a1b2c3d', ''), /비밀번호/);
+  assert.throws(() => setSecret('0a1b2c3d', null), /비밀번호/);
+  assert.equal(fs.existsSync(dataPath('secrets')), false);
+});
+
+test('a planted powershell.exe in the working folder is not used', { skip: process.platform !== 'win32' }, () => {
+  const planted = fs.mkdtempSync(path.join(os.tmpdir(), 'rapia-plant-'));
+  fs.writeFileSync(path.join(planted, 'powershell.exe'), 'junk');
+  const cwd = process.cwd();
+  try {
+    process.chdir(planted);
+    setSecret('0a1b2c3d', 'safe-value');
+    assert.equal(getSecret('0a1b2c3d'), 'safe-value');
+  } finally {
+    process.chdir(cwd);
+    fs.rmSync(planted, { recursive: true, force: true });
+  }
+});
+
+test('setSecret succeeds even when the guard state file is corrupt', () => {
+  fs.mkdirSync(dataPath('state'), { recursive: true });
+  fs.writeFileSync(dataPath('state', 'auth-fail.json'), '{not json');
+  setSecret('0a1b2c3d', 'v');
+  assert.deepEqual(readJson(dataPath('state', 'auth-fail.json'), null), {});
+});
