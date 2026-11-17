@@ -6,27 +6,35 @@ import { getSetting } from './store.mjs';
 export const EXPECT_ENABLED = true;
 // Check still pending: no keepalive option is passed until a value is confirmed.
 export const KEEPALIVE = '';
-// Check still pending: no transport-choice option is passed until a value is confirmed.
-export const TRANSPORT_CHOICE = '';
+// Confirmed on the real system: without the option vsp picks a transport by itself (forbidden); 'off' is the value to pass.
+export const TRANSPORT_CHOICE = 'off';
 // Confirmed read-only lookup used by the relay to verify a fresh connection.
 export const PROBE = { name: 'SearchObject', arguments: { query: 'CL_ABAP_TYPEDESCR', maxResults: 1 } };
 
 const OPT = '--disallowed-ops';
+const OPT_RE = /^--?disallowed-ops(=|$)/i;
 
 /**
  * Splits extraArgs into the remaining args and the merged disallowed-ops letters.
- * D always comes first; other letters keep first-seen order without duplicates.
+ * Every spelling of the option (--x, -x, --x=LETTERS, any case) is consumed here.
+ * D always comes first; other letters are upper-cased, ASCII only, first-seen order, no duplicates.
  */
 function splitDisallowedOps(extraArgs) {
   const rest = [];
   const letters = ['D'];
+  const add = (text) => {
+    for (const ch of text.toUpperCase()) if (/^[A-Z]$/.test(ch) && !letters.includes(ch)) letters.push(ch);
+  };
   for (let i = 0; i < extraArgs.length; i++) {
-    if (extraArgs[i] !== OPT) {
+    const m = OPT_RE.exec(extraArgs[i]);
+    if (!m) {
       rest.push(extraArgs[i]);
       continue;
     }
-    if (i + 1 < extraArgs.length) {
-      for (const ch of String(extraArgs[i + 1])) if (!letters.includes(ch)) letters.push(ch);
+    if (m[1] === '=') {
+      add(extraArgs[i].slice(m[0].length));
+    } else if (i + 1 < extraArgs.length && !extraArgs[i + 1].startsWith('-')) {
+      add(extraArgs[i + 1]);
       i++; // the value belongs to the option
     }
   }
@@ -42,7 +50,12 @@ export function buildLaunch(system, opts) {
   const { vspPath, secret, baseEnv = process.env, forceReadOnly = false } = opts;
   const readOnly = Boolean(system.readOnly || forceReadOnly);
 
-  if ((system.auth === 'saml' || system.auth === 'basic') && secret == null) {
+  if (!['saml', 'basic', 'cookie'].includes(system.auth)) throw new Error('인증 방식이 올바르지 않습니다');
+  const extra = system.extraArgs;
+  if (extra != null && !(Array.isArray(extra) && extra.every((x) => typeof x === 'string'))) {
+    throw new Error('추가 옵션 형식이 올바르지 않습니다');
+  }
+  if ((system.auth === 'saml' || system.auth === 'basic') && (secret == null || secret === '')) {
     throw new Error('비번이 등록되지 않았습니다');
   }
   if (system.auth === 'cookie' && !fs.existsSync(system.cookieFile)) {
@@ -58,7 +71,7 @@ export function buildLaunch(system, opts) {
   if (system.language) args.push('--language', String(system.language).toUpperCase());
   if (KEEPALIVE) args.push('--keepalive', KEEPALIVE);
   args.push('--call-timeout', String(getSetting('callTimeoutSec')));
-  const { rest, value } = splitDisallowedOps(system.extraArgs || []);
+  const { rest, value } = splitDisallowedOps(extra || []);
   args.push(OPT, value, ...rest);
 
   const env = {};

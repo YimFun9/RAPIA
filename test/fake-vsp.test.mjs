@@ -6,7 +6,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-const FAKE = fileURLToPath(new URL('./fixtures/fake-vsp.mjs', import.meta.url));
+const FAKE = fileURLToPath(new URL('../test-support/fake-vsp.mjs', import.meta.url));
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'fakevsp-'));
 const HTML = 'search failed: expected element type <objectReferences> but have <html>';
 

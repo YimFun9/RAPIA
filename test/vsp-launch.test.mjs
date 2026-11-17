@@ -68,3 +68,30 @@ test('missing secret and missing cookie file are readable errors', () => {
   assert.throws(() => buildLaunch(base, { vspPath: 'v', secret: null, baseEnv: {} }), /비번이 등록되지 않았습니다/);
   assert.throws(() => buildLaunch({ ...base, auth: 'cookie', cookieFile: '/no/such.txt' }, { vspPath: 'v', secret: null, baseEnv: {} }), /\/no\/such\.txt/);
 });
+
+const L = (extraArgs) => buildLaunch({ ...base, extraArgs }, { vspPath: 'v', secret: 'p', baseEnv: {} }).args;
+const opsOf = (a) => a[a.indexOf('--disallowed-ops') + 1];
+const onlyOnePair = (a) => assert.equal(a.filter((x) => /disallowed-ops/i.test(x)).length, 1);
+test('every spelling of --disallowed-ops is merged into the single emitted option', () => {
+  const cases = [
+    [['--disallowed-ops=CA'], 'DCA'],
+    [['--disallowed-ops='], 'D'],
+    [['-disallowed-ops', 'u'], 'DU'],
+    [['--DISALLOWED-OPS=x'], 'DX'],
+    [['--disallowed-ops=c', '-Disallowed-Ops', 'ab', '--disallowed-ops', 'C1!'], 'DCAB'],
+  ];
+  for (const [extra, want] of cases) {
+    const a = L(extra);
+    assert.equal(opsOf(a), want); onlyOnePair(a);
+  }
+});
+test('a flag after a bare --disallowed-ops is not swallowed as its value', () => {
+  const a = L(['--disallowed-ops', '--block-free-sql']);
+  assert.equal(opsOf(a), 'D'); assert.ok(a.includes('--block-free-sql')); onlyOnePair(a);
+});
+test('malformed extraArgs, empty secret and unknown auth are rejected', () => {
+  for (const bad of ['--read-only', { a: 1 }, ['--x', 5]]) assert.throws(() => L(bad), /추가 옵션 형식이 올바르지 않습니다/);
+  assert.doesNotThrow(() => L(undefined)); assert.doesNotThrow(() => L(null));
+  assert.throws(() => buildLaunch(base, { vspPath: 'v', secret: '', baseEnv: {} }), /비번이 등록되지 않았습니다/);
+  assert.throws(() => buildLaunch({ ...base, auth: 'oauth' }, { vspPath: 'v', secret: 'p', baseEnv: {} }), /인증 방식이 올바르지 않습니다/);
+});

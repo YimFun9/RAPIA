@@ -1,6 +1,6 @@
 // Stand-in for the real vsp MCP server, used by relay tests. Behaviour is switched by FAKE_VSP_* env vars.
 import fs from 'node:fs';
-import { createLineReader, writeMessage } from '../../src/jsonrpc.mjs';
+import { createLineReader, writeMessage } from '../src/jsonrpc.mjs';
 
 const mode = process.env.FAKE_VSP_MODE || '';
 const HTML_TEXT = 'search failed: expected element type <objectReferences> but have <html>';
