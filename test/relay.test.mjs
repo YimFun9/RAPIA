@@ -1,0 +1,201 @@
+import test, { afterEach, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { setSetting } from '../src/store.mjs';
+import { harness, cleanupHarnesses, tempDir, text } from '../test-support/harness.mjs';
+
+let logFile;
+beforeEach(() => { logFile = path.join(tempDir('rapia-fakelog-'), 'vsp.log'); });
+afterEach(cleanupHarnesses);
+
+const OWN = ['rapia_systems', 'rapia_connect', 'rapia_disconnect', 'rapia_status', 'rapia_system_save', 'rapia_log'];
+const SAP_REFUSAL = '범용 SAP 도구는 RAPIA에서 사용할 수 없습니다. 개별 도구를 사용하세요.';
+const PROTECTED_NOTE = '주소, 인증 방식, 쿠키 파일, 읽기 전용, 추가 옵션은 터미널에서만 바꿀 수 있습니다.';
+
+test('before connect: only own tools are listed, vsp tool call explains how to connect', async () => {
+  const h = await harness(); await h.init();
+  const names = (await h.call('tools/list', {})).result.tools.map((t) => t.name);
+  assert.deepEqual(names, OWN);
+  const r = await h.call('tools/call', { name: 'SearchObject', arguments: { query: 'Z*' } });
+  assert.equal(r.result.isError, true); assert.match(text(r), /연결된 시스템이 없습니다/);
+});
+
+test('own tools carry a Korean description and an object input schema', async () => {
+  const h = await harness(); await h.init();
+  for (const t of (await h.call('tools/list', {})).result.tools) {
+    assert.match(t.description, /[가-힣]/); assert.equal(t.inputSchema.type, 'object');
+  }
+});
+
+test('connect by number runs the probe, proxies tools and calls, and sends list_changed', async () => {
+  const h = await harness({ FAKE_VSP_LOG: logFile }); await h.init(); h.addSystem({ name: 'acme (dev)', sid: 'abc', client: '080' }, 'pw');
+  assert.match(text(await h.call('tools/call', { name: 'rapia_connect', arguments: { system: '1' } })), /acme \(dev\) 연결됨 · ABC\/080 · 쓰기 가능/);
+  assert.ok(h.notifications.some((n) => n.method === 'notifications/tools/list_changed'));
+  const names = (await h.call('tools/list', {})).result.tools.map((t) => t.name); assert.ok(names.includes('SearchObject') && names.includes('rapia_connect'));
+  assert.equal(text(await h.call('tools/call', { name: 'GetSource', arguments: { name: 'ZCL_A' } })), 'GetSource ok {"name":"ZCL_A"}');
+});
+
+test('probe failure means not connected, with a readable reason', async () => {
+  const h = await harness({ FAKE_VSP_MODE: 'probe-fail' }); await h.init(); h.addSystem({ name: 's' }, 'pw');
+  const r = await h.call('tools/call', { name: 'rapia_connect', arguments: { system: 's' } });
+  assert.equal(r.result.isError, true); assert.match(text(await h.call('tools/call', { name: 'rapia_systems', arguments: {} })), /현재: 연결 없음/);
+  assert.ok(h.events().some((e) => e.type === 'connect_failed' && e.system === 's'));
+});
+
+test('showToolsBeforeConnect serves the cached list in the next session', async () => {
+  const h1 = await harness(); await h1.init(); h1.addSystem({ name: 's' }, 'pw');
+  await h1.call('tools/call', { name: 'rapia_connect', arguments: { system: 's' } }); await h1.close();
+  setSetting('showToolsBeforeConnect', true);
+  const h2 = await harness({}, { home: h1.home }); await h2.init();
+  assert.ok((await h2.call('tools/list', {})).result.tools.some((t) => t.name === 'GetSource'));
+});
+
+test('switching systems restarts the child with the new system env and disconnect hides vsp tools again', async () => {
+  const h = await harness({ FAKE_VSP_LOG: logFile }); await h.init();
+  h.addSystem({ name: 'a', url: 'https://a.example.invalid' }, 'pa'); h.addSystem({ name: 'b', url: 'https://b.example.invalid', env: 'prd' }, 'pb');
+  await h.call('tools/call', { name: 'rapia_connect', arguments: { system: 'a' } }); await h.call('tools/call', { name: 'rapia_connect', arguments: { system: 'b' } });
+  const last = JSON.parse(fs.readFileSync(logFile, 'utf8').trim().split('\n').pop());
+  assert.equal(last.env.SAP_URL, 'https://b.example.invalid'); assert.ok(last.argv.includes('--read-only'));
+  assert.match(text(await h.call('tools/call', { name: 'rapia_status', arguments: {} })), /b/);
+  await h.call('tools/call', { name: 'rapia_disconnect', arguments: {} });
+  assert.equal((await h.call('tools/list', {})).result.tools.some((t) => t.name === 'GetSource'), false);
+});
+
+test('a vsp call sent while a switch is in progress waits for the switch', async () => {
+  const h = await harness(); await h.init(); h.addSystem({ name: 'a' }, 'pa'); h.addSystem({ name: 'b' }, 'pb');
+  await h.call('tools/call', { name: 'rapia_connect', arguments: { system: 'a' } });
+  const switching = h.call('tools/call', { name: 'rapia_connect', arguments: { system: 'b' } });
+  const during = h.call('tools/call', { name: 'GetSource', arguments: { name: 'ZCL_W' } });
+  assert.match(text(await switching), /b 연결됨/);
+  assert.equal(text(await during), 'GetSource ok {"name":"ZCL_W"}');
+  assert.equal(h.events().filter((e) => e.type === 'tool_call').pop().system, 'b');
+});
+
+test('3 MB tool result passes through intact', async () => {
+  const h = await harness({ FAKE_VSP_MODE: 'big' }); await h.init(); h.addSystem({ name: 's' }, 'pw');
+  await h.call('tools/call', { name: 'rapia_connect', arguments: { system: 's' } });
+  assert.ok(text(await h.call('tools/call', { name: 'GetSource', arguments: {} })).length >= 3 * 1024 * 1024);
+});
+
+test('connect failures are readable: unknown system, missing password, vsp exits at start', async () => {
+  const h = await harness(); await h.init(); h.addSystem({ name: 'nopw' }, null); h.addSystem({ name: 's' }, 'pw');
+  assert.match(text(await h.call('tools/call', { name: 'rapia_connect', arguments: { system: '9' } })), /찾을 수 없습니다/);
+  assert.match(text(await h.call('tools/call', { name: 'rapia_connect', arguments: { system: 'nopw' } })), /rapia system set-password/);
+  h.childEnv.FAKE_VSP_MODE = 'exit-at-start'; h.childEnv.FAKE_VSP_STDERR = 'boom at start';
+  assert.match(text(await h.call('tools/call', { name: 'rapia_connect', arguments: { system: 's' } })), /boom at start/);
+});
+
+test('a missing vsp is reported as the resolveVsp error', async () => {
+  const h = await harness({}, { resolveVsp: async () => ({ error: 'vsp가 설치돼 있지 않습니다.' }) }); await h.init(); h.addSystem({ name: 's' }, 'pw');
+  const r = await h.call('tools/call', { name: 'rapia_connect', arguments: { system: 's' } });
+  assert.equal(r.result.isError, true); assert.match(text(r), /vsp가 설치돼 있지 않습니다/); assert.equal(h.spawnCount, 0);
+});
+
+test('rapia_system_save ignores password, cannot change protected fields, and is logged', async () => {
+  const h = await harness(); await h.init(); h.addSystem({ name: 'p', env: 'prd' }, 'pw');
+  const r = await h.call('tools/call', { name: 'rapia_system_save', arguments: { name: 'p', user: 'new@example.invalid', url: 'https://other.example.invalid', password: 'x', readOnly: false, extraArgs: ['--x'] } });
+  assert.match(text(r), /비번은 대화로 받지 않습니다/); assert.equal(h.system('p').readOnly, true); assert.deepEqual(h.system('p').extraArgs, []);
+  assert.equal(h.system('p').url, 'https://s.example.invalid'); assert.ok(text(r).includes(PROTECTED_NOTE));
+  assert.match(text(r), /rapia system set-password p/);
+  assert.equal(h.system('p').user, 'new@example.invalid'); assert.deepEqual(h.events().find((e) => e.type === 'system_saved').changed, ['user']);
+  assert.equal(fs.existsSync(path.join(h.home, 'secrets', `${h.system('p').id}.dpapi`)) || fs.existsSync(path.join(h.home, 'secrets', `${h.system('p').id}.key`)), true);
+  assert.equal(fs.readFileSync(path.join(h.home, 'systems.json'), 'utf8').includes('password'), false);
+});
+
+test('rapia_system_save creates a system, reports validation errors, and logs only real changes', async () => {
+  const h = await harness(); await h.init();
+  const created = await h.call('tools/call', { name: 'rapia_system_save', arguments: { name: 'n', url: 'https://n.example.invalid', client: '200', user: 'n@example.invalid' } });
+  assert.equal(created.result.isError, undefined); assert.equal(h.system('n').url, 'https://n.example.invalid');
+  assert.equal(text(created).includes(PROTECTED_NOTE), false);
+  const same = await h.call('tools/call', { name: 'rapia_system_save', arguments: { name: 'n', client: '200' } });
+  assert.equal(same.result.isError, undefined);
+  assert.equal(h.events().filter((e) => e.type === 'system_saved').length, 1);
+  const bad = await h.call('tools/call', { name: 'rapia_system_save', arguments: { name: 'n', client: '12' } });
+  assert.equal(bad.result.isError, true); assert.match(text(bad), /클라이언트는 숫자 3자리/);
+  const cookie = await h.call('tools/call', { name: 'rapia_system_save', arguments: { name: 'c', url: 'https://c.example.invalid', client: '100', auth: 'cookie' } });
+  assert.equal(cookie.result.isError, true); assert.match(text(cookie), /쿠키 방식 시스템은 터미널에서만/);
+});
+
+test('events are logged with object and write flag, and without argument content', async () => {
+  const h = await harness(); await h.init(); h.addSystem({ name: 's' }, 'Sup3r-Secret!');
+  await h.call('tools/call', { name: 'rapia_connect', arguments: { system: 's' } });
+  await h.call('tools/call', { name: 'EditSource', arguments: { object_url: '/sap/bc/adt/oo/classes/zcl_x', source: 'SECRET-SOURCE-BODY' } });
+  const c = h.events().filter((e) => e.type === 'tool_call').pop();
+  assert.equal(c.tool, 'EditSource'); assert.equal(c.object, '/sap/bc/adt/oo/classes/zcl_x'); assert.equal(c.write, true); assert.equal(c.ok, true);
+  assert.ok(h.events().some((e) => e.type === 'session_start')); assert.ok(h.events().some((e) => e.type === 'connect' && e.system === 's'));
+  // The fake vsp echoes the arguments in its result, which the relay must pass through; so the log is checked here.
+  assert.equal(h.rawLog().includes('SECRET-SOURCE-BODY'), false); assert.equal(h.everything().includes('Sup3r-Secret!'), false);
+  assert.equal(h.events().filter((e) => e.type === 'tool_call').length, 1);
+});
+
+test('a password in the vsp stderr tail never reaches the response or the log', async () => {
+  const h = await harness({ FAKE_VSP_MODE: 'exit-at-start', FAKE_VSP_STDERR: 'login failed with Sup3r-Secret! here' }); await h.init();
+  h.addSystem({ name: 's' }, 'Sup3r-Secret!');
+  const r = await h.call('tools/call', { name: 'rapia_connect', arguments: { system: 's' } });
+  assert.equal(r.result.isError, true); assert.match(text(r), /login failed with \*\*\* here/);
+  assert.equal(h.everything().includes('Sup3r-Secret!'), false);
+  assert.ok(h.events().some((e) => e.type === 'connect_failed'));
+});
+
+test('the universal SAP tool and delete tools are hidden; a SAP call is refused without the child', async () => {
+  const h = await harness({ FAKE_VSP_TOOLS: 'SearchObject,GetSource,SAP,DeleteObject,DeleteBreakpoint,rapia_x' }); await h.init(); h.addSystem({ name: 's' }, 'pw');
+  await h.call('tools/call', { name: 'rapia_connect', arguments: { system: 's' } });
+  const names = (await h.call('tools/list', {})).result.tools.map((t) => t.name);
+  assert.deepEqual(names, [...OWN, 'SearchObject', 'GetSource', 'DeleteBreakpoint']);
+  for (const name of ['SAP', 'sap']) {
+    const r = await h.call('tools/call', { name, arguments: { action: 'x' } });
+    assert.equal(r.result.isError, true); assert.equal(text(r), SAP_REFUSAL);
+  }
+  assert.equal(h.events().some((e) => e.type === 'tool_call'), false);
+});
+
+test('the SAP tool is refused even before connect', async () => {
+  const h = await harness(); await h.init();
+  const r = await h.call('tools/call', { name: 'SAP', arguments: {} });
+  assert.equal(r.result.isError, true); assert.equal(text(r), SAP_REFUSAL);
+});
+
+test('verbose log includes truncated args and announces itself on connect', async () => {
+  const h = await harness({}, { env: { RAPIA_LOG: 'debug' } }); await h.init(); h.addSystem({ name: 's' }, 'pw');
+  assert.match(text(await h.call('tools/call', { name: 'rapia_connect', arguments: { system: 's' } })), /자세한 로그가 켜져 있습니다/);
+  await h.call('tools/call', { name: 'SearchObject', arguments: { query: 'Z*' } });
+  assert.ok(h.events().filter((e) => e.type === 'tool_call').pop().args.includes('Z*'));
+});
+
+test('rapia_log returns this session by default and filters writes', async () => {
+  const h = await harness(); await h.init(); h.addSystem({ name: 's' }, 'pw'); await h.call('tools/call', { name: 'rapia_connect', arguments: { system: 's' } });
+  await h.call('tools/call', { name: 'GetSource', arguments: { name: 'ZCL_A' } }); await h.call('tools/call', { name: 'EditSource', arguments: { name: 'ZCL_B' } });
+  const w = text(await h.call('tools/call', { name: 'rapia_log', arguments: { writesOnly: true } }));
+  assert.ok(w.includes('ZCL_B')); assert.equal(w.includes('ZCL_A'), false);
+  assert.equal(text(await h.call('tools/call', { name: 'rapia_log', arguments: { system: 'none' } })), '해당하는 로그가 없습니다.');
+});
+
+test('rapia_systems lists numbered systems or explains how to register', async () => {
+  const h = await harness(); await h.init();
+  assert.match(text(await h.call('tools/call', { name: 'rapia_systems', arguments: {} })), /rapia system add/);
+  h.addSystem({ name: 'a' }, 'pa');
+  await h.call('tools/call', { name: 'rapia_connect', arguments: { system: 'a' } });
+  const t = text(await h.call('tools/call', { name: 'rapia_systems', arguments: {} }));
+  assert.match(t, /^1\. a/m); assert.match(t, /현재: a/);
+});
+
+test('rapia_status without a connection says so and names the terminal command', async () => {
+  const h = await harness(); await h.init();
+  const t = text(await h.call('tools/call', { name: 'rapia_status', arguments: {} }));
+  assert.match(t, /연결 없음/); assert.match(t, /bin[\\/]rapia/); assert.match(t, /2\.62\.1/);
+});
+
+test('ping answers, unknown method is -32601, initialize echoes protocolVersion', async () => {
+  const h = await harness(); const i = await h.call('initialize', { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 't', version: '0' } });
+  assert.equal(i.result.protocolVersion, '2024-11-05'); assert.equal(i.result.capabilities.tools.listChanged, true);
+  assert.equal(i.result.serverInfo.name, 'rapia'); assert.equal(i.result.serverInfo.version, JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version);
+  assert.deepEqual((await h.call('ping', {})).result, {}); assert.equal((await h.call('nope/x', {})).error.code, -32601);
+});
+
+test('closing the input stops the child and logs session_end', async () => {
+  const h = await harness(); await h.init(); h.addSystem({ name: 's' }, 'pw');
+  await h.call('tools/call', { name: 'rapia_connect', arguments: { system: 's' } });
+  await h.close();
+  assert.ok(h.events().some((e) => e.type === 'session_end'));
+});

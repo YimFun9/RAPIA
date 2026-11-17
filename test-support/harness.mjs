@@ -1,0 +1,122 @@
+// Shared test harness for the relay: runs createRelay over in-memory streams with the fake vsp as child.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { PassThrough } from 'node:stream';
+import { fileURLToPath } from 'node:url';
+import { createRelay } from '../src/relay.mjs';
+import { startVspChild } from '../src/vsp-child.mjs';
+import { createLineReader, writeMessage } from '../src/jsonrpc.mjs';
+import { upsertSystem, findSystem } from '../src/systems.mjs';
+import { setSecret } from '../src/secrets.mjs';
+
+export const FAKE_VSP = fileURLToPath(new URL('./fake-vsp.mjs', import.meta.url));
+
+const open = new Set();
+const tempDirs = new Set();
+const ORIGINAL_HOME = process.env.RAPIA_HOME;
+
+/** New temp folder, removed by cleanupHarnesses. */
+export function tempDir(prefix = 'rapia-relay-') {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  tempDirs.add(dir);
+  return dir;
+}
+
+/** Text of a tools/call response: the content texts joined with newlines. */
+export function text(res) {
+  return ((res.result && res.result.content) || []).map((c) => c.text).join('\n');
+}
+
+/**
+ * @param {object} childEnv extra env for the fake vsp child (can be changed later via h.childEnv)
+ * @param {{ home?: string, env?: object, now?: () => number, resolveVsp?: Function }} opts
+ */
+export async function harness(childEnv = {}, opts = {}) {
+  const home = opts.home || tempDir();
+  process.env.RAPIA_HOME = home;
+  const input = new PassThrough();
+  const output = new PassThrough();
+  let nextId = 1;
+  const pending = new Map();
+  const outChunks = [];
+
+  const h = {
+    home,
+    childEnv: { ...childEnv },
+    notifications: [],
+    spawnCount: 0,
+    closed: false,
+  };
+
+  const reader = createLineReader((msg) => {
+    if (msg.method !== undefined && msg.id === undefined) { h.notifications.push(msg); return; }
+    const p = pending.get(msg.id);
+    if (p) { pending.delete(msg.id); p(msg); }
+  });
+  output.on('data', (chunk) => { outChunks.push(chunk); reader.push(chunk); });
+
+  const spawnLaunch = (launch, childOpts) => {
+    h.spawnCount++;
+    return startVspChild({
+      command: process.execPath,
+      args: [FAKE_VSP, ...launch.args],
+      env: { ...launch.env, ...h.childEnv },
+    }, childOpts);
+  };
+
+  const relay = createRelay({
+    input,
+    output,
+    env: { ...process.env, ...(opts.env || {}) },
+    resolveVsp: opts.resolveVsp || (async () => ({ path: process.execPath, version: '2.62.1' })),
+    spawnLaunch,
+    now: opts.now,
+  });
+
+  h.call = (method, params) => new Promise((resolve) => {
+    const id = nextId++;
+    pending.set(id, resolve);
+    writeMessage(input, { jsonrpc: '2.0', id, method, params });
+  });
+  h.notify = (method, params) => writeMessage(input, { jsonrpc: '2.0', method, params });
+  h.init = async () => {
+    const r = await h.call('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '0' } });
+    h.notify('notifications/initialized', {});
+    return r;
+  };
+  h.addSystem = (fields, password) => {
+    const input = { url: 'https://s.example.invalid', client: '100', user: 'u@example.invalid', ...fields };
+    const { system } = upsertSystem(input, { allowProtected: true });
+    if (password !== null && password !== undefined) setSecret(system.id, password);
+    return system;
+  };
+  h.system = (name) => findSystem(name);
+  h.rawLog = () => {
+    const dir = path.join(home, 'logs');
+    let files = [];
+    try { files = fs.readdirSync(dir).filter((f) => f.endsWith('.log')).sort(); } catch { return ''; }
+    return files.map((f) => fs.readFileSync(path.join(dir, f), 'utf8')).join('');
+  };
+  h.events = () => h.rawLog().split('\n').filter(Boolean).map((l) => JSON.parse(l));
+  h.everything = () => Buffer.concat(outChunks).toString('utf8') + '\n' + h.rawLog();
+  h.close = async () => {
+    if (h.closed) return;
+    h.closed = true;
+    input.end();
+    await relay.done;
+    open.delete(h);
+  };
+
+  open.add(h);
+  return h;
+}
+
+/** Close every open harness, remove temp folders, restore RAPIA_HOME. Use in afterEach. */
+export async function cleanupHarnesses() {
+  for (const h of [...open]) await h.close();
+  for (const dir of tempDirs) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  tempDirs.clear();
+  if (ORIGINAL_HOME === undefined) delete process.env.RAPIA_HOME;
+  else process.env.RAPIA_HOME = ORIGINAL_HOME;
+}
