@@ -21,7 +21,7 @@ description: 시스템 등록, 비번 설정, 주소 변경, 읽기 전용 켜�
 
 ## 터미널에서만 하는 것
 
-아래 명령은 모두 사용자가 직접 실행합니다. 에이전트는 `rapia_status`가 알려주는 명령 경로를 써서 한 줄 명령을 안내만 합니다. 이 명령들은 실제 터미널이 아니면(에이전트의 Bash 도구 포함) 아무것도 하지 않고 거절하므로, 에이전트가 대신 실행하려 하거나 입력을 흘려 넣어 통과시키려 하지 않습니다. 예외로 `rapia doctor`와 `rapia log`는 읽기 전용이라 에이전트가 직접 실행해도 됩니다. `rapia system list`, `rapia system export <파일>`, `rapia tools list`, `rapia vsp status`도 아무것도 바꾸지 않습니다.
+아래 명령은 모두 사용자가 직접 실행합니다. 에이전트는 `rapia_status`가 알려주는 명령 경로를 써서 한 줄 명령을 안내만 합니다. 이 명령들은 입력이 실제 터미널이 아니면(에이전트의 Bash 도구 포함) 아무것도 하지 않고 거절합니다. 이 확인은 파이프로 답을 흘려 넣는 것만 막으며 에이전트를 막는 장벽이 아닙니다. 에이전트는 이 명령을 대신 실행하지 않고, 입력을 흘려 넣거나, 새 콘솔 창을 띄우거나, 데이터 파일(`systems.json`, `settings.json`, `state/` 등)을 직접 고쳐 같은 결과를 내려 하지도 않습니다. 예외로 `rapia doctor`와 `rapia log`는 읽기 전용이라 에이전트가 직접 실행해도 됩니다. `rapia system list`, `rapia system export <파일>`, `rapia tools list`, `rapia vsp status`도 아무것도 바꾸지 않습니다.
 
 - 비번과 함께 시스템 등록: `rapia system add` (같은 이름이면 갱신하며, 주소나 아이디가 바뀌면 비번을 다시 받습니다)
 - 쿠키 방식 시스템 등록: `rapia system add`에서 인증 방식 `cookie`를 고릅니다. 터미널이 쿠키 파일 위치를 출력하며, 사용자가 그 파일에 브라우저에서 받은 쿠키를 직접 저장합니다. 쿠키를 갱신한 뒤 "다시 연결해"라고 말하면 됩니다.
@@ -29,10 +29,11 @@ description: 시스템 등록, 비번 설정, 주소 변경, 읽기 전용 켜�
 - 주소 변경: `rapia system set-url "<이름>" <주소>` (같은 실행에서 비번을 다시 받습니다. 주소가 맞는지 사용자가 확인합니다)
 - 읽기 전용 켜기와 끄기: `rapia system readonly "<이름>" on` 또는 `off`
 - 추가 옵션 보기: `rapia system options "<이름>"`
+- 연결할 때 "등록 정보가 올바르지 않아"라는 응답을 받으면 응답에 나온 명령(`rapia system readonly "<이름>" on` 또는 `off`, `rapia system options "<이름>" --`, `rapia system add`)을 그대로 안내합니다.
 - 추가 옵션 저장: `rapia system options "<이름>" -- <옵션>` (쓸 수 있는 옵션은 `--allowed-packages <패키지>`, `--block-free-sql`, `--disallowed-ops <글자>`뿐이고, 현재 값과 새 값을 보여준 뒤 yes를 받습니다. `--` 뒤를 비우면 비웁니다)
 - 로그인 막힘 해제: `rapia system unblock "<이름>"`
 - 시스템 삭제: `rapia system remove "<이름>"`
-- 다른 PC로 옮기기: `rapia system export <파일>`로 내보내고(비번 제외), 받는 쪽에서 `rapia system import <파일>`로 가져옵니다. 이미 있는 시스템의 주소, 읽기 전용, 인증 방식, 쿠키 파일, 추가 옵션, 아이디, SID, 클라이언트가 바뀌면 항목별로 보여주고 시스템마다 yes를 받습니다.
+- 다른 PC로 옮기기: `rapia system export <파일>`로 내보내고(비번 제외), 받는 쪽에서 `rapia system import <파일>`로 가져옵니다. 이미 있는 시스템의 주소, 읽기 전용, 인증 방식, 쿠키 파일, 추가 옵션, 아이디, SID, 클라이언트, 환경이 바뀌면 항목별로 보여주고 시스템마다 yes를 받습니다.
 - 기존 `.mcp.json`에서 가져오기: `rapia system import-mcp <경로>` (가져온 시스템은 읽기 전용으로 등록됩니다)
 - 기본으로 막힌 도구 풀기: `rapia tools unblock <도구>`
 - 연결 전에도 도구 목록 보이기: `rapia tools show-before-connect on` (연결 뒤 도구 목록이 갱신되지 않는 클라이언트용)

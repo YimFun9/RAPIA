@@ -47,3 +47,13 @@ test('final review: the README states the limits, the protection table and the c
   }
   assert.equal(t.includes('내려받기 전에 동의를 묻습니다'), false);
 });
+
+test('follow-up K: the README and the cts skill name every default-blocked tool and state the real limits', async () => {
+  const { BLOCKED_TOOLS } = await import('../src/guards.mjs');
+  const cts = read('skills/cts/SKILL.md');
+  for (const b of BLOCKED_TOOLS) { assert.ok(docs['README.md'].includes(`\`${b}\``), b); assert.ok(cts.includes(`\`${b}\``), `cts: ${b}`); }
+  const t = docs['README.md'];
+  for (const s of ['파이프나 자동 입력으로 답을 흘려 넣는 것만 막습니다', '새 콘솔 창을 띄워', '`RunUnitTests`와 `TraceExecution`은', 'mintty', '드문 경합']) assert.ok(t.includes(s), s);
+  assert.equal(t.includes('임의 프로그램 실행은 막는'), false);
+  assert.equal(t.includes('셸로만 실행하는 에이전트에게는 남음'), false);
+});

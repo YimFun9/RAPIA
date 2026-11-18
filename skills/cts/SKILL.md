@@ -23,6 +23,6 @@ description: WriteSource, EditSource, CreateTable, CreatePackage, ImportFromFile
 - RAPIA가 거절한 일은 (막힌 도구, 삭제 막힘, 임의 실행 도구, CTS 변경 도구, 범용 도구, CTS 번호 없음, 읽기 전용, 보조 조회 거절, 로그인 막힘 모두) 사용자에게 알리고, 다른 도구나 다른 연결이나 다른 경로로 우회하지 않습니다.
 - 범용 `SAP` 도구는 사용할 수 없습니다. 개별 도구를 씁니다.
 - `CallRFC`, `RunReport`, `RunReportAsync`, 이름이 Execute로 시작하는 도구는 임의의 함수나 프로그램을 실행할 수 있어 막혀 있습니다. 필요하면 사용자에게 알립니다.
-- CTS를 지정할 수 없어 기본으로 막힌 쓰기 도구(`SetTextElements`, `CloneObject`, `MoveObject`, `DeployZip`, `InstallZADTVSP`)가 필요하면 사용자에게 알립니다. 사용자가 터미널에서 풀 수 있습니다.
+- CTS를 지정할 수 없어 기본으로 막힌 쓰기 도구(`SetTextElements`, `CloneObject`, `MoveObject`, `DeployZip`, `InstallZADTVSP`, `InstallAbapGit`, `InstallDummyTest`)가 필요하면 사용자에게 알립니다. 사용자가 터미널에서 풀 수 있습니다.
 - 오브젝트 삭제는 막혀 있습니다(Delete, Remove, Drop, Undeploy, Purge로 시작하는 도구). 다른 방법으로 시도하지 않고, 필요하면 사용자가 ADT에서 직접 합니다.
 - 비번이나 쿠키를 대화에 적었더라도 되풀이하지 않고, 어떤 도구에도 넘기지 않고, 명령줄에 넣지 않습니다.
