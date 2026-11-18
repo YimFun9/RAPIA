@@ -70,10 +70,10 @@ test('cts create: README and the cts skill describe the separate short login and
   assert.equal(t.includes('`rapia_cts_create`로 CTS를 만드는 동작과'), false);
 });
 
-test('cli usability release: plugin.json and package.json carry the same version 0.3.0', () => {
+test('cli usability release: plugin.json and package.json carry the same version 0.3.1', () => {
   const pkg = JSON.parse(read('package.json'));
   const plugin = JSON.parse(read('.claude-plugin/plugin.json'));
-  assert.equal(pkg.version, '0.3.0'); assert.equal(plugin.version, pkg.version);
+  assert.equal(pkg.version, '0.3.1'); assert.equal(plugin.version, pkg.version);
 });
 
 test('cts target: README and the skills say the target is found from existing requests, asked otherwise, local only on request', () => {
@@ -121,4 +121,12 @@ test('cli usability: README documents system edit, the list shown by system add,
   const t = docs['README.md'];
   for (const s of ['rapia system edit', '등록된 시스템 목록을 먼저 보여', '- 입력 시 지움', 'rapia setup path', '이 폴더를 사용자 PATH에 등록할까요?',
     'rapia를 어디서나 쓸 수 있게 PATH에 등록할까요?', '`bin/`', 'pathOffer', 'setx', 'PATH 등록']) assert.ok(t.includes(s), s);
+});
+
+test('0.3.1: README gives the PowerShell form of full-path commands, the editor-aware PATH guidance and the progress line', () => {
+  const t = docs['README.md'];
+  for (const s of ['& "<전체 경로>" setup path', '$env:Path += ";<폴더>"', 'set "PATH=%PATH%;<폴더>"', '에디터를 완전히 종료했다가 다시 켜야',
+    'PATH 등록: 됨 (이 프로그램을 다시 시작하면 적용)', '뺐습니다. 이미 열려 있는 터미널에는 남아 있습니다.', '점이 움직이는 진행 표시']) assert.ok(t.includes(s), s);
+  assert.equal(/(?<!& )"<전체 경로>"/.test(t), false);
+  assert.equal(t.includes('`등록했습니다. 터미널을 새로 열면'), false);
 });

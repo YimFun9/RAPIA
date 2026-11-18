@@ -147,3 +147,12 @@ test('cli usability: the systems skill documents system edit, the list shown by 
 test('cli usability: the doctor skill explains the PATH line and leaves setup path to the user', () => {
   has('doctor', 'PATH 등록', 'rapia setup path', 'setup path`를 직접 실행하지 않', '전체 경로');
 });
+
+test('0.3.1: the skills write full-path commands in the PowerShell form and explain the editor restart', () => {
+  for (const name of ['systems', 'doctor']) {
+    const t = read(name);
+    assert.ok(t.includes('& "<전체 경로>"'), name);
+    assert.equal(/(?<!& )"<전체 경로>"/.test(t), false, name);
+  }
+  has('systems', '$env:Path += ";<폴더>"', '에디터를 완전히 종료했다가 다시 켜야', '이 프로그램을 다시 시작하면 적용');
+});
