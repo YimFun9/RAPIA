@@ -79,6 +79,7 @@ export const MSG = Object.freeze({
   arbitraryExec: (name) => `${name}는 임의의 프로그램이나 함수를 실행하는 도구라 RAPIA에서 막아 두었습니다. 필요하면 사용자에게 알리세요.`,
   transportChange: 'CTS를 바꾸는 도구는 RAPIA에서 막혀 있습니다. CTS 릴리즈와 정리는 사용자가 직접 합니다.',
   readOnlyWrite: '이 시스템은 읽기 전용으로 등록돼 있습니다. 쓰기는 개발 시스템에서 하세요.',
+  authRejected: 'SAP가 로그인을 거부했습니다. 비번이 바뀌었는지 확인하세요.',
 });
 
 const lower = (s) => String(s).toLowerCase();

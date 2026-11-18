@@ -20,7 +20,6 @@ afterEach(cleanupHarnesses);
 const READ_ONLY_TEXT = '보조 조회로는 읽기 도구만 부를 수 있습니다.';
 const SAME_TEXT = '이미 연결된 시스템입니다. 도구를 직접 부르세요.';
 const BLOCK_MSG = (name) => `로그인이 2번 연속 실패해 이 시스템의 연결을 막았습니다(SAP 계정 잠금 방지). 터미널에서 rapia system set-password "${name}"으로 비번을 다시 등록하거나, 비번이 맞다면 rapia system unblock "${name}"을 실행한 뒤 다시 연결하세요.`;
-const SESSION_BLOCK = '로그인 실패를 기록하지 못해 이번 세션에서는 이 시스템의 연결을 막았습니다. 원인을 해결한 뒤 새 세션에서 다시 연결하세요.';
 const toolCalls = (h) => h.events().filter((e) => e.type === 'tool_call');
 const connect = (h, system) => h.call('tools/call', { name: 'rapia_connect', arguments: { system } });
 const callTool = (h, name, args = {}) => h.call('tools/call', { name, arguments: args });
@@ -277,7 +276,8 @@ test('F: a spawn error without stderr is classified on its message (a missing vs
   assert.equal(isAuthBlocked(s.id), false); assert.equal(h.spawnCount, 3);
 });
 
-test('F: when the failure counter cannot be written the in-session block has its own text', async () => {
+// I6: an unwritable counter is now found when the attempt is reserved, before vsp starts.
+test('F: when the failure counter cannot be read or written the secondary is refused without starting vsp', async () => {
   let corrupt = false;
   const resolveVsp = async () => {
     if (corrupt) fs.writeFileSync(dataPath('state', 'auth-fail.json'), '{broken');
@@ -285,11 +285,10 @@ test('F: when the failure counter cannot be written the in-session block has its
   };
   const h = await harness({ FAKE_VSP_MODE: 'probe-fail' }, { resolveVsp }); await h.init(); h.addSystem({ name: 's' }, 'pw');
   fs.mkdirSync(path.join(h.home, 'state'), { recursive: true }); corrupt = true;
-  assert.equal(text(await readOther(h, 's', 'GetSource')), SESSION_BLOCK);
+  assert.equal(text(await readOther(h, 's', 'GetSource')), '로그인 실패 기록(state/auth-fail.json)을 읽지 못했습니다. 파일을 확인하세요.');
+  assert.equal(h.spawnCount, 0); assert.equal(toolCalls(h).pop().blocked, 'state_error');
   fs.rmSync(dataPath('state', 'auth-fail.json')); corrupt = false;
-  assert.equal(text(await readOther(h, 's', 'GetSource')), SESSION_BLOCK);
-  assert.equal(text(await connect(h, 's')), SESSION_BLOCK); assert.equal(h.spawnCount, 1);
-  assert.equal(toolCalls(h).pop().blocked, 'auth_blocked');
+  assert.match(text(await readOther(h, 's', 'GetSource')), /연결 확인 조회가 실패했습니다/); assert.equal(h.spawnCount, 1);
 });
 
 test('F: callTimeoutSec is clamped to 1..3600 and buildLaunch passes the same value', () => {

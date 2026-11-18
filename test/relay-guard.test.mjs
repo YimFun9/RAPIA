@@ -491,19 +491,26 @@ test('login-failure classification uses the last stderr line, not earlier debug 
   assert.equal(text(await connect(h, 's')), BLOCK_MSG('s'));
 });
 
+// I6 changed where an unwritable counter is found: the attempt is reserved before vsp starts, so the connect is refused
+// without starting vsp. The rest-of-session block remains for a failure found later (here a 401 in a result).
 test('if the failure counter cannot be written, the system is refused for the rest of the session', async () => {
   let corrupt = false;
   const resolveVsp = async () => {
-    // Runs after the block check: break the counter file so recordAuthFailure throws.
+    // Runs after the block check and before the reservation: break the counter file so reserveAttempt throws.
     if (corrupt) fs.writeFileSync(dataPath('state', 'auth-fail.json'), '{broken');
     return { path: process.execPath, version: '2.62.1' };
   };
-  const h = await harness({ FAKE_VSP_MODE: 'probe-fail' }, { resolveVsp }); await h.init(); h.addSystem({ name: 's' }, 'pw');
+  const h = await harness({ FAKE_VSP_MODE: 'error', FAKE_VSP_ERROR_TEXT: '401 Unauthorized' }, { resolveVsp }); await h.init(); h.addSystem({ name: 's' }, 'pw');
   fs.mkdirSync(path.join(h.home, 'state'), { recursive: true }); corrupt = true;
-  const sessionBlock = '로그인 실패를 기록하지 못해 이번 세션에서는 이 시스템의 연결을 막았습니다. 원인을 해결한 뒤 새 세션에서 다시 연결하세요.';
-  assert.equal(text(await connect(h, 's')), sessionBlock);
-  assert.ok(h.events().some((e) => e.type === 'relay_error'));
+  assert.equal(text(await connect(h, 's')), '로그인 실패 기록(state/auth-fail.json)을 읽지 못했습니다. 파일을 확인하세요.');
+  assert.equal(h.spawnCount, 0); assert.ok(h.events().some((e) => e.type === 'relay_error' && e.method === 'reserveAttempt'));
   fs.rmSync(dataPath('state', 'auth-fail.json')); corrupt = false;
+  assert.match(text(await connect(h, 's')), /s 연결됨/);
+  fs.writeFileSync(dataPath('state', 'auth-fail.json'), '{broken');
+  const sessionBlock = '로그인 실패를 기록하지 못해 이번 세션에서는 이 시스템의 연결을 막았습니다. 원인을 해결한 뒤 새 세션에서 다시 연결하세요.';
+  assert.equal(text(await callTool(h, 'GetSource')), `SAP가 로그인을 거부했습니다. 비번이 바뀌었는지 확인하세요.
+${sessionBlock}`);
+  fs.rmSync(dataPath('state', 'auth-fail.json'));
   assert.equal(text(await connect(h, 's')), sessionBlock); assert.equal(h.spawnCount, 1);
 });
 
@@ -571,4 +578,66 @@ test('I11: a read-only main connection refuses write tools without forwarding', 
   }
   assert.equal(callsNamed('EditSource'), 0);
   assert.match(text(await callTool(h, 'GetTransport', { user: 'X' })), /^GetTransport ok/);
+});
+
+// --- Final review: I6, I7, M13 ---
+
+const REJECTED = 'SAP가 로그인을 거부했습니다. 비번이 바뀌었는지 확인하세요.';
+const failsOf = (id) => readJson(dataPath('state', 'auth-fail.json'), {})[id]?.count ?? 0;
+
+test('I6: two relays (two processes) on one data folder never make more than two login attempts in a row', async () => {
+  const h1 = await harness({ FAKE_VSP_MODE: 'probe-fail' }); await h1.init(); const s = h1.addSystem({ name: 's' }, 'pw');
+  const h2 = await harness({ FAKE_VSP_MODE: 'probe-fail' }, { home: h1.home }); await h2.init();
+  await connect(h1, 's'); assert.equal(failsOf(s.id), 1);
+  const rs = await Promise.all([connect(h1, 's'), connect(h2, 's'), connect(h2, 's'), connect(h1, 's')]);
+  assert.equal(h1.spawnCount + h2.spawnCount, 2); assert.equal(failsOf(s.id), 2);
+  assert.ok(rs.every((r) => r.result.isError === true));
+});
+
+test('I6: a network failure or a refused identity pin gives the reserved attempt back', async () => {
+  const h = await harness({ FAKE_VSP_MODE: 'exit-at-start', FAKE_VSP_STDERR: 'dial tcp: lookup s.example.invalid: no such host' }); await h.init();
+  const s = h.addSystem({ name: 's' }, 'pw');
+  for (let i = 0; i < 3; i++) await connect(h, 's');
+  assert.equal(failsOf(s.id), 0); assert.equal(h.spawnCount, 3);
+});
+
+test('I7: a 401 in a forwarded result counts as a login failure, disconnects and is not retried', async () => {
+  const h = await harness({ FAKE_VSP_MODE: 'error', FAKE_VSP_ERROR_TEXT: 'HTTP 401 Unauthorized', FAKE_VSP_CALLS: callsFile }); await h.init();
+  const s = h.addSystem({ name: 's' }, 'pw');
+  await connect(h, 's');
+  const r = await callTool(h, 'GetSource', { name: 'X' });
+  assert.equal(r.result.isError, true); assert.equal(text(r), REJECTED);
+  assert.equal(h.spawnCount, 1); assert.equal(failsOf(s.id), 1); assert.equal(callsNamed('GetSource'), 1);
+  assert.match(text(await callTool(h, 'rapia_systems')), /현재: 연결 없음/);
+  await connect(h, 's'); // a successful login resets the count to 0
+  recordAuthFailure(s.id); // another window failed meanwhile
+  const r2 = await callTool(h, 'GetSource', { name: 'X' });
+  assert.equal(text(r2), `${REJECTED}\n${BLOCK_MSG('s')}`); assert.equal(failsOf(s.id), 2);
+  assert.match(text(await connect(h, 's')), /연결을 막았습니다/); assert.equal(h.spawnCount, 2);
+});
+
+test('I7: parallel calls rejected on one connection count once (M13); cookie systems are not counted', async () => {
+  const h = await harness({ FAKE_VSP_MODE: 'error', FAKE_VSP_ERROR_TEXT: 'logon failed', FAKE_VSP_DELAY_MS: '100' }); await h.init();
+  const s = h.addSystem({ name: 's' }, 'pw'); const c = h.addSystem({ name: 'c', auth: 'cookie', cookieFile }, null);
+  await connect(h, 's');
+  const rs = await Promise.all([callTool(h, 'GetSource'), callTool(h, 'SearchObject'), callTool(h, 'GetSource')]);
+  assert.ok(rs.every((r) => text(r) === REJECTED)); assert.equal(failsOf(s.id), 1);
+  await connect(h, 'c');
+  const rc = await callTool(h, 'GetSource');
+  assert.equal(text(rc), 'logon failed'); assert.equal(failsOf(c.id), 0);
+});
+
+test('I7: a 401 in the connect probe is answered with the rejection text and counted', async () => {
+  const h = await harness({ FAKE_VSP_MODE: 'probe-fail', FAKE_VSP_PROBE_TEXT: 'search failed: 401 Unauthorized' }); await h.init();
+  const s = h.addSystem({ name: 's' }, 'pw');
+  assert.equal(text(await connect(h, 's')), REJECTED); assert.equal(failsOf(s.id), 1);
+  assert.equal(text(await connect(h, 's')), `${REJECTED}\n${BLOCK_MSG('s')}`); assert.equal(failsOf(s.id), 2);
+});
+
+test('M13: parallel calls that expire again after one re-login count one failure, not one per call', async () => {
+  const h = await harness({ FAKE_VSP_MODE: 'expired-after-probe', FAKE_VSP_DELAY_MS: '100' }); await h.init(); const s = h.addSystem({ name: 's' }, 'pw');
+  await connect(h, 's');
+  const rs = await Promise.all([callTool(h, 'GetSource'), callTool(h, 'GetSource')]);
+  assert.ok(rs.every((r) => r.result.isError === true));
+  assert.equal(failsOf(s.id), 1); assert.equal(isAuthBlocked(s.id), false);
 });

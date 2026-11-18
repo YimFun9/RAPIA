@@ -67,3 +67,48 @@ test('corrupt state: clear recovers, record and isBlocked fail closed', () => {
   clearAuthFailures('0a1b2c3d');
   assert.deepEqual(readJson(f, null), {});
 });
+
+// --- Final review: I6 (reserve before the attempt), M5 (wrong shapes are blocked) ---
+
+test('I6: reserveAttempt gives at most two attempts; release and clear give them back', async () => {
+  const { reserveAttempt, releaseAttempt } = await import('../src/authguard.mjs');
+  const id = '0a1b2c3d';
+  assert.deepEqual(reserveAttempt(id), { ok: true }); assert.deepEqual(reserveAttempt(id), { ok: true });
+  assert.deepEqual(reserveAttempt(id), { ok: false }); assert.equal(isAuthBlocked(id), true);
+  releaseAttempt(id); assert.equal(isAuthBlocked(id), false);
+  assert.deepEqual(reserveAttempt(id), { ok: true }); assert.deepEqual(reserveAttempt(id), { ok: false });
+  clearAuthFailures(id); assert.deepEqual(reserveAttempt(id), { ok: true });
+  releaseAttempt(id); releaseAttempt(id); releaseAttempt(id);
+  assert.equal(readJson(dataPath('state', 'auth-fail.json'), {})[id], undefined);
+  assert.equal(fs.existsSync(dataPath('state', 'auth-fail.json.lock')), false);
+});
+
+test('I6: separate processes reserving at the same moment never get more than two attempts', async () => {
+  const { spawn } = await import('node:child_process');
+  const url = new URL('../src/authguard.mjs', import.meta.url).href;
+  const code = `import { reserveAttempt } from ${JSON.stringify(url)}; process.stdout.write(JSON.stringify(reserveAttempt('0a1b2c3d')));`;
+  const run = () => new Promise((resolve) => {
+    const p = spawn(process.execPath, ['--input-type=module', '-e', code], { env: { ...process.env, RAPIA_HOME: dir } });
+    let out = ''; p.stdout.on('data', (c) => { out += c; }); p.on('close', () => resolve(out));
+  });
+  const outs = await Promise.all(Array.from({ length: 8 }, run));
+  assert.equal(outs.filter((o) => o === '{"ok":true}').length, 2, outs.join(' '));
+  assert.equal(readJson(dataPath('state', 'auth-fail.json'), {})['0a1b2c3d'].count, 2);
+});
+
+test('I6: a stale lock left by a dead process is removed', async () => {
+  const { reserveAttempt } = await import('../src/authguard.mjs');
+  fs.mkdirSync(dataPath('state'), { recursive: true });
+  const lock = dataPath('state', 'auth-fail.json.lock'); fs.writeFileSync(lock, '999999');
+  const old = new Date(Date.now() - 60_000); fs.utimesSync(lock, old, old);
+  assert.deepEqual(reserveAttempt('0a1b2c3d'), { ok: true });
+});
+
+test('M5: a state file of the wrong shape counts as blocked, not as zero', async () => {
+  const { reserveAttempt } = await import('../src/authguard.mjs');
+  const f = dataPath('state', 'auth-fail.json'); fs.mkdirSync(dataPath('state'), { recursive: true });
+  for (const bad of ['[]', '[{"count":0}]', '{"0a1b2c3d":{"count":"x"}}', '{"0a1b2c3d":5}', '{"0a1b2c3d":{"count":-1}}', 'null', '7']) {
+    fs.writeFileSync(f, bad);
+    assert.equal(isAuthBlocked('0a1b2c3d'), true, bad); assert.deepEqual(reserveAttempt('0a1b2c3d'), { ok: false }, bad);
+  }
+});

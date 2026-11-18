@@ -157,3 +157,8 @@ test('formatEvent summarizes each event type', () => {
   const tc = f({ type: 'tool_call', system: 's', tool: 'EditSource', secondary: true, blocked: 'readonly' });
   assert.ok(tc.includes('보조') && tc.includes('차단'));
 });
+
+test('M13: formatEvent replaces control characters in free-text fields', () => {
+  const line = formatEvent({ ts: new Date(2026, 10, 17, 9, 0, 0).toISOString(), session: 'abcd1234', type: 'connect_failed', system: 's\u001b[2J', reason: 'bad\r\nFAKE 09:00:00 [zzzz] connect\u0007\u009b' });
+  assert.equal(/[\u0000-\u001f\u007f-\u009f]/.test(line), false); assert.ok(line.includes('FAKE'));
+});

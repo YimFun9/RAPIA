@@ -5,8 +5,11 @@ import { dataPath } from './paths.mjs';
 import { writeJsonAtomic } from './store.mjs';
 import { findSystem } from './systems.mjs';
 import { prepareConnection, startConnection, callTimeoutSec } from './connection.mjs';
-import { recordAuthFailure, clearAuthFailures, isAuthBlocked, isNetworkError, MAX_AUTH_FAILURES } from './authguard.mjs';
-import { isExpired } from './expiry.mjs';
+import {
+  recordAuthFailure, clearAuthFailures, isAuthBlocked, isNetworkError, MAX_AUTH_FAILURES, reserveAttempt, releaseAttempt,
+  authFailureCount,
+} from './authguard.mjs';
+import { isExpired, isAuthRejected, isAuthRejectedText } from './expiry.mjs';
 import { MSG, decorateResult, sidClient } from './guards.mjs';
 
 // Failures that are not a rejected logon: a wrong system pin (vsp stops before logon) or a vsp that cannot run.
@@ -43,24 +46,73 @@ export function createLoginGuard({ log, redact }) {
     return blockMessage(system);
   }
 
+  const counts = (system) => system.auth === 'saml' || system.auth === 'basic';
+  const relayError = (system, method, e, extra) => log.event('relay_error', {
+    system: system.name, method, reason: redact(String(e && e.message)).slice(0, 300), ...extra,
+  });
+
   /**
-   * Count a failed logon for saml and basic systems. Returns { failures, blocked } or null when not counted.
-   * If the count cannot be written, fail closed: the system is blocked for the rest of this session.
+   * Count a failed logon found outside a login attempt (a rejected or still-expired call) for saml and basic
+   * systems. Returns { failures, blocked } or null when not counted. If the count cannot be written, fail closed:
+   * the system is blocked for the rest of this session.
    */
   function countLoginFailure(system, reason, extra = {}) {
-    if (system.auth !== 'saml' && system.auth !== 'basic') return null;
+    if (!counts(system)) return null;
     if (isNetworkError(reason) || NOT_LOGIN_FAILURE_RE.test(reason)) return null;
     let failures;
     try {
       failures = recordAuthFailure(system.id);
     } catch (e) {
       unrecorded.add(system.id);
-      log.event('relay_error', { system: system.name, method: 'recordAuthFailure', reason: redact(String(e && e.message)).slice(0, 300), ...extra });
+      relayError(system, 'recordAuthFailure', e, extra);
       return { failures: undefined, blocked: true };
     }
     const blocked = failures >= MAX_AUTH_FAILURES;
     if (blocked) log.event('auth_blocked', { system: system.name, failures, ...extra });
     return { failures, blocked };
+  }
+
+  /**
+   * Reserve a login attempt in the shared state before vsp is started (saml and basic only), so that every
+   * process together makes at most MAX_AUTH_FAILURES attempts in a row.
+   * @returns {{ ok: true, reserved: boolean } | { ok: false, text: string, kind: 'blocked' | 'state' }}
+   */
+  function reserve(system, extra = {}) {
+    if (!counts(system)) return { ok: true, reserved: false };
+    if (unrecorded.has(system.id)) return { ok: false, text: blockMessage(system), kind: 'blocked' };
+    let r;
+    try {
+      r = reserveAttempt(system.id);
+    } catch (e) {
+      relayError(system, 'reserveAttempt', e, extra);
+      return { ok: false, text: MSG.authStateUnreadable, kind: 'state' };
+    }
+    if (r.ok) return { ok: true, reserved: true };
+    log.event('auth_blocked', { system: system.name, failures: MAX_AUTH_FAILURES, ...extra });
+    return { ok: false, text: blockMessage(system), kind: 'blocked' };
+  }
+
+  /**
+   * After a reserved attempt failed: a network error, a refused identity pin or a vsp that could not start gives
+   * the attempt back; a rejected login keeps it as the failure. Returns { failures, blocked } or null when the
+   * failure was not a rejected login.
+   */
+  function settleFailedAttempt(system, reason, extra = {}) {
+    if (isNetworkError(reason) || NOT_LOGIN_FAILURE_RE.test(reason)) {
+      try { releaseAttempt(system.id); } catch (e) { relayError(system, 'releaseAttempt', e, extra); }
+      return null;
+    }
+    let failures;
+    try { failures = authFailureCount(system.id); } catch { failures = Infinity; }
+    const blocked = failures >= MAX_AUTH_FAILURES;
+    if (blocked) log.event('auth_blocked', { system: system.name, failures: Number.isFinite(failures) ? failures : undefined, ...extra });
+    return { failures, blocked };
+  }
+
+  /** Whether the system is blocked now (no event). Unreadable state counts as blocked. */
+  function isBlockedNow(system) {
+    if (unrecorded.has(system.id)) return true;
+    try { return isAuthBlocked(system.id); } catch { return true; }
   }
 
   const locks = new Map(); // system id -> tail of the chain of logins waiting for that system
@@ -84,7 +136,7 @@ export function createLoginGuard({ log, redact }) {
     }
   }
 
-  return { blockMessage, blockedText, countLoginFailure, withLogin };
+  return { blockMessage, blockedText, countLoginFailure, reserve, settleFailedAttempt, isBlockedNow, withLogin };
 }
 
 /**
@@ -185,13 +237,17 @@ export function createConnectionManager(deps) {
     return conn;
   }
 
-  /** Log a failed spawn or probe, count it when it is a rejected logon. */
-  function startFailed(system, e) {
+  /**
+   * Log a failed spawn or probe of a reserved attempt: a rejected logon keeps the reservation as the failure,
+   * anything else gives it back. A probe answer that says SAP refused the login gets the rejection text.
+   */
+  function startFailed(system, e, reserved) {
     const reason = redact(e && e.message ? e.message : String(e));
-    const counted = guard.countLoginFailure(system, failureText(e), extra);
+    const counted = reserved ? guard.settleFailedAttempt(system, failureText(e), extra) : null;
     event('connect_failed', { system: system.name, auth: system.auth, reason: reason.slice(0, 500), authFailure: Boolean(counted) });
     notifyIfChanged();
-    return { reason, blocked: Boolean(counted && counted.blocked) };
+    const rejected = Boolean(counted) && isAuthRejectedText(e && e.probeText);
+    return { reason: rejected ? MSG.authRejected : reason, rejected, blocked: Boolean(counted && counted.blocked) };
   }
 
   const prepare = (system) => prepareConnection({ system, forceReadOnly: secondary, resolveVsp, baseEnv: env, onSecret: (s) => secrets.add(s) });
@@ -227,12 +283,19 @@ export function createConnectionManager(deps) {
       } catch (e) {
         return { text: prepareFailed(system, e), kind: 'prepare' };
       }
+      // The attempt is reserved in the shared state before vsp starts (I6); a refusal keeps the current connection.
+      const reservation = guard.reserve(system, extra);
+      if (!reservation.ok) return { text: reservation.text, kind: reservation.kind };
       if (stop) await stopCurrent(stop.reason, { wait: stop.wait });
       try {
         return { conn: await startCurrent(prepared) };
       } catch (e) {
-        const f = startFailed(system, e);
-        return f.blocked ? { text: guard.blockMessage(system), kind: 'start', nowBlocked: true } : { text: f.reason, kind: 'start' };
+        const f = startFailed(system, e, reservation.reserved);
+        if (f.blocked) {
+          const block = guard.blockMessage(system);
+          return { text: f.rejected ? `${MSG.authRejected}\n${block}` : block, kind: 'start', nowBlocked: true };
+        }
+        return { text: f.reason, kind: 'start' };
       }
     });
   }
@@ -332,21 +395,49 @@ export function createConnectionManager(deps) {
       return r.text === null ? expiredResult : toolResult(r.text, true);
     }
     const again = await attempt(r.conn, params, toolName);
+    if (isAuthRejected(again)) {
+      expired({ retried: true, recovered: false });
+      return afterAuthRejected(r.conn, toolName);
+    }
     if (!isExpired(again)) {
       expired({ retried: true, recovered: true });
       return again;
     }
     expired({ retried: true, recovered: false });
-    const counted = guard.countLoginFailure(system, '', extra);
+    const blocked = countOncePerConnection(r.conn);
     if (!isEnded()) await enqueue(async () => { if (current === r.conn) { await stopCurrent('expired'); notifyIfChanged(); } });
-    return toolResult(counted && counted.blocked ? guard.blockMessage(system) : MSG.reloginFailed, true);
+    return toolResult(blocked ? guard.blockMessage(system) : MSG.reloginFailed, true);
+  }
+
+  /**
+   * Count one login failure for a connection, however many parallel calls find it: the first counts, the others
+   * only read whether the system is blocked now (M13). Returns whether the system is blocked.
+   */
+  function countOncePerConnection(conn) {
+    if (conn.loginFailureCounted) return guard.isBlockedNow(conn.system);
+    conn.loginFailureCounted = true;
+    const counted = guard.countLoginFailure(conn.system, '', extra);
+    return Boolean(counted && counted.blocked);
+  }
+
+  /**
+   * I7: SAP refused the login in a forwarded result (saml and basic). Counted as a login failure, the connection is
+   * stopped and the call is not retried (a re-login would send the same refused credentials again).
+   */
+  async function afterAuthRejected(conn, toolName) {
+    event('auth_rejected', { system: conn.system.name, tool: toolName });
+    const blocked = countOncePerConnection(conn);
+    if (!isEnded()) await enqueue(async () => { if (current === conn) { await stopCurrent('auth_rejected'); notifyIfChanged(); } });
+    return toolResult(blocked ? `${MSG.authRejected}\n${guard.blockMessage(conn.system)}` : MSG.authRejected, true);
   }
 
   /** Forward a call with timeout, expiry handling, redaction, hint and result line; one tool_call event. */
   async function guardedCall(conn, { params, fields, write }) {
     const started = now();
     let result = await attempt(conn, params, fields.tool);
-    if (isExpired(result)) result = await afterExpired(conn, params, fields.tool, result);
+    const counted = conn.system.auth === 'saml' || conn.system.auth === 'basic';
+    if (counted && isAuthRejected(result)) result = await afterAuthRejected(conn, fields.tool);
+    else if (isExpired(result)) result = await afterExpired(conn, params, fields.tool, result);
     event('tool_call', { ...fields, ok: !(result && result.isError), ms: now() - started });
     return decorateResult(redactAll(result), { tool: fields.tool, system: conn.system, write, secondary });
   }

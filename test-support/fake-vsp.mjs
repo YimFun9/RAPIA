@@ -36,7 +36,9 @@ function handleCall(msg) {
 
   if (mode === 'probe-fail' || callCount === 1) {
     // The relay's connect probe is always normal except in probe-fail mode; its answer can be held back.
-    const result = mode === 'probe-fail' ? htmlResult() : ok();
+    // FAKE_VSP_PROBE_TEXT replaces the HTML text of probe-fail (for example a 401 answer).
+    const failText = process.env.FAKE_VSP_PROBE_TEXT;
+    const result = mode !== 'probe-fail' ? ok() : failText ? { content: [{ type: 'text', text: failText }], isError: true } : htmlResult();
     const probeDelay = Number(process.env.FAKE_VSP_PROBE_DELAY_MS) || 0;
     if (!probeDelay) return send(result);
     held++;
