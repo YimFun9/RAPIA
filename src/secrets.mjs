@@ -55,22 +55,57 @@ function writeFileAtomic(file, text, mode) {
   }
 }
 
-export function setSecret(id, value) {
-  checkId(id);
-  if (typeof value !== 'string' || value === '') throw new Error('비밀번호 값이 올바르지 않습니다.');
+// The protected text holds the password and the url and user it was registered for. A text without this marker
+// is an old plain password: its binding is unknown (url and user null), and a connect refuses it.
+const SECRET_MARK = 'rapia-secret-v2\n';
+
+const bound = (v) => (typeof v === 'string' ? v : null);
+
+/** The text that is protected and stored: the marker and a JSON body. */
+export function encodeSecret(password, binding) {
+  return SECRET_MARK + JSON.stringify({ password, url: bound(binding?.url), user: bound(binding?.user) });
+}
+
+/** @returns {{ password: string, url: string | null, user: string | null }} */
+export function decodeSecret(text) {
+  if (!text.startsWith(SECRET_MARK)) return { password: text, url: null, user: null };
+  try {
+    const o = JSON.parse(text.slice(SECRET_MARK.length));
+    if (o && typeof o.password === 'string') return { password: o.password, url: bound(o.url), user: bound(o.user) };
+  } catch { /* fall through */ }
+  return { password: text, url: null, user: null };
+}
+
+function protect(plain) {
+  return runPs(PS_PROTECT, Buffer.from(plain, 'utf8').toString('base64'), '비밀번호를 암호화하지 못했습니다.');
+}
+
+function unprotect(stored) {
+  return Buffer.from(runPs(PS_UNPROTECT, stored.trim(), '저장된 비밀번호를 복호화하지 못했습니다.'), 'base64').toString('utf8');
+}
+
+function ensureDir() {
   const dir = dataPath('secrets');
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  if (secretBackend() === 'dpapi') {
-    const enc = runPs(PS_PROTECT, Buffer.from(value, 'utf8').toString('base64'), '비밀번호를 암호화하지 못했습니다.');
-    writeFileAtomic(secretFile(id), enc, 0o600);
-  } else {
-    fs.chmodSync(dir, 0o700);
-    writeFileAtomic(secretFile(id), value, 0o600);
-  }
+  if (secretBackend() !== 'dpapi') fs.chmodSync(dir, 0o700);
+  return dir;
+}
+
+/**
+ * Store the password of a system, bound to the url and user it is meant for (binding: { url, user }). Without a
+ * binding the password is stored unbound and a connect refuses it. Clears the system's login failures.
+ */
+export function setSecret(id, value, binding = null) {
+  checkId(id);
+  if (typeof value !== 'string' || value === '') throw new Error('비밀번호 값이 올바르지 않습니다.');
+  ensureDir();
+  const plain = encodeSecret(value, binding);
+  writeFileAtomic(secretFile(id), secretBackend() === 'dpapi' ? protect(plain) : plain, 0o600);
   clearAuthFailures(id);
 }
 
-export function getSecret(id) {
+/** The stored password with its binding, or null when none is stored. Decrypts. */
+export function getSecretRecord(id) {
   checkId(id);
   let text;
   try {
@@ -79,11 +114,40 @@ export function getSecret(id) {
     if (e.code === 'ENOENT') return null;
     throw e;
   }
+  return decodeSecret(secretBackend() === 'dpapi' ? unprotect(text) : text);
+}
+
+/** The stored password, or null. */
+export function getSecret(id) {
+  const r = getSecretRecord(id);
+  return r ? r.password : null;
+}
+
+/** True when a password file exists for the system. Decrypts nothing. */
+export function hasSecret(id) {
+  checkId(id);
+  return fs.existsSync(secretFile(id));
+}
+
+/**
+ * Round trip of the storage method without touching any system's password or login-failure state: on Windows
+ * protect and unprotect in memory, elsewhere a 600 file in the secrets folder that is removed again.
+ * @returns {true} throws with the reason on failure
+ */
+export function secretSelfTest() {
+  const value = `rapia-self-test-${crypto.randomBytes(4).toString('hex')}`;
   if (secretBackend() === 'dpapi') {
-    const plain = runPs(PS_UNPROTECT, text.trim(), '저장된 비밀번호를 복호화하지 못했습니다.');
-    return Buffer.from(plain, 'base64').toString('utf8');
+    if (unprotect(protect(value)) !== value) throw new Error('꺼낸 값이 다릅니다');
+    return true;
   }
-  return text;
+  const file = path.join(ensureDir(), `self-test.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`);
+  try {
+    writeFileAtomic(file, value, 0o600);
+    if (fs.readFileSync(file, 'utf8') !== value) throw new Error('꺼낸 값이 다릅니다');
+  } finally {
+    fs.rmSync(file, { force: true });
+  }
+  return true;
 }
 
 export function deleteSecret(id) {

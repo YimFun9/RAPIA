@@ -49,7 +49,7 @@ function splitDisallowedOps(extraArgs) {
  */
 export function buildLaunch(system, opts) {
   const { vspPath, secret, baseEnv = process.env, forceReadOnly = false } = opts;
-  const readOnly = Boolean(system.readOnly || forceReadOnly);
+  const readOnly = system.readOnly !== false || forceReadOnly; // writable only when the record says exactly false
 
   if (!['saml', 'basic', 'cookie'].includes(system.auth)) throw new Error('인증 방식이 올바르지 않습니다');
   const extra = system.extraArgs;

@@ -171,12 +171,28 @@ function cleanStale(F) {
   } catch { /* ignore */ }
 }
 
+const hashCache = new Map(); // `${path}|${size}|${mtimeMs}` -> sha256 hex, for the life of the process
+
+/** sha256 of a file, computed once per path, size and modification time. */
+function fileSha256(file, F) {
+  const st = F.statSync(file);
+  const key = `${path.resolve(file)}|${st.size}|${st.mtimeMs}`;
+  if (hashCache.has(key)) return hashCache.get(key);
+  const hex = crypto.createHash('sha256').update(F.readFileSync(file)).digest('hex');
+  hashCache.set(key, hex);
+  return hex;
+}
+
+const MSG_TAMPERED = 'vsp 파일이 설치된 것과 다릅니다. rapia vsp install로 다시 설치하세요.';
+
 export async function resolveVsp(deps) {
   const d = withDefaults(deps);
   const custom = d.env.RAPIA_VSP_PATH;
   let file;
   let managed;
+  let recorded = null; // sha256 recorded for the managed copy, or null when none was recorded yet
   if (custom) {
+    if (!path.isAbsolute(custom)) return { error: 'RAPIA_VSP_PATH는 절대 경로여야 합니다.' };
     if (!d.fs.existsSync(custom)) return { error: `RAPIA_VSP_PATH가 가리키는 파일이 없습니다: ${custom}` };
     file = custom;
     managed = false;
@@ -186,11 +202,24 @@ export async function resolveVsp(deps) {
       return { error: 'vsp가 설치돼 있지 않습니다. rapia_vsp 도구의 install로 설치할 수 있습니다.' };
     }
     managed = true;
+    // The managed copy must be the file RAPIA installed: its hash is checked before it is run at all.
+    let state = {};
+    try { state = readState(); } catch { state = {}; }
+    recorded = typeof state.sha256 === 'string' && state.sha256 ? state.sha256 : null;
+    if (recorded) {
+      let actual;
+      try { actual = fileSha256(file, d.fs); } catch { return { error: MSG_TAMPERED }; }
+      if (actual !== recorded) return { error: MSG_TAMPERED };
+    }
   }
   const version = await readVersionOf(file, d);
   if (!version) return { error: `vsp 버전을 확인할 수 없습니다: ${file}` };
   if (compareVersions(version, MIN_VSP) < 0) {
     return { error: `vsp v${MIN_VSP} 이상이 필요합니다(현재 v${version}).` };
+  }
+  if (managed && !recorded) {
+    // Installed before hashes were recorded: accepted once, and its hash recorded from now on.
+    try { writeState(d.fs, { ...readState(), sha256: fileSha256(file, d.fs) }); } catch { /* checked again next time */ }
   }
   return { path: file, version, managed };
 }
@@ -275,7 +304,7 @@ export async function installVsp(deps) {
     undos.push(() => F.rmSync(target, { force: true }));
     const version = await readVersionOf(target, d);
     if (!version) throw new Error('설치한 vsp의 버전을 확인할 수 없습니다.');
-    writeState(F, { ...state, version });
+    writeState(F, { ...state, version, sha256: fileSha256(target, F) });
     quietRm(F, aside);
     return { version };
   } catch (e) {
@@ -334,7 +363,7 @@ export async function updateVsp(deps) {
     undos.push(() => F.rmSync(target, { force: true }));
     const version = await readVersionOf(target, d);
     if (!version) throw new Error('새 vsp의 버전을 확인할 수 없습니다.');
-    writeState(F, { ...state, version, prevVersion: current ?? null });
+    writeState(F, { ...state, version, prevVersion: current ?? null, sha256: fileSha256(target, F), prevSha256: state.sha256 ?? null });
     quietRm(F, aside);
     return { from: current ?? null, to: version };
   } catch (e) {
@@ -368,7 +397,7 @@ export function rollbackVsp(deps) {
       F.renameSync(swap, prev);
       undos.push(() => F.renameSync(prev, swap));
     }
-    writeState(F, { ...state, version: to, prevVersion: from });
+    writeState(F, { ...state, version: to, prevVersion: from, sha256: state.prevSha256 ?? null, prevSha256: state.sha256 ?? null });
     return { from, to };
   } catch (e) {
     undoAll(undos);

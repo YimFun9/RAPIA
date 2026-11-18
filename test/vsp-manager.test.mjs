@@ -381,6 +381,8 @@ test('versionCache: an unchanged binary is run for its version once; a changed o
   for (let i = 0; i < 3; i++) assert.equal((await resolveVsp({ runVersion: counting, env: {}, versionCache })).version, '2.62.1');
   assert.equal(n, 1);
   fs.writeFileSync(managedVspPath(), binFor('2.63.0'));
+  // I14: a replaced managed binary is refused unless its hash is the recorded one, so record it as an install would.
+  fs.writeFileSync(path.join(dir, 'vsp', 'state.json'), JSON.stringify({ sha256: sha(binFor('2.63.0')) }));
   fs.utimesSync(managedVspPath(), new Date(), new Date(Date.now() + 5000));
   assert.equal((await resolveVsp({ runVersion: counting, env: {}, versionCache })).version, '2.63.0');
   assert.equal(n, 2);
@@ -411,4 +413,36 @@ test('an aborted signal stops a pending download: no temp file, the managed copy
     assert.equal(fs.readFileSync(managedVspPath(), 'utf8'), 'FAKEBIN:2.62.1');
   }
   assert.ok(base.log.every((c) => c.init.signal instanceof AbortSignal));
+});
+
+// --- Final review: I14 ---
+
+test('I14: install records the sha256; a managed binary changed afterwards is refused', async () => {
+  await installVsp({ fetch: fakeFetch({}), runVersion });
+  assert.equal(stateOf().sha256, sha(binFor('2.62.1')));
+  assert.equal((await resolveVsp({ runVersion, env: {} })).version, '2.62.1');
+  fs.writeFileSync(managedVspPath(), binFor('2.99.10')); // a different size: the hash cache is keyed on size and mtime
+  assert.deepEqual(await resolveVsp({ runVersion, env: {} }), { error: 'vsp 파일이 설치된 것과 다릅니다. rapia vsp install로 다시 설치하세요.' });
+});
+
+test('I14: update and rollback keep the recorded sha256 in step with the files', async () => {
+  await installVsp({ fetch: fakeFetch({ latest: 'v2.62.1' }), runVersion });
+  await updateVsp({ fetch: fakeFetch({ latest: 'v2.63.0' }), runVersion });
+  assert.equal(stateOf().sha256, sha(binFor('2.63.0'))); assert.equal(stateOf().prevSha256, sha(binFor('2.62.1')));
+  rollbackVsp();
+  assert.equal(stateOf().sha256, sha(binFor('2.62.1'))); assert.equal(stateOf().prevSha256, sha(binFor('2.63.0')));
+  assert.equal((await resolveVsp({ runVersion, env: {} })).version, '2.62.1');
+});
+
+test('I14: a managed binary without a recorded hash is accepted once and its hash recorded', async () => {
+  placeManaged('2.62.1');
+  assert.equal((await resolveVsp({ runVersion, env: {} })).version, '2.62.1');
+  assert.equal(stateOf().sha256, sha(binFor('2.62.1')));
+  fs.writeFileSync(managedVspPath(), binFor('2.62.20'));
+  assert.match((await resolveVsp({ runVersion, env: {} })).error, /설치된 것과 다릅니다/);
+});
+
+test('I14: RAPIA_VSP_PATH must be an absolute path', async () => {
+  assert.deepEqual(await resolveVsp({ runVersion, env: { RAPIA_VSP_PATH: 'vsp.exe' } }), { error: 'RAPIA_VSP_PATH는 절대 경로여야 합니다.' });
+  assert.deepEqual(await resolveVsp({ runVersion, env: { RAPIA_VSP_PATH: './bin/vsp' } }), { error: 'RAPIA_VSP_PATH는 절대 경로여야 합니다.' });
 });

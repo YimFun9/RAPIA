@@ -5,7 +5,7 @@ import { dataPath } from './paths.mjs';
 import { getSetting, setSetting } from './store.mjs';
 import {
   listSystems, findSystem, findSystemByName, upsertSystem, removeSystem, validateSystem, maskUser,
-  describeSystem, exportSystems, importSystems,
+  describeSystem, exportSystems, importSystems, previewImport,
 } from './systems.mjs';
 import { setSecret, deleteSecret, secretBackend } from './secrets.mjs';
 import { clearAuthFailures, isAuthBlocked } from './authguard.mjs';
@@ -162,13 +162,17 @@ async function systemAdd(ctx) {
     if (!(await ctx.yes(WARN_URL))) { ctx.out('취소했습니다. 아무것도 저장하지 않았습니다.'); return 1; }
   }
 
+  // The stored password is bound to the address and user: when either changes it must be entered again.
+  const rebind = Boolean(existing) && passwordNeeded
+    && (cand.url.replace(/\/+$/, '') !== existing.url || user !== existing.user);
   let password = '';
   if (passwordNeeded) {
-    if (existing) ctx.out('비밀번호를 바꾸지 않으려면 빈 값을 두 번 입력하세요.');
+    if (rebind) ctx.out('주소나 아이디가 바뀌어 비번을 다시 입력해야 합니다.');
+    else if (existing) ctx.out('비밀번호를 바꾸지 않으려면 빈 값을 두 번 입력하세요.');
     const pw = await askPasswordTwice(ctx);
     if (pw.mismatch) { ctx.out('비밀번호가 서로 다릅니다. 아무것도 저장하지 않았습니다.'); return 1; }
     password = pw.value;
-    if (!password && !existing) { ctx.out('비밀번호가 비어 있습니다. 아무것도 저장하지 않았습니다.'); return 1; }
+    if (!password && (!existing || rebind)) { ctx.out('비밀번호가 비어 있습니다. 아무것도 저장하지 않았습니다.'); return 1; }
   }
 
   const input = { name, customer, env, url, client, sid, language, auth };
@@ -206,7 +210,7 @@ async function systemAdd(ctx) {
 
   if (password) {
     try {
-      setSecret(system.id, password);
+      setSecret(system.id, password, { url: system.url, user: system.user });
       changed.push('password');
     } catch (err) {
       rollback();
@@ -228,10 +232,16 @@ async function systemAdd(ctx) {
 async function systemSetPassword(ctx, args) {
   const s = needSystem(ctx, args[0]);
   if (!s) return 1;
+  // The user sees where the password will be sent before typing it (the system may have been made by the agent).
+  ctx.out(`시스템: ${s.name}`);
+  ctx.out(`주소: ${s.url}`);
+  ctx.out(`환경: ${s.env}`);
+  ctx.out(`인증 방식: ${s.auth}`);
+  ctx.out(s.readOnly === false ? '쓰기 가능' : '읽기 전용');
   const pw = await askPasswordTwice(ctx);
   if (pw.mismatch) { ctx.out('비밀번호가 서로 다릅니다. 저장하지 않았습니다.'); return 1; }
   try {
-    setSecret(s.id, pw.value);
+    setSecret(s.id, pw.value, { url: s.url, user: s.user });
   } catch (err) {
     ctx.out(`비밀번호를 저장하지 못했습니다: ${err.message}`);
     return 1;
@@ -253,9 +263,31 @@ async function systemSetUrl(ctx, args) {
   ctx.out(`현재 주소: ${s.url}`);
   ctx.out(`새 주소: ${next}`);
   if (!(await ctx.yes(WARN_URL))) { ctx.out('취소했습니다.'); return 1; }
+  // The stored password is bound to the old address: it is entered again in the same run.
+  let password = '';
+  if (s.auth === 'saml' || s.auth === 'basic') {
+    ctx.out('주소가 바뀌면 비번을 다시 입력해야 합니다.');
+    const pw = await askPasswordTwice(ctx);
+    if (pw.mismatch) { ctx.out('비밀번호가 서로 다릅니다. 아무것도 저장하지 않았습니다.'); return 1; }
+    if (!pw.value) { ctx.out('비밀번호가 비어 있습니다. 아무것도 저장하지 않았습니다.'); return 1; }
+    password = pw.value;
+  }
   upsertSystem({ name: s.name, url: next }, { allowProtected: true });
-  ctx.log('system_saved', { system: s.name, created: false, changed: ['url'] });
+  const changed = ['url'];
+  if (password) {
+    try {
+      setSecret(s.id, password, { url: next, user: s.user });
+      changed.push('password');
+    } catch (err) {
+      try { upsertSystem({ name: s.name, url: s.url }, { allowProtected: true }); } catch { /* best effort */ }
+      ctx.out(`비밀번호를 저장하지 못했습니다: ${err.message}`);
+      ctx.out('아무것도 저장하지 않았습니다.');
+      return 1;
+    }
+  }
+  ctx.log('system_saved', { system: s.name, created: false, changed });
   ctx.out('주소를 바꿨습니다.');
+  if (password) secretNotice(ctx);
   return 0;
 }
 
@@ -339,16 +371,39 @@ function readJsonFile(ctx, file, label) {
   }
 }
 
-function systemImport(ctx, args) {
+/** A field value as shown in an old -> new line. */
+function shown(v) {
+  if (Array.isArray(v)) return v.length ? v.join(' ') : '(없음)';
+  if (v === undefined || v === null || v === '') return '(없음)';
+  return String(v);
+}
+
+async function systemImport(ctx, args) {
   if (!args[0]) throw usage();
   const f = readJsonFile(ctx, args[0], '가져올');
   if (!f) return 1;
-  const { added, updated } = importSystems(f.data);
+  // Validates every item first; an existing system whose protected fields change needs a yes, field by field.
+  const plan = previewImport(f.data);
+  const skip = [];
+  const rebound = [];
+  for (const it of plan) {
+    if (it.created || it.changes.length === 0) continue;
+    ctx.out(`${it.name}: 바뀌는 항목`);
+    for (const c of it.changes) ctx.out(`  ${c.field}: ${shown(c.from)} -> ${shown(c.to)}`);
+    if (await ctx.yes(`${it.name}의 위 항목을 바꿉니까? (yes 입력)`)) {
+      if (it.changes.some((c) => c.field === 'url' || c.field === 'user')) rebound.push(it.name);
+    } else {
+      ctx.out(`건너뜀: ${it.name}`);
+      skip.push(it.name);
+    }
+  }
+  const { added, updated } = importSystems(f.data, { skip });
   for (const name of added) ctx.log('system_saved', { system: name, created: true, changed: [], via: 'import' });
   for (const name of updated) ctx.log('system_saved', { system: name, created: false, changed: [], via: 'import' });
   ctx.out(`추가: ${added.length ? added.join(', ') : '없음'}`);
   ctx.out(`갱신: ${updated.length ? updated.join(', ') : '없음'}`);
-  ctx.out('비밀번호는 가져오지 않습니다. rapia system set-password <이름> 으로 따로 등록하세요.');
+  ctx.out('비밀번호는 가져오지 않습니다. rapia system set-password "<이름>" 으로 따로 등록하세요.');
+  for (const name of rebound) ctx.out(`${name}: 주소나 아이디가 바뀌어 비번을 다시 등록해야 연결됩니다: rapia system set-password "${name}"`);
   return 0;
 }
 

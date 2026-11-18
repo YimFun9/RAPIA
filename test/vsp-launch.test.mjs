@@ -122,3 +122,11 @@ test('underscore spellings of --disallowed-ops are merged like the hyphen ones',
     assert.ok(opsOf(a).startsWith('D'));
   }
 });
+
+test('I3: only readOnly exactly false launches writable', () => {
+  for (const readOnly of [undefined, 'false', 0, null, true]) {
+    const a = buildLaunch({ ...base, readOnly }, { vspPath: 'v', secret: 'p', baseEnv: {} }).args;
+    assert.ok(a.includes('--read-only'), String(readOnly)); assert.equal(a.includes('--allow-transportable-edits'), false);
+  }
+  assert.equal(buildLaunch(base, { vspPath: 'v', secret: 'p', baseEnv: {} }).args.includes('--read-only'), false);
+});

@@ -23,7 +23,8 @@ const RAPIA_VERSION = (() => {
 })();
 
 const NOT_CONNECTED = '연결된 시스템이 없습니다. 먼저 rapia_systems로 목록을 보고 rapia_connect로 연결하세요.';
-const PROTECTED_NOTE = '주소, 인증 방식, 쿠키 파일, 읽기 전용, 추가 옵션은 터미널에서만 바꿀 수 있습니다.';
+const PROTECTED_NOTE = '주소, SID, 클라이언트, 인증 방식, 쿠키 파일, 읽기 전용, 추가 옵션은 터미널에서만 바꿀 수 있습니다.';
+const AUTH_NOTE = '인증 방식은 대화로 정할 수 없습니다. 대화로 만든 시스템은 saml 방식으로 등록됩니다. basic이나 cookie 시스템은 터미널에서 rapia system add로 등록하세요.';
 const VERBOSE_ARGS_MAX = 500;
 const LOG_LIMIT_DEFAULT = 50;
 const SWITCH_WAIT_MS = 10000;
@@ -174,24 +175,28 @@ export function createRelay(deps) {
 
   function systemSaveTool(args) {
     const input = {};
+    // auth is never taken from the conversation: a system created here is always saml.
     for (const k of ['name', 'customer', 'env', 'url', 'client', 'sid', 'language', 'user', ...PROTECTED_FIELDS]) {
-      if (args[k] !== undefined) input[k] = args[k];
+      if (k !== 'auth' && args[k] !== undefined) input[k] = args[k];
     }
+    const authGiven = Object.hasOwn(args, 'auth');
     let r;
     try {
       r = upsertSystem(input);
     } catch (e) {
-      return toolResult(e.message, true);
+      return toolResult(authGiven ? `${e.message}\n${AUTH_NOTE}` : e.message, true);
     }
     const lines = [];
     if (r.created) lines.push(`${r.system.name} 시스템을 등록했습니다.`);
     else if (r.changed.length) lines.push(`${r.system.name} 시스템을 고쳤습니다: ${r.changed.join(', ')}`);
     else lines.push(`${r.system.name} 시스템에서 바뀐 항목이 없습니다.`);
-    // Protected fields are ignored on update; on create only url and auth are taken.
-    const ignored = PROTECTED_FIELDS.filter((k) => Object.hasOwn(args, k) && !(r.created && (k === 'url' || k === 'auth')));
+    // Protected fields are ignored on update; on create only url, sid and client are taken.
+    const takenOnCreate = ['url', 'sid', 'client'];
+    const ignored = PROTECTED_FIELDS.filter((k) => k !== 'auth' && Object.hasOwn(args, k) && !(r.created && takenOnCreate.includes(k)));
     if (ignored.length) lines.push(PROTECTED_NOTE);
+    if (authGiven) lines.push(AUTH_NOTE);
     if (Object.hasOwn(args, 'password')) lines.push('비번은 대화로 받지 않습니다. 입력한 비번은 저장하지 않았습니다.');
-    lines.push(`비번은 터미널에서 rapia system set-password ${r.system.name} 명령으로 등록하세요.`);
+    lines.push(`비번은 터미널에서 rapia system set-password "${r.system.name}" 명령으로 등록하세요.`);
     if (r.created || r.changed.length) log.event('system_saved', { system: r.system.name, by: 'agent', created: r.created, changed: r.changed });
     return toolResult(lines.join('\n'));
   }

@@ -1,5 +1,6 @@
 // One connection to a registered SAP system: a vsp child that passed the connect probe.
-import { getSecret } from './secrets.mjs';
+import { getSecretRecord } from './secrets.mjs';
+import { validateSystem } from './systems.mjs';
 import { callTimeoutSec } from './store.mjs';
 import { buildLaunch, PROBE } from './vsp-launch.mjs';
 import { resultText } from './guards.mjs';
@@ -33,10 +34,25 @@ async function listAllTools(child) {
 export async function prepareConnection(opts) {
   const { system, forceReadOnly = false, resolveVsp, baseEnv = process.env } = opts;
 
+  // A record that does not validate (hand-edited, or from an older version) is never connected.
+  const problems = validateSystem(system);
+  if (problems.length > 0) {
+    const list = problems.map((p) => p.replace(/\.$/, '')).join(', ');
+    throw new Error(`등록 정보가 올바르지 않아 연결하지 않았습니다: ${list}. 터미널에서 rapia system add로 다시 등록하세요.`);
+  }
+
   const vsp = await resolveVsp();
   if (!vsp || vsp.error) throw new Error(vsp && vsp.error ? vsp.error : 'vsp를 찾을 수 없습니다.');
 
-  const secret = system.auth === 'cookie' ? null : getSecret(system.id);
+  let secret = null;
+  if (system.auth !== 'cookie') {
+    const rec = getSecretRecord(system.id);
+    // The password goes only to the address and account it was registered for.
+    if (rec && (rec.url !== system.url || rec.user !== system.user)) {
+      throw new Error(`등록 뒤에 주소나 아이디가 바뀌었습니다. 터미널에서 rapia system set-password "${system.name}"으로 비번을 다시 등록하세요.`);
+    }
+    secret = rec ? rec.password : null;
+  }
   if (secret && opts.onSecret) opts.onSecret(secret);
 
   let launch;
@@ -44,11 +60,12 @@ export async function prepareConnection(opts) {
     launch = buildLaunch(system, { vspPath: vsp.path, secret, baseEnv, forceReadOnly });
   } catch (e) {
     if (e.message === '비번이 등록되지 않았습니다') {
-      throw new Error(`비번이 등록되지 않았습니다. 터미널에서 rapia system set-password ${system.name} 명령으로 등록하세요.`);
+      throw new Error(`비번이 등록되지 않았습니다. 터미널에서 rapia system set-password "${system.name}" 명령으로 등록하세요.`);
     }
     throw e;
   }
-  return { system, readOnly: Boolean(system.readOnly || forceReadOnly), launch, secret, vspVersion: vsp.version || '' };
+  // Writable only when the record says exactly false.
+  return { system, readOnly: system.readOnly !== false || forceReadOnly, launch, secret, vspVersion: vsp.version || '' };
 }
 
 /**

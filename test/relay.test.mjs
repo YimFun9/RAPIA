@@ -11,7 +11,7 @@ afterEach(cleanupHarnesses);
 
 const OWN = ['rapia_systems', 'rapia_connect', 'rapia_disconnect', 'rapia_status', 'rapia_system_save', 'rapia_log', 'rapia_cts_create', 'rapia_read_other', 'rapia_vsp'];
 const SAP_REFUSAL = '범용 SAP 도구는 RAPIA에서 사용할 수 없습니다. 개별 도구를 사용하세요.';
-const PROTECTED_NOTE = '주소, 인증 방식, 쿠키 파일, 읽기 전용, 추가 옵션은 터미널에서만 바꿀 수 있습니다.';
+const PROTECTED_NOTE = '주소, SID, 클라이언트, 인증 방식, 쿠키 파일, 읽기 전용, 추가 옵션은 터미널에서만 바꿀 수 있습니다.'; // M10: SID, 클라이언트 added
 
 test('before connect: only own tools are listed, vsp tool call explains how to connect', async () => {
   const h = await harness(); await h.init();
@@ -97,7 +97,7 @@ test('rapia_system_save ignores password, cannot change protected fields, and is
   const r = await h.call('tools/call', { name: 'rapia_system_save', arguments: { name: 'p', user: 'new@example.invalid', url: 'https://other.example.invalid', password: 'x', readOnly: false, extraArgs: ['--x'] } });
   assert.match(text(r), /비번은 대화로 받지 않습니다/); assert.equal(h.system('p').readOnly, true); assert.deepEqual(h.system('p').extraArgs, []);
   assert.equal(h.system('p').url, 'https://s.example.invalid'); assert.ok(text(r).includes(PROTECTED_NOTE));
-  assert.match(text(r), /rapia system set-password p/);
+  assert.match(text(r), /rapia system set-password "p"/); // M9: quoted
   assert.equal(h.system('p').user, 'new@example.invalid'); assert.deepEqual(h.events().find((e) => e.type === 'system_saved').changed, ['user']);
   assert.equal(fs.existsSync(path.join(h.home, 'secrets', `${h.system('p').id}.dpapi`)) || fs.existsSync(path.join(h.home, 'secrets', `${h.system('p').id}.key`)), true);
   assert.equal(fs.readFileSync(path.join(h.home, 'systems.json'), 'utf8').includes('password'), false);
@@ -111,10 +111,12 @@ test('rapia_system_save creates a system, reports validation errors, and logs on
   const same = await h.call('tools/call', { name: 'rapia_system_save', arguments: { name: 'n', client: '200' } });
   assert.equal(same.result.isError, undefined);
   assert.equal(h.events().filter((e) => e.type === 'system_saved').length, 1);
-  const bad = await h.call('tools/call', { name: 'rapia_system_save', arguments: { name: 'n', client: '12' } });
-  assert.equal(bad.result.isError, true); assert.match(text(bad), /클라이언트는 숫자 3자리/);
+  // M10: client is protected on an existing system, so the validation error is shown with another field.
+  const bad = await h.call('tools/call', { name: 'rapia_system_save', arguments: { name: 'n', language: 'KOR' } });
+  assert.equal(bad.result.isError, true); assert.match(text(bad), /언어는 비우거나 영문 2자/);
   const cookie = await h.call('tools/call', { name: 'rapia_system_save', arguments: { name: 'c', url: 'https://c.example.invalid', client: '100', auth: 'cookie' } });
-  assert.equal(cookie.result.isError, true); assert.match(text(cookie), /쿠키 방식 시스템은 터미널에서만/);
+  // M10: auth is not taken at all; without a user the saml system it would become is invalid, and the note says why.
+  assert.equal(cookie.result.isError, true); assert.match(text(cookie), /이 인증 방식에는 사용자가 필요합니다/); assert.match(text(cookie), /인증 방식은 대화로 정할 수 없습니다/);
 });
 
 test('events are logged with object and write flag, and without argument content', async () => {
@@ -200,4 +202,64 @@ test('closing the input stops the child and logs session_end', async () => {
   await h.call('tools/call', { name: 'rapia_connect', arguments: { system: 's' } });
   await h.close();
   assert.ok(h.events().some((e) => e.type === 'session_end'));
+});
+
+// --- Final review: I3, I1, M10 ---
+
+const connectTo = (h, system) => h.call('tools/call', { name: 'rapia_connect', arguments: { system } });
+const editRecord = (h, name, fn) => {
+  const file = path.join(h.home, 'systems.json'); const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+  fn(data.systems.find((s) => s.name === name)); fs.writeFileSync(file, JSON.stringify(data));
+};
+const failCount = (h, id) => { try { return JSON.parse(fs.readFileSync(path.join(h.home, 'state', 'auth-fail.json'), 'utf8'))[id]?.count ?? 0; } catch { return 0; } };
+
+test('I3: a record that does not validate is not connectable, on either connection; nothing spawned or counted', async () => {
+  const mutations = [(s) => { delete s.readOnly; }, (s) => { s.url = 'http://plain.example.invalid'; }, (s) => { s.readOnly = 'false'; }, (s) => { s.extraArgs = ['--read-only=false']; }];
+  for (const mutate of mutations) {
+    const h = await harness({ FAKE_VSP_LOG: logFile }); await h.init(); const p = h.addSystem({ name: 'p', env: 'prd' }, 'pw');
+    editRecord(h, 'p', mutate);
+    for (const r of [await connectTo(h, 'p'), await h.call('tools/call', { name: 'rapia_read_other', arguments: { system: 'p', tool: 'GetSource' } })]) {
+      assert.equal(r.result.isError, true);
+      assert.match(text(r), /^등록 정보가 올바르지 않아 연결하지 않았습니다: .+\. 터미널에서 rapia system add로 다시 등록하세요\.$/);
+    }
+    assert.equal(h.spawnCount, 0); assert.equal(failCount(h, p.id), 0);
+    await h.close();
+  }
+});
+
+test('I1: a url or user changed after the password was registered is refused without spawning', async () => {
+  for (const mutate of [(s) => { s.url = 'https://elsewhere.example.invalid'; }, (s) => { s.user = 'other@example.invalid'; }]) {
+    const h = await harness(); await h.init(); const s = h.addSystem({ name: 's 1' }, 'pw');
+    editRecord(h, 's 1', mutate);
+    const r = await connectTo(h, 's 1');
+    assert.equal(r.result.isError, true);
+    assert.equal(text(r), '등록 뒤에 주소나 아이디가 바뀌었습니다. 터미널에서 rapia system set-password "s 1"으로 비번을 다시 등록하세요.');
+    assert.equal(h.spawnCount, 0); assert.equal(failCount(h, s.id), 0);
+    assert.ok(h.events().some((e) => e.type === 'connect_failed' && e.system === 's 1'));
+    await h.close();
+  }
+});
+
+test('I1: a password stored without a binding (or in the old format) is refused until registered again', async () => {
+  const { setSecret } = await import('../src/secrets.mjs');
+  const h = await harness(); await h.init(); const s = h.addSystem({ name: 's' }, 'pw');
+  setSecret(s.id, 'pw');
+  assert.match(text(await connectTo(h, 's')), /^등록 뒤에 주소나 아이디가 바뀌었습니다/); assert.equal(h.spawnCount, 0);
+  setSecret(s.id, 'pw', { url: s.url, user: s.user });
+  assert.match(text(await connectTo(h, 's')), /s 연결됨/);
+});
+
+const PROTECTED_NOTE_2 = '주소, SID, 클라이언트, 인증 방식, 쿠키 파일, 읽기 전용, 추가 옵션은 터미널에서만 바꿀 수 있습니다.';
+const AUTH_NOTE = '인증 방식은 대화로 정할 수 없습니다. 대화로 만든 시스템은 saml 방식으로 등록됩니다. basic이나 cookie 시스템은 터미널에서 rapia system add로 등록하세요.';
+
+test('M10: rapia_system_save never takes auth, and cannot change sid or client of an existing system', async () => {
+  const h = await harness(); await h.init(); h.addSystem({ name: 'p', env: 'prd', sid: 'ABC' }, 'pw');
+  const created = await h.call('tools/call', { name: 'rapia_system_save', arguments: { name: 'x', env: 'dev', url: 'https://other.example.invalid', client: '100', sid: 'XYZ', user: 'u@example.invalid', auth: 'basic' } });
+  assert.equal(created.result.isError, undefined); assert.equal(h.system('x').auth, 'saml'); assert.equal(h.system('x').sid, 'XYZ');
+  assert.ok(text(created).includes(AUTH_NOTE));
+  const r = await h.call('tools/call', { name: 'rapia_system_save', arguments: { name: 'p', sid: '', client: '200' } });
+  assert.equal(h.system('p').sid, 'ABC'); assert.equal(h.system('p').client, '100'); assert.ok(text(r).includes(PROTECTED_NOTE_2));
+  assert.match(text(r), /rapia system set-password "p"/);
+  const desc = (await h.call('tools/list', {})).result.tools.find((t) => t.name === 'rapia_system_save');
+  assert.equal('auth' in desc.inputSchema.properties, false); assert.match(desc.description, /saml/);
 });

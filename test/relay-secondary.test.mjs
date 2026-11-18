@@ -356,8 +356,9 @@ test('I1: a stored record with a forbidden extra option is refused at launch, no
   data.systems.find((s) => s.name === 'b').extraArgs = ['--read-only=false'];
   fs.writeFileSync(file, JSON.stringify(data));
   const r = await readOther(h, 'b', 'GetSource');
-  assert.equal(r.result.isError, true); assert.equal(text(r), '추가 옵션에 허용되지 않는 값이 있습니다: --read-only=false');
-  assert.match(text(await connect(h, 'b')), /^추가 옵션에 허용되지 않는 값이 있습니다: --read-only=false/);
+  // I3: the record is validated before anything else, so the refusal is the invalid-record text naming the option.
+  assert.equal(r.result.isError, true); assert.match(text(r), /^등록 정보가 올바르지 않아 연결하지 않았습니다: .*--read-only=false/);
+  assert.match(text(await connect(h, 'b')), /^등록 정보가 올바르지 않아 연결하지 않았습니다: .*--read-only=false/);
   assert.equal(h.spawnCount, 0);
 });
 

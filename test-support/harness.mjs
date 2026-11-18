@@ -141,7 +141,7 @@ export async function harness(childEnv = {}, opts = {}) {
   h.addSystem = (fields, password) => {
     const input = { url: 'https://s.example.invalid', client: '100', user: 'u@example.invalid', ...fields };
     const { system } = upsertSystem(input, { allowProtected: true });
-    if (password !== null && password !== undefined) setSecret(system.id, password);
+    if (password !== null && password !== undefined) setSecret(system.id, password, { url: system.url, user: system.user });
     return system;
   };
   h.system = (name) => findSystem(name);

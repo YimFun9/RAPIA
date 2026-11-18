@@ -15,7 +15,7 @@ import { recordAuthFailure, isAuthBlocked } from '../src/authguard.mjs';
 import { readEvents, createLogger } from '../src/log.mjs';
 import { getSetting, setSetting } from '../src/store.mjs';
 import { assetName, managedVspPath } from '../src/vsp-manager.mjs';
-import { fakeIo } from '../test-support/cli-io.mjs';
+import { fakeIo, ttyIo } from '../test-support/cli-io.mjs';
 
 let saved;
 let tmp;
@@ -78,13 +78,13 @@ test('system set-url asks for yes, shows both addresses and changes only the url
   const no = fakeIo(['no']);
   assert.equal(await runCli(['system', 'set-url', 'w', 'https://new.example.invalid'], no), 1);
   assert.equal(findSystem('w').url, 'https://old.example.invalid');
-  const io = fakeIo(['yes']);
+  const io = fakeIo(['yes', 'Pw-N', 'Pw-N']); // I1: the password is entered again
   assert.equal(await runCli(['system', 'set-url', '1', 'https://new.example.invalid/'], io), 0);
   assert.equal(findSystem('w').url, 'https://new.example.invalid'); assert.equal(findSystem('w').id, s.id);
   assert.match(io.text(), /주소를 바꾸면 저장된 비번이 새 주소로 전송됩니다/);
   assert.ok(io.text().includes('https://old.example.invalid') && io.text().includes('https://new.example.invalid'));
   const e = readEvents({}).find((x) => x.type === 'system_saved');
-  assert.deepEqual(e.changed, ['url']);
+  assert.deepEqual(e.changed, ['url', 'password']);
   assert.equal(await runCli(['system', 'set-url', 'w', 'http://plain.example.invalid'], fakeIo(['yes'])), 1);
 });
 
@@ -367,14 +367,14 @@ const CONFIRMS = [
   {
     name: 'system set-url',
     setup: () => { seed('w'); },
-    argv: ['system', 'set-url', 'w', NEWURL], lines: [],
+    argv: ['system', 'set-url', 'w', NEWURL], lines: [], tail: ['Pw-N', 'Pw-N'], // I1: password again
     unchanged: () => assert.equal(findSystemByName('w').url, 'https://old.example.invalid'),
     changed: () => assert.equal(findSystemByName('w').url, NEWURL),
   },
   {
     name: 'system add changing the address',
     setup: () => { const s = seed('a'); setSecret(s.id, 'Pw-Old'); },
-    argv: ['system', 'add'], lines: ['a', '', '', NEWURL, '', '', '', '', ''], tail: ['', ''],
+    argv: ['system', 'add'], lines: ['a', '', '', NEWURL, '', '', '', '', ''], tail: ['Pw-N', 'Pw-N'], // I1: a new address needs the password again
     unchanged: () => assert.equal(findSystemByName('a').url, 'https://old.example.invalid'),
     changed: () => assert.equal(findSystemByName('a').url, NEWURL),
   },
@@ -512,4 +512,57 @@ test('askHidden on a TTY rejects with the cancel error when the input ends, and 
     await assert.rejects(within(p), /취소했습니다/);
     assert.deepEqual(input.raw, [true, false]);
   }
+});
+
+// ---- final review: I1, M10 ----
+
+const recordOf = async (id) => (await import('../src/secrets.mjs')).getSecretRecord(id);
+
+test('I1: set-url asks for the password again in the same run and binds it to the new address', async () => {
+  const s = seed('w2'); setSecret(s.id, 'Pw-Old', { url: s.url, user: s.user });
+  const io = ttyIo(['yes', 'Pw-New', 'Pw-New']);
+  assert.equal(await runCli(['system', 'set-url', 'w2', NEWURL], io), 0);
+  assert.match(io.text(), /주소가 바뀌면 비번을 다시 입력해야 합니다/);
+  assert.deepEqual(await recordOf(s.id), { password: 'Pw-New', url: NEWURL, user: 'u' });
+  const t = seed('w3'); setSecret(t.id, 'Pw-Old', { url: t.url, user: t.user });
+  for (const lines of [['yes', 'a', 'b'], ['yes', '', '']]) {
+    assert.equal(await runCli(['system', 'set-url', 'w3', NEWURL], ttyIo(lines)), 1);
+    assert.equal(findSystemByName('w3').url, 'https://old.example.invalid'); assert.equal((await recordOf(t.id)).password, 'Pw-Old');
+  }
+});
+
+test('I1: system add that changes the address or the user needs a new password', async () => {
+  const s = seed('a2'); setSecret(s.id, 'Pw-Old', { url: s.url, user: s.user });
+  const empty = ttyIo(['a2', '', '', '', '', '', '', '', 'other-user', '', '']);
+  assert.equal(await runCli(['system', 'add'], empty), 1);
+  assert.match(empty.text(), /주소나 아이디가 바뀌어 비번을 다시 입력해야 합니다/);
+  assert.equal(findSystemByName('a2').user, 'u');
+  assert.equal(await runCli(['system', 'add'], ttyIo(['a2', '', '', '', '', '', '', '', 'other-user', 'Pw-N', 'Pw-N'])), 0);
+  assert.deepEqual(await recordOf(s.id), { password: 'Pw-N', url: s.url, user: 'other-user' });
+});
+
+test('I1: system import shows the changes of an existing system field by field and needs a yes per system', async () => {
+  const p = seed('prod', { env: 'prd', sid: 'ABC' }); setSecret(p.id, 'Pw-P', { url: p.url, user: p.user }); seed('qa1', { env: 'qa' });
+  const file = path.join(tmp, 'imp.json');
+  fs.writeFileSync(file, JSON.stringify({ rapiaExport: 1, systems: [
+    { name: 'prod', env: 'prd', url: 'https://elsewhere.example.invalid', client: '100', sid: '', language: '', auth: 'saml', user: 'u', readOnly: false, extraArgs: [] },
+    { name: 'qa1', env: 'qa', url: 'https://old.example.invalid', client: '200', auth: 'saml', user: 'u', readOnly: true, extraArgs: [] },
+    { name: 'new1', env: 'dev', url: 'https://n.example.invalid', client: '100', auth: 'saml', user: 'u', readOnly: false, extraArgs: [] },
+  ] }));
+  const io = ttyIo(['no', 'yes']);
+  assert.equal(await runCli(['system', 'import', file], io), 0);
+  for (const s of ['url: https://old.example.invalid -> https://elsewhere.example.invalid', 'readOnly: true -> false', 'sid: ABC -> (없음)', 'client: 100 -> 200']) assert.ok(io.text().includes(s), s);
+  const prod = findSystemByName('prod');
+  assert.equal(prod.url, 'https://old.example.invalid'); assert.equal(prod.readOnly, true); assert.equal(prod.sid, 'ABC');
+  assert.equal(findSystemByName('qa1').client, '200'); assert.ok(findSystemByName('new1'));
+  assert.match(io.text(), /건너뜀: prod/);
+});
+
+test('M10: set-password shows address, environment, auth and writability before asking', async () => {
+  const s = seed('sp', { env: 'qa' });
+  const io = ttyIo(['Pw-Q', 'Pw-Q']);
+  assert.equal(await runCli(['system', 'set-password', 'sp'], io), 0);
+  const before = io.text().split('비밀번호:')[0];
+  for (const w of ['https://old.example.invalid', 'qa', 'saml', '읽기 전용']) assert.ok(before.includes(w), w);
+  assert.deepEqual(await recordOf(s.id), { password: 'Pw-Q', url: s.url, user: 'u' });
 });

@@ -2,8 +2,14 @@ import crypto from 'node:crypto';
 import { dataPath } from './paths.mjs';
 import { readJson, writeJsonAtomic } from './store.mjs';
 
-/** Fields that can only be changed from the terminal (or by import). */
-export const PROTECTED_FIELDS = ['url', 'readOnly', 'auth', 'cookieFile', 'extraArgs'];
+/**
+ * Fields of an existing system that can only be changed from the terminal (or by import). sid and client pin the
+ * system's identity (--expect), so an agent must not be able to remove or change them.
+ */
+export const PROTECTED_FIELDS = ['url', 'readOnly', 'auth', 'cookieFile', 'extraArgs', 'sid', 'client'];
+
+/** Fields whose change by import is shown field by field and needs the user's yes. */
+export const IMPORT_CONFIRM_FIELDS = [...PROTECTED_FIELDS, 'user'];
 
 const STRING_FIELDS = ['customer', 'url', 'client', 'sid', 'language', 'user', 'cookieFile'];
 const SYSTEM_KEYS = ['id', 'name', 'customer', 'env', 'url', 'client', 'sid', 'language', 'auth', 'user', 'cookieFile', 'readOnly', 'extraArgs'];
@@ -205,26 +211,55 @@ export function exportSystems() {
   return { rapiaExport: 1, systems: load().map(({ id, ...rest }) => rest) };
 }
 
-/** All-or-nothing: every item is applied in memory, saved once at the end. */
-export function importSystems(data) {
+/**
+ * Apply every item of an export file in memory. Items whose name is in skip (name keys) are left as they are.
+ * @returns {{ systems: object[], items: { name: string, created: boolean, skipped: boolean, changes: { field: string, from: any, to: any }[] }[] }}
+ *   changes: the IMPORT_CONFIRM_FIELDS of an existing system that the item changes
+ */
+function planImport(data, skip) {
   if (!data || data.rapiaExport !== 1 || !Array.isArray(data.systems)) {
     throw new Error('RAPIA 내보내기 파일이 아닙니다.');
   }
   const systems = load();
-  const added = [];
-  const updated = [];
+  const items = [];
   data.systems.forEach((item, i) => {
     const isObj = item && typeof item === 'object';
     const label = isObj && String(item.name ?? '').trim() ? String(item.name).trim() : `#${i + 1}`;
     try {
       if (!isObj) throw new Error('항목 형식이 올바르지 않습니다.');
       const { id, ...rest } = item;
+      const key = nameKey(rest.name);
+      const before = systems.find((s) => nameKey(s.name) === key);
+      if (before && skip.has(key)) {
+        items.push({ name: before.name, created: false, skipped: true, changes: [] });
+        return;
+      }
       const r = applyUpsert(systems, rest, { allowProtected: true });
-      (r.created ? added : updated).push(r.system.name);
+      const changes = before
+        ? IMPORT_CONFIRM_FIELDS.filter((k) => !sameValue(before[k], r.system[k])).map((k) => ({ field: k, from: before[k], to: r.system[k] }))
+        : [];
+      items.push({ name: r.system.name, created: r.created, skipped: false, changes });
     } catch (e) {
       throw new Error(`${label}: ${e.message}`);
     }
   });
+  return { systems, items };
+}
+
+/** What importSystems would do, without saving: per item whether it is new and which confirmed fields change. */
+export function previewImport(data) {
+  return planImport(data, new Set()).items;
+}
+
+/**
+ * All-or-nothing: every item is validated and applied in memory, saved once at the end.
+ * @param {{ skip?: string[] }} [opts] skip: names of existing systems to leave unchanged (the user declined them)
+ */
+export function importSystems(data, opts = {}) {
+  const { systems, items } = planImport(data, new Set((opts.skip ?? []).map(nameKey)));
   save(systems);
-  return { added, updated };
+  return {
+    added: items.filter((x) => x.created).map((x) => x.name),
+    updated: items.filter((x) => !x.created && !x.skipped).map((x) => x.name),
+  };
 }
