@@ -28,9 +28,14 @@ export function text(res) {
   return ((res.result && res.result.content) || []).map((c) => c.text).join('\n');
 }
 
+const unexpected = (name) => async () => { throw new Error(`unexpected ${name} call in a test`); };
+
 /**
  * @param {object} childEnv extra env for the fake vsp child (can be changed later via h.childEnv)
- * @param {{ home?: string, env?: object, now?: () => number, resolveVsp?: Function, switchWaitMs?: number }} opts
+ * @param {{
+ *   home?: string, env?: object, now?: () => number, resolveVsp?: Function, switchWaitMs?: number,
+ *   vsp?: { resolveVsp?, checkUpdate?, installVsp?, updateVsp?, rollbackVsp? }, vspCheckMs?: number,
+ * }} opts vsp: stubs for the vsp manager functions (resolveVsp here is used when opts.resolveVsp is absent)
  */
 export async function harness(childEnv = {}, opts = {}) {
   const home = opts.home || tempDir();
@@ -75,11 +80,17 @@ export async function harness(childEnv = {}, opts = {}) {
     }, childOpts);
   };
 
+  // A RAPIA_VSP_PATH of the machine running the tests must not change what a test sees.
+  const env = { ...process.env };
+  delete env.RAPIA_VSP_PATH;
   const relay = createRelay({
     input,
     output,
-    env: { ...process.env, ...(opts.env || {}) },
-    resolveVsp: opts.resolveVsp || (async () => ({ path: process.execPath, version: '2.62.1' })),
+    env: { ...env, ...(opts.env || {}) },
+    resolveVsp: opts.resolveVsp || (opts.vsp && opts.vsp.resolveVsp) || (async () => ({ path: process.execPath, version: '2.62.1' })),
+    // No test reaches GitHub: no update is ever found, and install, update and rollback fail unless a test stubs them.
+    vsp: { checkUpdate: async () => null, installVsp: unexpected('installVsp'), updateVsp: unexpected('updateVsp'), rollbackVsp: unexpected('rollbackVsp'), ...(opts.vsp || {}) },
+    vspCheckMs: opts.vspCheckMs,
     spawnLaunch,
     now: opts.now,
     switchWaitMs: opts.switchWaitMs,

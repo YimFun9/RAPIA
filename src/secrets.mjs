@@ -23,10 +23,15 @@ function secretFile(id) {
   return dataPath('secrets', `${id}.${secretBackend() === 'dpapi' ? 'dpapi' : 'key'}`);
 }
 
+/** Absolute path of Windows PowerShell 5.1 under SystemRoot of env (C:\Windows when it is unset). */
+export function powershellPath(env = process.env) {
+  return path.win32.join(env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+}
+
 /** Run a DPAPI script. Data goes through stdin only; the script text holds no secret. */
 function runPs(script, inputB64, failMsg) {
   // Absolute path and a neutral cwd: a bare name could resolve to a planted file in the working folder.
-  const exe = path.join(process.env.SystemRoot || 'C:\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const exe = powershellPath();
   if (!fs.existsSync(exe)) throw new Error(failMsg);
   const r = spawnSync(exe, ['-NoProfile', '-NonInteractive', '-Command', script], {
     cwd: os.tmpdir(),

@@ -23,10 +23,13 @@ const FORBIDDEN_ARG_PREFIXES = [
 // accepts both). Genuine short flags (-u, -p, -s) stay prefix matches as they are.
 const FORBIDDEN_ARG_MATCHERS = [...new Set(FORBIDDEN_ARG_PREFIXES.flatMap((p) => (p.startsWith('--') ? [p, p.slice(1)] : [p])))];
 
-/** The extraArgs elements that would override address, account, auth, mode or read-only (case-insensitive). */
+/**
+ * The extraArgs elements that would override address, account, auth, mode or read-only (case-insensitive, and
+ * _ counts as - so --read_only is caught like --read-only).
+ */
 export function forbiddenExtraArgs(args) {
   return (Array.isArray(args) ? args : []).filter((a) => typeof a === 'string'
-    && FORBIDDEN_ARG_MATCHERS.some((p) => a.toLowerCase().startsWith(p)));
+    && FORBIDDEN_ARG_MATCHERS.some((p) => a.toLowerCase().replace(/_/g, '-').startsWith(p)));
 }
 
 function file() {

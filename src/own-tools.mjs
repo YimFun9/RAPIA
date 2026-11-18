@@ -86,6 +86,17 @@ export const OWN_TOOLS = [
       required: ['system', 'tool'],
     },
   },
+  {
+    name: 'rapia_vsp',
+    description: 'RAPIA가 쓰는 vsp(SAP 연결 프로그램)를 확인하거나 설치, 업데이트, 되돌리기를 합니다. status는 읽기만 합니다. install은 GitHub(oisee/vibing-steampunk)에서 vsp 실행 파일을 내려받으므로 사용자가 동의한 뒤에만 부르세요. update와 rollback은 사용자가 요청할 때만 부르세요. install, update, rollback은 연결(보조 조회 연결 포함)이 있으면 먼저 끊습니다.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['status', 'install', 'update', 'rollback'], description: 'status(확인), install(설치), update(업데이트), rollback(이전 버전으로 되돌리기)' },
+      },
+      required: ['action'],
+    },
+  },
 ];
 export const OWN_NAMES = new Set(OWN_TOOLS.map((t) => t.name));
 

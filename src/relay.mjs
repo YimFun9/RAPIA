@@ -11,6 +11,7 @@ import { startVspChild, redactText } from './vsp-child.mjs';
 import { createConnectionManager, createLoginGuard } from './primary.mjs';
 import { createSecondary } from './secondary.mjs';
 import { OWN_TOOLS, OWN_NAMES, LOG_LIMIT_MAX } from './own-tools.mjs';
+import { vspFunctions, createVspTool, VSP_CHECK_MS } from './vsp-tool.mjs';
 import {
   MSG, refusalFor, applyTransportRule, validateCallParams, unblockedFrom, visibleChildTools,
   universalToolName, redactDeep, sidClient,
@@ -34,14 +35,18 @@ function terminalCommand() {
 /**
  * @param {{
  *   input: import('node:stream').Readable, output: import('node:stream').Writable, env?: object,
- *   resolveVsp: () => Promise<{ path: string, version?: string } | { error: string }>,
+ *   resolveVsp?: () => Promise<{ path: string, version?: string, managed?: boolean } | { error: string }>,
+ *   vsp?: { resolveVsp?, checkUpdate?, installVsp?, updateVsp?, rollbackVsp? }, vspCheckMs?: number,
  *   spawnLaunch?: typeof startVspChild, now?: () => number, switchWaitMs?: number,
- * }} deps
+ * }} deps resolveVsp wins over vsp.resolveVsp; both default to src/vsp-manager.mjs. vspCheckMs: the longest
+ *   wait for the update check after a connect and for the vsp version at session start.
  * @returns {{ done: Promise<void>, tick: () => Promise<void> }} tick: runs the secondary idle check once
  */
 export function createRelay(deps) {
-  const { input, output, resolveVsp, spawnLaunch = startVspChild, switchWaitMs = SWITCH_WAIT_MS } = deps;
+  const { input, output, spawnLaunch = startVspChild, switchWaitMs = SWITCH_WAIT_MS } = deps;
   const env = deps.env || process.env;
+  const vspFns = vspFunctions(deps, env);
+  const resolveVsp = vspFns.resolve;
   const now = deps.now || (() => Date.now());
   const secrets = new Set(); // passwords of systems tried in this session
   const log = createLogger({ env, now: () => new Date(now()), secrets: () => [...secrets] });
@@ -112,6 +117,20 @@ export function createRelay(deps) {
     manager: createConnectionManager({ ...managerDeps, secondary: true }),
     primary: mgr, guard, log, now, isEnded: () => ended, callFields, toolResult, switchWaitMs,
   });
+
+  const vspTool = createVspTool({
+    fns: vspFns, env, log, checkMs: deps.vspCheckMs ?? VSP_CHECK_MS, primary: mgr, secondary: sec, notifyIfChanged,
+    isEnded: () => ended, toolResult,
+  });
+
+  /** rapia_connect; a successful connect gets one more line when a newer vsp exists. */
+  async function connectTool(args) {
+    const r = await mgr.enqueue(() => mgr.connect(args.system));
+    if (r.isError) return r;
+    const notice = await vspTool.updateNotice();
+    if (notice) r.content[r.content.length - 1].text += `\n${notice}`;
+    return r;
+  }
 
   /** A call the relay answers itself without forwarding; logged once. */
   function refuse(conn, tool, args, refusal) {
@@ -219,7 +238,7 @@ export function createRelay(deps) {
   async function callOwnTool(name, args) {
     switch (name) {
       case 'rapia_systems': return systemsTool();
-      case 'rapia_connect': return mgr.enqueue(() => mgr.connect(args.system));
+      case 'rapia_connect': return connectTool(args);
       case 'rapia_disconnect': {
         const [r] = await Promise.all([mgr.enqueue(mgr.disconnect), sec.stop('user', { wait: true })]);
         return r;
@@ -229,6 +248,7 @@ export function createRelay(deps) {
       case 'rapia_log': return logTool(args);
       case 'rapia_cts_create': return ctsCreateTool(args);
       case 'rapia_read_other': return sec.readOther(args);
+      case 'rapia_vsp': return vspTool.call(args);
       default: throw new Error(`unknown own tool ${name}`);
     }
   }
@@ -257,7 +277,7 @@ export function createRelay(deps) {
     switch (msg.method) {
       case 'initialize': {
         const p = msg.params || {};
-        log.event('session_start', { rapiaVersion: RAPIA_VERSION });
+        logSessionStart();
         if (advertised === null) advertised = namesKey(currentTools());
         return reply(msg.id, {
           protocolVersion: p.protocolVersion,
@@ -281,6 +301,15 @@ export function createRelay(deps) {
       default:
         return replyError(msg.id, -32601, `지원하지 않는 메서드입니다: ${msg.method}`);
     }
+  }
+
+  /** session_start with the vsp version when it can be resolved; initialize does not wait for it. */
+  function logSessionStart() {
+    const work = vspTool.sessionVersion().then((v) => {
+      log.event('session_start', { rapiaVersion: RAPIA_VERSION, ...(v ? { vspVersion: v } : {}) });
+    }).catch(() => {});
+    inflight.add(work); // session_end comes after it
+    work.finally(() => inflight.delete(work));
   }
 
   async function handleMessage(msg) {
@@ -323,19 +352,12 @@ export function createRelay(deps) {
   return { done, tick: sec.tick };
 }
 
-/** Temporary vsp lookup until the vsp manager exists: the file named by RAPIA_VSP_PATH. */
-async function resolveVspFromEnv() {
-  const p = process.env.RAPIA_VSP_PATH;
-  if (!p || !fs.existsSync(p)) return { error: 'vsp가 설치돼 있지 않습니다. rapia_vsp 도구의 install로 설치할 수 있습니다.' };
-  return { path: p };
-}
-
 function isMain() {
   try { return Boolean(process.argv[1]) && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url; } catch { return false; }
 }
 
 if (isMain()) {
-  const relay = createRelay({ input: process.stdin, output: process.stdout, resolveVsp: resolveVspFromEnv });
+  const relay = createRelay({ input: process.stdin, output: process.stdout });
   // No process.exit: pending stdout writes drain and the process ends when nothing is left to do.
   relay.done.then(() => { process.exitCode = 0; });
 }

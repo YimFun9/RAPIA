@@ -143,3 +143,10 @@ test('forbidden extra options are matched ignoring case and in their single-dash
   assert.deepEqual(forbiddenExtraArgs(['--allowed-packages', 'Z*', '--block-free-sql', '--disallowed-ops', 'CA']), []);
   assert.deepEqual(validateSystem({ ...base, extraArgs: ['--allowed-packages', 'Z*', '--block-free-sql', '--disallowed-ops', 'CA'] }), []);
 });
+
+test('forbidden extra options are matched with _ and - as the same character', async () => {
+  const { forbiddenExtraArgs } = await import('../src/systems.mjs');
+  const bad = ['--read_only=false', '--allowed_ops', '-read_only', '--Allowed_Ops=CRUD', '--saml_user', '--enable_transports'];
+  assert.deepEqual(forbiddenExtraArgs(bad), bad);
+  assert.deepEqual(forbiddenExtraArgs(['--allowed-packages', 'Z_PKG*', '--block-free-sql', '--disallowed-ops', 'CA', '--allowed_packages', 'Z*']), []);
+});

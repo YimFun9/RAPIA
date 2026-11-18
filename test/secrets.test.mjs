@@ -94,3 +94,9 @@ test('setSecret succeeds even when the guard state file is corrupt', () => {
   setSecret('0a1b2c3d', 'v');
   assert.deepEqual(readJson(dataPath('state', 'auth-fail.json'), null), {});
 });
+
+test('the PowerShell path falls back to C:\\Windows when SystemRoot is unset', async () => {
+  const { powershellPath } = await import('../src/secrets.mjs');
+  assert.equal(powershellPath({}), 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe');
+  assert.equal(powershellPath({ SystemRoot: 'D:\\Win' }), 'D:\\Win\\System32\\WindowsPowerShell\\v1.0\\powershell.exe');
+});

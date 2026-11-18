@@ -73,6 +73,22 @@ export function createSecondary(deps) {
     await manager.enqueue(async () => { if (on()) await manager.stop('primary_connect', { wait: true }); });
   }
 
+  /**
+   * Stop the secondary before the vsp binary is changed. Calls already past their checks get up to switchWaitMs to
+   * finish, as in a switch. Runs in the main queue, so no new rapia_read_other gets past its checks meanwhile.
+   * @returns {Promise<boolean>} whether a secondary connection was up
+   */
+  async function stopForVspChange(reason) {
+    await whenNotBusy(switchWaitMs);
+    const was = await manager.enqueue(async () => {
+      const up = Boolean(manager.current);
+      await manager.stop(reason, { wait: true });
+      return up;
+    });
+    stopIdleTimer();
+    return was;
+  }
+
   /** The -32602 message for a bad inner tool name or arguments, else null. */
   function validate(args) {
     return validateCallParams({ name: args.tool, arguments: args.arguments });
@@ -147,5 +163,5 @@ export function createSecondary(deps) {
     return conn ? `보조 연결: ${conn.system.name} (${sidClient(conn.system)})` : null;
   }
 
-  return { validate, readOther, stop, stopIfOn, statusLine, tick: checkIdle };
+  return { validate, readOther, stop, stopIfOn, stopForVspChange, statusLine, tick: checkIdle };
 }
