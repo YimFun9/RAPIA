@@ -8,7 +8,7 @@ import { readJson, getSetting } from './store.mjs';
 import { listSystems, upsertSystem, describeSystem, PROTECTED_FIELDS } from './systems.mjs';
 import { createLogger, readEvents, formatEvent, objectOf, isWriteTool } from './log.mjs';
 import { startVspChild, redactText } from './vsp-child.mjs';
-import { createPrimary } from './primary.mjs';
+import { createConnectionManager, createLoginGuard } from './primary.mjs';
 import { OWN_TOOLS, OWN_NAMES, LOG_LIMIT_MAX } from './own-tools.mjs';
 import {
   MSG, refusalFor, applyTransportRule, validateCallParams, unblockedFrom, visibleChildTools,
@@ -92,10 +92,11 @@ export function createRelay(deps) {
     }
   }
 
-  const mgr = createPrimary({
-    log, env, now, switchWaitMs, resolveVsp, spawnLaunch, secrets, redact, redactAll, toolResult,
-    notifyIfChanged, sendNotification: send, isEnded: () => ended,
-  });
+  const guard = createLoginGuard({ log, redact });
+  const managerDeps = {
+    log, env, now, switchWaitMs, resolveVsp, spawnLaunch, secrets, redact, redactAll, toolResult, guard, isEnded: () => ended,
+  };
+  const mgr = createConnectionManager({ ...managerDeps, notifyIfChanged, sendNotification: send });
 
   function callFields(conn, tool, args) {
     const fields = { system: conn ? conn.system.name : undefined, tool, object: objectOf(args, tool), write: isWriteTool(tool) };
