@@ -36,7 +36,8 @@ export function pruneLogs(keepDays, now = () => new Date()) {
     if (keepDays === undefined) {
       try { keepDays = getSetting('logKeepDays'); } catch { keepDays = 14; }
     }
-    if (typeof keepDays !== 'number' || !Number.isFinite(keepDays)) keepDays = 14;
+    // Below 1 would delete today's file at every start; anything that is not such a number keeps the default.
+    if (typeof keepDays !== 'number' || !Number.isFinite(keepDays) || keepDays < 1) keepDays = 14;
     const n = now();
     const today = dayNumber(n.getFullYear(), n.getMonth(), n.getDate());
     for (const f of fs.readdirSync(dataPath('logs'))) {

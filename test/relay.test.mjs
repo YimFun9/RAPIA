@@ -274,3 +274,29 @@ test('M4: the values of a cookie connection\'s cookie file are redacted like pas
   assert.equal(r.result.isError, true); assert.match(text(r), /cookie \*\*\* rejected/);
   assert.equal(h.everything().includes('CookieValue-Leaky-9'), false);
 });
+
+// --- Final review: M7 ---
+
+test('M7: child_exit carries the redacted stderr tail; tool_call carries the result size', async () => {
+  const h = await harness({ FAKE_VSP_MODE: 'crash-on-call', FAKE_VSP_STDERR: 'panic near Pw-Exit-77 here' }); await h.init(); h.addSystem({ name: 's' }, 'Pw-Exit-77');
+  await h.call('tools/call', { name: 'rapia_connect', arguments: { system: 's' } });
+  await h.call('tools/call', { name: 'GetSource', arguments: {} });
+  const deadline = Date.now() + 5000;
+  while (!h.events().some((e) => e.type === 'child_exit') && Date.now() < deadline) await new Promise((r) => setTimeout(r, 20));
+  const exit = h.events().find((e) => e.type === 'child_exit');
+  assert.equal(exit.stderrTail, 'panic near *** here'); assert.equal(h.rawLog().includes('Pw-Exit-77'), false);
+  const h2 = await harness(); await h2.init(); h2.addSystem({ name: 's' }, 'pw');
+  await h2.call('tools/call', { name: 'rapia_connect', arguments: { system: 's' } });
+  const r = await h2.call('tools/call', { name: 'GetSource', arguments: { name: 'ZCL_A' } });
+  const call = h2.events().filter((e) => e.type === 'tool_call').pop();
+  assert.equal(call.bytes, Buffer.byteLength(JSON.stringify(r.result))); // a read result without error lines is passed as it came
+});
+
+test('M7: the verbose log keeps args and result, each cut to 2000 characters', async () => {
+  const h = await harness({}, { env: { RAPIA_LOG: 'debug' } }); await h.init(); h.addSystem({ name: 's' }, 'pw');
+  await h.call('tools/call', { name: 'rapia_connect', arguments: { system: 's' } });
+  await h.call('tools/call', { name: 'SearchObject', arguments: { query: 'Q'.repeat(5000) } });
+  const call = h.events().filter((e) => e.type === 'tool_call').pop();
+  assert.equal(call.args.length, 2000); assert.ok(call.args.startsWith('{"query":"QQQ'));
+  assert.equal(call.result.length, 2000); assert.ok(call.result.includes('SearchObject ok'));
+});

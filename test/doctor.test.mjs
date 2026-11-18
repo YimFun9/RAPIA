@@ -64,3 +64,27 @@ test('rapia doctor prints the lines and returns 1 when not ok', async () => {
   const ok = fakeIo([]);
   assert.equal(await runCli(['doctor'], ok, { doctor: { resolveVsp: async () => ({ error: 'x' }), runOpenwiki: () => null, latestOpenwiki: () => null } }), 0);
 });
+
+// --- Final review: M6 ---
+
+test('M6: doctor checks that a password exists without decrypting it, and never touches login failures', async () => {
+  const { setSecret } = await import('../src/secrets.mjs');
+  const s = upsertSystem({ name: 'enc', url: 'https://e.example.invalid', client: '100', user: 'u' }).system;
+  setSecret(s.id, 'x', { url: s.url, user: s.user });
+  const dir = path.join(process.env.RAPIA_HOME, 'secrets');
+  fs.writeFileSync(path.join(dir, fs.readdirSync(dir)[0]), 'cannot be decrypted');
+  fs.mkdirSync(path.join(process.env.RAPIA_HOME, 'state'), { recursive: true });
+  const stateFile = path.join(process.env.RAPIA_HOME, 'state', 'auth-fail.json');
+  fs.writeFileSync(stateFile, '{"0a1b2c3d":{"count":2},"bad":');
+  const r = await doctorReport({ resolveVsp: async () => ({ error: 'x' }), runOpenwiki: () => null, latestOpenwiki: () => null });
+  assert.equal(r.lines.some((l) => l.includes('비밀번호를 읽지 못한')), false);
+  assert.equal(r.lines.some((l) => l.includes('비밀번호가 없는') && l.includes('enc')), false);
+  assert.ok(r.lines.some((l) => l.includes('왕복 시험 통과')));
+  assert.equal(fs.readFileSync(stateFile, 'utf8'), '{"0a1b2c3d":{"count":2},"bad":');
+});
+
+test('M6: the shell commands of doctor run in a neutral folder', async () => {
+  const { neutralCwd } = await import('../src/doctor.mjs');
+  const want = process.platform === 'win32' ? path.join(process.env.SystemRoot || 'C:\Windows', 'System32') : '/';
+  assert.equal(neutralCwd(), want);
+});

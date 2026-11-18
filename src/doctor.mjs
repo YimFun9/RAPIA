@@ -1,19 +1,24 @@
 import fs from 'node:fs';
-import crypto from 'node:crypto';
-import os from 'node:os';
+import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { dataPath } from './paths.mjs';
-import { readJson, getSetting } from './store.mjs';
+import { getSetting } from './store.mjs';
 import { listSystems } from './systems.mjs';
-import { setSecret, getSecret, deleteSecret, secretBackend } from './secrets.mjs';
+import { hasSecret, secretSelfTest, secretBackend } from './secrets.mjs';
 import { isAuthBlocked } from './authguard.mjs';
 import { resolveVsp, checkUpdate, keptVspVersion } from './vsp-manager.mjs';
 
-const isWin = () => process.platform === 'win32';
+/**
+ * Working folder for the shell commands: the Windows system folder (cmd looks in the current folder first, and
+ * nobody but an administrator writes there) or the file-system root elsewhere.
+ */
+export function neutralCwd() {
+  return process.platform === 'win32' ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32') : '/';
+}
 
 function shellOut(command, timeout) {
   // Fixed command strings only. On Windows these are .cmd shims, so they need the shell.
-  const r = spawnSync(command, { shell: true, encoding: 'utf8', windowsHide: true, timeout, cwd: os.tmpdir() });
+  const r = spawnSync(command, { shell: true, encoding: 'utf8', windowsHide: true, timeout, cwd: neutralCwd() });
   if (r.error || r.status !== 0) return null;
   const m = /\d+\.\d+\.\d+\S*/.exec(String(r.stdout ?? ''));
   return m ? m[0] : null;
@@ -71,18 +76,19 @@ export async function doctorReport(deps = {}) {
   });
 
   await check('비밀번호 확인', () => {
+    // Existence only: no system's password is decrypted here.
     const missing = [];
     const unreadable = [];
     for (const s of systems) {
       if (s.auth !== 'saml' && s.auth !== 'basic') continue;
       try {
-        if (getSecret(s.id) === null) missing.push(s.name);
+        if (!hasSecret(s.id)) missing.push(s.name);
       } catch {
         unreadable.push(s.name);
       }
     }
     if (missing.length) add('주의', `비밀번호가 없는 시스템: ${missing.join(', ')} (rapia system set-password)`);
-    if (unreadable.length) add('주의', `비밀번호를 읽지 못한 시스템: ${unreadable.join(', ')}`);
+    if (unreadable.length) add('주의', `비밀번호 저장 상태를 확인하지 못한 시스템: ${unreadable.join(', ')}`);
   });
 
   await check('쿠키 파일 확인', () => {
@@ -97,17 +103,13 @@ export async function doctorReport(deps = {}) {
 
   await check('비밀번호 저장', () => {
     const backend = secretBackend() === 'dpapi' ? 'Windows 사용자 암호화(DPAPI)' : '사용자 전용 권한 파일';
-    const id = crypto.randomBytes(4).toString('hex');
+    // A round trip that stores no system's password and touches no login-failure state.
     let good = false;
     let why = '';
     try {
-      setSecret(id, 'rapia-doctor-' + id);
-      good = getSecret(id) === 'rapia-doctor-' + id;
-      if (!good) why = '꺼낸 값이 다릅니다';
+      good = secretSelfTest() === true;
     } catch (e) {
       why = errText(e);
-    } finally {
-      try { deleteSecret(id); } catch { /* ignore */ }
     }
     if (good) add('OK', `비밀번호 저장 방식: ${backend}, 왕복 시험 통과`);
     else { ok = false; add('실패', `비밀번호 저장 방식: ${backend}, 왕복 시험 실패(${why})`); }

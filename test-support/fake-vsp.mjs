@@ -66,7 +66,9 @@ function handleCall(msg) {
       return reply(ok());
     }
     case 'expired-after-probe': return reply(htmlResult());
-    case 'crash-on-call': return process.exit(1);
+    case 'crash-on-call':
+      if (process.env.FAKE_VSP_STDERR) process.stderr.write(process.env.FAKE_VSP_STDERR);
+      return process.exit(1);
     case 'hang': return undefined;
     case 'big': return reply({ content: [{ type: 'text', text: 'x'.repeat(3 * 1024 * 1024) }] });
     case 'error': return reply({ content: [{ type: 'text', text: process.env.FAKE_VSP_ERROR_TEXT || '' }], isError: true });

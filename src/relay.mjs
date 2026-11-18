@@ -9,7 +9,7 @@ import { readJson, getSetting } from './store.mjs';
 import { listSystems, upsertSystem, describeSystem, PROTECTED_FIELDS } from './systems.mjs';
 import { createLogger, readEvents, formatEvent, objectOf } from './log.mjs';
 import { startVspChild, redactText } from './vsp-child.mjs';
-import { createConnectionManager, createLoginGuard } from './primary.mjs';
+import { createConnectionManager, createLoginGuard, VERBOSE_MAX } from './primary.mjs';
 import { createSecondary } from './secondary.mjs';
 import { OWN_TOOLS, OWN_NAMES, LOG_LIMIT_MAX } from './own-tools.mjs';
 import { vspFunctions, createVspTool, VSP_CHECK_MS } from './vsp-tool.mjs';
@@ -26,7 +26,6 @@ const RAPIA_VERSION = (() => {
 const NOT_CONNECTED = '연결된 시스템이 없습니다. 먼저 rapia_systems로 목록을 보고 rapia_connect로 연결하세요.';
 const PROTECTED_NOTE = '주소, SID, 클라이언트, 인증 방식, 쿠키 파일, 읽기 전용, 추가 옵션은 터미널에서만 바꿀 수 있습니다.';
 const AUTH_NOTE = '인증 방식은 대화로 정할 수 없습니다. 대화로 만든 시스템은 saml 방식으로 등록됩니다. basic이나 cookie 시스템은 터미널에서 rapia system add로 등록하세요.';
-const VERBOSE_ARGS_MAX = 500;
 const LOG_LIMIT_DEFAULT = 50;
 const SWITCH_WAIT_MS = 10000;
 
@@ -110,7 +109,7 @@ export function createRelay(deps) {
   function callFields(systemName, tool, args) {
     const fields = { system: systemName, tool, object: objectOf(args, tool), write: isWriteTool(tool) };
     if (log.verbose) {
-      try { fields.args = JSON.stringify(args ?? {}).slice(0, VERBOSE_ARGS_MAX); } catch { /* unserializable */ }
+      try { fields.args = JSON.stringify(args ?? {}).slice(0, VERBOSE_MAX); } catch { /* unserializable */ }
     }
     return fields;
   }

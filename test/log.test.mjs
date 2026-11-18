@@ -162,3 +162,15 @@ test('M13: formatEvent replaces control characters in free-text fields', () => {
   const line = formatEvent({ ts: new Date(2026, 10, 17, 9, 0, 0).toISOString(), session: 'abcd1234', type: 'connect_failed', system: 's\u001b[2J', reason: 'bad\r\nFAKE 09:00:00 [zzzz] connect\u0007\u009b' });
   assert.equal(/[\u0000-\u001f\u007f-\u009f]/.test(line), false); assert.ok(line.includes('FAKE'));
 });
+
+test('M5: a logKeepDays below 1 or not a finite number keeps 14 days, so current logs are never deleted', withHome(() => {
+  fs.mkdirSync(dataPath('logs'), { recursive: true });
+  for (const v of [-1, 0, 0.5, 'x', null]) {
+    fs.writeFileSync(dataPath('settings.json'), JSON.stringify({ logKeepDays: v }));
+    for (const d of ['2026-11-17', '2026-11-10', '2026-10-01']) fs.writeFileSync(dataPath('logs', d + '.log'), '{}\n');
+    pruneLogs(undefined, () => new Date(2026, 10, 17));
+    assert.deepEqual(fs.readdirSync(dataPath('logs')).sort(), ['2026-11-10.log', '2026-11-17.log'], String(v));
+    createLogger({ now: () => new Date(2026, 10, 17) });
+    assert.ok(fs.existsSync(dataPath('logs', '2026-11-17.log')), String(v));
+  }
+}));

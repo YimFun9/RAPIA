@@ -12,6 +12,9 @@ import {
 import { isExpired, isAuthRejected, isAuthRejectedText } from './expiry.mjs';
 import { MSG, decorateResult, sidClient } from './guards.mjs';
 
+/** The longest stderr tail, verbose args and verbose result kept in one log line. */
+export const VERBOSE_MAX = 2000;
+
 // Failures that are not a rejected logon: a wrong system pin (vsp stops before logon) or a vsp that cannot run.
 const NOT_LOGIN_FAILURE_RE = /identity pin refused|spawn\S* .*(ENOENT|EACCES|EPERM)/i;
 
@@ -184,10 +187,10 @@ export function createConnectionManager(deps) {
     event('disconnect', { system: conn.system.name, reason });
   }
 
-  function onChildExit(conn, code) {
+  function onChildExit(conn, code, stderrTail) {
     if (!conn || conn.stopping || conn !== current) return;
     current = null;
-    event('child_exit', { system: conn.system.name, code });
+    event('child_exit', { system: conn.system.name, code, stderrTail: redact(String(stderrTail ?? '')).slice(-VERBOSE_MAX) });
     notifyIfChanged();
   }
 
@@ -221,7 +224,7 @@ export function createConnectionManager(deps) {
     conn = await startConnection(prepared, {
       spawnLaunch,
       onNotification: (msg) => onChildNotification(conn, msg),
-      onExit: (code) => onChildExit(conn, code),
+      onExit: (code, tail) => onChildExit(conn, code, tail),
     });
     if (!conn.alive) {
       await conn.stop();
@@ -438,8 +441,14 @@ export function createConnectionManager(deps) {
     const counted = conn.system.auth === 'saml' || conn.system.auth === 'basic';
     if (counted && isAuthRejected(result)) result = await afterAuthRejected(conn, fields.tool);
     else if (isExpired(result)) result = await afterExpired(conn, params, fields.tool, result);
-    event('tool_call', { ...fields, ok: !(result && result.isError), ms: now() - started });
-    return decorateResult(redactAll(result), { tool: fields.tool, system: conn.system, write, secondary });
+    const clean = redactAll(result);
+    const done = { ...fields, ok: !(result && result.isError), ms: now() - started };
+    try { done.bytes = Buffer.byteLength(JSON.stringify(clean ?? null)); } catch { /* unserializable */ }
+    if (log.verbose) {
+      try { done.result = JSON.stringify(clean ?? null).slice(0, VERBOSE_MAX); } catch { /* unserializable */ }
+    }
+    event('tool_call', done);
+    return decorateResult(clean, { tool: fields.tool, system: conn.system, write, secondary });
   }
 
   return {
