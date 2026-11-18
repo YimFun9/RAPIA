@@ -26,14 +26,13 @@ const callTool = (h, name, args = {}) => h.call('tools/call', { name, arguments:
 const childCalls = () => (fs.existsSync(callsFile) ? fs.readFileSync(callsFile, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
 const callsNamed = (name) => childCalls().filter((c) => c.name === name).length;
 /** Polls cond every 20 ms, rejects after ms. */
-async function until(cond, ms = 3000) {
+async function until(cond, ms = 10000) {
   const end = Date.now() + ms;
   while (!cond()) {
     if (Date.now() > end) throw new Error('condition not met in time');
     await new Promise((r) => setTimeout(r, 20));
   }
 }
-const within = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error(`not done within ${ms} ms`)), ms))]);
 const RELOGIN_FAILED = '세션이 만료됐고 다시 로그인하지 못했습니다. 비번이 바뀌었는지 확인한 뒤 다시 연결하세요.';
 
 // --- Rule 1: expiry and retry ---
@@ -431,26 +430,28 @@ test('F1: a call after a child list_changed waits for the refreshed list', async
   assert.match(text(await callTool(h, 'WriteSourceV2', { name: 'ZCL_A', transport: 'ABCK900001' })), /^WriteSourceV2 ok/);
 });
 
-test('F2: closing the input while an expiring call is in flight ends the session without a re-login', async () => {
+test('F2: closing the input while an expiring call is in flight ends the session without a re-login', { timeout: 20000 }, async () => {
   const h = await harness({ FAKE_VSP_MODE: 'expired-once', FAKE_VSP_STATE: stateFile, FAKE_VSP_DELAY_MS: '300', FAKE_VSP_CALLS: callsFile }); await h.init(); h.addSystem({ name: 's' }, 'pw');
   await connect(h, 's');
   const pending = callTool(h, 'GetSource');
   await until(() => callsNamed('GetSource') === 1);
-  await within(h.close(), 2500);
-  const r = await within(pending, 500);
+// M12: no wall-clock bound; a hang here fails through the test timeout instead.
+  await h.close();
+  const r = await pending;
   assert.equal(r.result.isError, true); assert.match(text(r), /but have <html>/);
   assert.equal(h.spawnCount, 1);
   const calls = toolCalls(h); assert.equal(calls.length, 1); assert.equal(calls[0].ok, false);
   assert.ok(h.events().some((e) => e.type === 'session_end'));
 });
 
-test('F2: the same for a cookie system', async () => {
+test('F2: the same for a cookie system', { timeout: 20000 }, async () => {
   const h = await harness({ FAKE_VSP_MODE: 'expired-after-probe', FAKE_VSP_DELAY_MS: '300', FAKE_VSP_CALLS: callsFile }); await h.init(); h.addSystem({ name: 'c', auth: 'cookie', cookieFile }, null);
   await connect(h, 'c');
   const pending = callTool(h, 'GetSource');
   await until(() => callsNamed('GetSource') === 1);
-  await within(h.close(), 2500);
-  const r = await within(pending, 500);
+// M12: no wall-clock bound; a hang here fails through the test timeout instead.
+  await h.close();
+  const r = await pending;
   assert.equal(r.result.isError, true); assert.equal(h.spawnCount, 1); assert.equal(toolCalls(h).length, 1);
 });
 

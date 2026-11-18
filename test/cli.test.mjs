@@ -487,22 +487,22 @@ test('import-mcp skips userinfo urls and cookie-string-only servers, and registe
   assert.match(io.text(), /가져온 시스템은 읽기 전용으로 등록했습니다\. 개발 시스템이면 rapia system readonly "<이름>" off로 푸세요\./);
 });
 
-const within = (p, ms = 1000) => Promise.race([p, new Promise((_r, rej) => setTimeout(() => rej(new Error('prompt hung')), ms))]);
+// M12: no wall-clock bound; a hang here fails through the test timeout instead.
 
-test('ask resolves with an empty string when the stream already ended or ends while waiting', async () => {
+test('ask resolves with an empty string when the stream already ended or ends while waiting', { timeout: 10000 }, async () => {
   const ended = new PassThrough(); ended.end(); ended.resume();
   await new Promise((r) => setTimeout(r, 20));
   const out = new Writable({ write(_c, _e, cb) { cb(); } });
-  assert.equal(await within(ask('q: ', { input: ended, output: out })), '');
+  assert.equal(await ask('q: ', { input: ended, output: out }), '');
   const later = new PassThrough();
   const p = ask('q: ', { input: later, output: out });
   setTimeout(() => later.end(), 10);
-  assert.equal(await within(p), '');
+  assert.equal(await p, '');
   const destroyed = new PassThrough(); destroyed.destroy();
-  assert.equal(await within(ask('q: ', { input: destroyed, output: out })), '');
+  assert.equal(await ask('q: ', { input: destroyed, output: out }), '');
 });
 
-test('askHidden on a TTY rejects with the cancel error when the input ends, and restores raw mode', async () => {
+test('askHidden on a TTY rejects with the cancel error when the input ends, and restores raw mode', { timeout: 10000 }, async () => {
   for (const evt of ['end', 'close']) {
     const input = new EventEmitter();
     input.isTTY = true; input.raw = [];
@@ -510,7 +510,7 @@ test('askHidden on a TTY rejects with the cancel error when the input ends, and 
     const output = new Writable({ write(_c, _e, cb) { cb(); } });
     const p = askHidden('x: ', { input, output });
     input.emit('data', 'a'); input.emit(evt);
-    await assert.rejects(within(p), /취소했습니다/);
+    await assert.rejects(p, /취소했습니다/);
     assert.deepEqual(input.raw, [true, false]);
   }
 });

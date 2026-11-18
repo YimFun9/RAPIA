@@ -45,11 +45,14 @@ test('a child that exits at start is rejected with its redacted stderr tail', as
   );
 });
 
-test('a child that exits while a grandchild keeps its pipes open still ends pending requests, once', async () => {
+test('a child that exits while a grandchild keeps its pipes open still ends pending requests, once', { timeout: 20000 }, async () => {
   // The grandchild inherits stdout and stderr, so 'close' does not come until it ends; 'exit' must be enough.
+  // M12: the grandchild outlives the test unless killed, so a wait for 'close' would hang and fail through the test
+  // timeout; no wall-clock bound is needed.
   const script = String.raw`
     const { spawn } = require('node:child_process');
-    spawn(process.execPath, ['-e', 'setTimeout(() => {}, 1500)'], { stdio: ['ignore', 'inherit', 'inherit'] });
+    const g = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { stdio: ['ignore', 'inherit', 'inherit'] });
+    require('node:fs').writeFileSync(process.env.GRANDCHILD_PID_FILE, String(g.pid));
     let buf = '';
     process.stdin.on('data', (d) => {
       buf += d;
@@ -63,11 +66,14 @@ test('a child that exits while a grandchild keeps its pipes open still ends pend
   const exits = [];
   const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'rapia-gc-')), 'child.cjs');
   fs.writeFileSync(file, script);
-  const c = await startVspChild({ command: process.execPath, args: [file], env: process.env }, { onExit: (code) => exits.push(code) });
-  const started = Date.now();
+  const pidFile = path.join(path.dirname(file), 'grandchild.pid');
+  const c = await startVspChild({ command: process.execPath, args: [file], env: { ...process.env, GRANDCHILD_PID_FILE: pidFile } }, { onExit: (code) => exits.push(code) });
   let rejections = 0;
-  await c.request('tools/call', { name: 'x', arguments: {} }).catch((e) => { rejections++; assert.equal(e.code, 'exit'); });
-  assert.ok(Date.now() - started < 1200, `took ${Date.now() - started} ms`);
+  try {
+    await c.request('tools/call', { name: 'x', arguments: {} }).catch((e) => { rejections++; assert.equal(e.code, 'exit'); });
+  } finally {
+    try { process.kill(Number(fs.readFileSync(pidFile, 'utf8'))); } catch { /* already gone */ }
+  }
   assert.equal(rejections, 1); assert.equal(c.alive, false); assert.deepEqual(exits, [3]);
   await assert.rejects(c.request('tools/call', {}), (e) => e.code === 'exit');
   await c.stop();

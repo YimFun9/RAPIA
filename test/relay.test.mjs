@@ -280,9 +280,9 @@ test('M4: the values of a cookie connection\'s cookie file are redacted like pas
 test('M7: child_exit carries the redacted stderr tail; tool_call carries the result size', async () => {
   const h = await harness({ FAKE_VSP_MODE: 'crash-on-call', FAKE_VSP_STDERR: 'panic near Pw-Exit-77 here' }); await h.init(); h.addSystem({ name: 's' }, 'Pw-Exit-77');
   await h.call('tools/call', { name: 'rapia_connect', arguments: { system: 's' } });
+  const before = h.count('notifications/tools/list_changed');
   await h.call('tools/call', { name: 'GetSource', arguments: {} });
-  const deadline = Date.now() + 5000;
-  while (!h.events().some((e) => e.type === 'child_exit') && Date.now() < deadline) await new Promise((r) => setTimeout(r, 20));
+  await h.waitForNotification('notifications/tools/list_changed', before + 1); // sent right after child_exit is logged
   const exit = h.events().find((e) => e.type === 'child_exit');
   assert.equal(exit.stderrTail, 'panic near *** here'); assert.equal(h.rawLog().includes('Pw-Exit-77'), false);
   const h2 = await harness(); await h2.init(); h2.addSystem({ name: 's' }, 'pw');

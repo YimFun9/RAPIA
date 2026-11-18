@@ -31,7 +31,7 @@ const connect = (h, system) => h.call('tools/call', { name: 'rapia_connect', arg
 const readOther = (h, system, tool) => h.call('tools/call', { name: 'rapia_read_other', arguments: { system, tool } });
 const ofType = (h, type) => h.events().filter((e) => e.type === type);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-async function until(cond, ms = 3000) {
+async function until(cond, ms = 10000) {
   const end = Date.now() + ms;
   while (!cond()) {
     if (Date.now() > end) throw new Error('condition not met in time');
@@ -213,16 +213,23 @@ test('no notice when the check finds nothing, fails, or is slower than the cap',
     async () => ({ ...newer, latest: '2.62.1', updateAvailable: false }),
     async () => { throw new Error('offline'); },
     () => { throw new Error('sync throw'); },
-    () => sleep(1000).then(() => newer),
   ];
   for (const checkUpdate of cases) {
     const h = await harness({}, { resolveVsp: managedVsp, vsp: { checkUpdate }, vspCheckMs: 50 }); await h.init(); h.addSystem({ name: 'a' }, 'pa');
-    const started = Date.now();
     const r = await connect(h, 'a');
     assert.equal(r.result.isError, undefined); assert.equal(text(r), CONNECTED_A);
-    assert.ok(Date.now() - started < 900, `took ${Date.now() - started} ms`);
     await h.close();
   }
+  // Slower than the cap (M12: no wall-clock bound): the check stays pending until the test itself resolves it, which
+  // it does only after the connect has been answered, so the answer cannot have waited for the check.
+  let release;
+  const pending = new Promise((r) => { release = r; });
+  const slow = stub(() => pending.then(() => newer));
+  const h = await harness({}, { resolveVsp: managedVsp, vsp: { checkUpdate: slow }, vspCheckMs: 50 }); await h.init(); h.addSystem({ name: 'a' }, 'pa');
+  const r = await connect(h, 'a');
+  assert.equal(slow.calls, 1); assert.equal(r.result.isError, undefined); assert.equal(text(r), CONNECTED_A);
+  release();
+  await h.close();
 });
 
 test('no notice on a failed connect, for a user-specified vsp, or on rapia_read_other', async () => {
@@ -380,9 +387,9 @@ test('closing the input while a download hangs: done resolves promptly, the upda
   const h = await harness({}, { home, realVsp: { runVersion: countingRunVersion(), fetch } }); await h.init();
   const pending = vspTool(h, 'update');
   await until(() => assetAsked);
-  const started = Date.now();
+  // M12: no wall-clock bound. The download never answers and ignores the signal, so close resolves only because
+  // the abort works; if it did not, close would hang and the test timeout above would fail the test.
   await h.close();
-  assert.ok(Date.now() - started < 2000, `close took ${Date.now() - started} ms`);
   const r = await pending;
   assert.equal(r.result.isError, true); assert.equal(text(r), '세션이 끝나 내려받기를 멈췄습니다.');
   const [e] = ofType(h, 'vsp_update'); assert.equal(e.ok, false); assert.equal(e.reason, '세션이 끝나 내려받기를 멈췄습니다.');

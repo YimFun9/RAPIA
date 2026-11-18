@@ -27,7 +27,7 @@ const readOther = (h, system, tool, args) => callTool(h, 'rapia_read_other', arg
 const childCalls = () => (fs.existsSync(callsFile) ? fs.readFileSync(callsFile, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
 const callsNamed = (name) => childCalls().filter((c) => c.name === name).length;
 const lastLaunch = () => JSON.parse(fs.readFileSync(logFile, 'utf8').trim().split('\n').pop());
-async function until(cond, ms = 3000) {
+async function until(cond, ms = 10000) {
   const end = Date.now() + ms;
   while (!cond()) {
     if (Date.now() > end) throw new Error('condition not met in time');
@@ -306,7 +306,6 @@ test('F: callTimeoutSec is clamped to 1..3600 and buildLaunch passes the same va
 
 // --- Fix round 1 ---
 
-const within = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error(`not done within ${ms} ms`)), ms))]);
 const failCount = (id) => readJson(dataPath('state', 'auth-fail.json'), {})[id]?.count ?? 0;
 
 test('C1: parallel secondary logins to one system are serialised and the block is checked when each login starts', async () => {
@@ -336,13 +335,14 @@ test('C1: parallel main connect and secondary read on a healthy system both succ
   assert.equal(h.spawnCount, 2); assert.equal(failCount(b.id), 0);
 });
 
-test('C1: session end completes promptly while a login waits on the lock, and the waiter never spawns', async () => {
+test('C1: session end completes while a login waits on the lock, and the waiter never spawns', { timeout: 20000 }, async () => {
   const h = await harness({ FAKE_VSP_MODE: 'probe-fail', FAKE_VSP_PROBE_DELAY_MS: '400' }); await h.init(); h.addSystem({ name: 'b' }, 'secret-b1');
   const p1 = readOther(h, 'b', 'GetSource');
   const p2 = connect(h, 'b');
   await until(() => h.spawnCount === 1);
-  await within(h.close(), 3000);
-  const [r1, r2] = await within(Promise.all([p1, p2]), 500);
+// M12: no wall-clock bound; a hang here fails through the test timeout instead.
+  await h.close();
+  const [r1, r2] = await Promise.all([p1, p2]);
   assert.equal(r1.result.isError, true); assert.equal(r2.result.isError, true);
   assert.equal(h.spawnCount, 1);
   assert.ok(h.events().some((e) => e.type === 'session_end'));

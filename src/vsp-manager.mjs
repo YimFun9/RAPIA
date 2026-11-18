@@ -93,10 +93,10 @@ export function keptVspVersion() {
   }
 }
 
-/** Run `<file> --version` without blocking the event loop. */
-function defaultRunVersion(file, env) {
+/** Run `<file> --version` without blocking the event loop, with the SAP_/VSP_-free environment. exec: for tests. */
+export function defaultRunVersion(file, env, exec = execFile) {
   return new Promise((resolve, reject) => {
-    execFile(path.resolve(file), ['--version'], { encoding: 'utf8', windowsHide: true, timeout: 15_000, env: vspEnv(env) }, (err, stdout) => {
+    exec(path.resolve(file), ['--version'], { encoding: 'utf8', windowsHide: true, timeout: 15_000, env: vspEnv(env) }, (err, stdout) => {
       if (err) reject(err);
       else resolve(stdout);
     });
@@ -337,7 +337,9 @@ export async function checkUpdate(deps) {
       latest = state.latestSeen;
     } else {
       latest = parseVersion(await getLatestTag(d));
-      writeState(d.fs, { ...state, version: current, lastCheck: now, latestSeen: latest });
+      // Read again just before writing: an install, update or rollback may have finished while GitHub answered.
+      const fresh = readState();
+      writeState(d.fs, { ...fresh, version: fresh.version || current, lastCheck: now, latestSeen: latest });
     }
     return { current, latest, updateAvailable: compareVersions(latest, current) > 0 };
   } catch {

@@ -446,3 +446,27 @@ test('I14: RAPIA_VSP_PATH must be an absolute path', async () => {
   assert.deepEqual(await resolveVsp({ runVersion, env: { RAPIA_VSP_PATH: 'vsp.exe' } }), { error: 'RAPIA_VSP_PATH는 절대 경로여야 합니다.' });
   assert.deepEqual(await resolveVsp({ runVersion, env: { RAPIA_VSP_PATH: './bin/vsp' } }), { error: 'RAPIA_VSP_PATH는 절대 경로여야 합니다.' });
 });
+
+// --- Final review: deferred 49 and 50 ---
+
+test('deferred 49: the default version run gets the environment without SAP_ and VSP_ variables', async () => {
+  const { defaultRunVersion } = await import('../src/vsp-manager.mjs');
+  let seen;
+  const exec = (file, args, opts, cb) => { seen = { file, args, opts }; cb(null, 'vsp version v2.62.1'); };
+  const out = await defaultRunVersion('some-vsp', { PATH: '/bin', SAP_PASSWORD: 'x', vsp_mode: 'y', Sap_Url: 'z' }, exec);
+  assert.equal(out, 'vsp version v2.62.1'); assert.deepEqual(seen.args, ['--version']);
+  assert.deepEqual(seen.opts.env, { PATH: '/bin' });
+});
+
+test('deferred 50: checkUpdate re-reads the state before writing, so it never puts an older version back', async () => {
+  await installVsp({ fetch: fakeFetch({}), runVersion });
+  const base = fakeFetch({ latest: 'v2.64.0' });
+  const racing = async (url, init) => {
+    // While the check waits for GitHub, an update finishes and records a newer version.
+    const st = stateOf(); st.version = '2.63.0'; fs.writeFileSync(path.join(dir, 'vsp', 'state.json'), JSON.stringify(st));
+    return base(url, init);
+  };
+  const r = await checkUpdate({ fetch: racing, runVersion, now: () => 5_000_000, env: {} });
+  assert.equal(r.latest, '2.64.0');
+  assert.equal(stateOf().version, '2.63.0'); assert.equal(stateOf().latestSeen, '2.64.0'); assert.equal(stateOf().lastCheck, 5_000_000);
+});
