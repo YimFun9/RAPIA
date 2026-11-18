@@ -70,8 +70,23 @@ test('cts create: README and the cts skill describe the separate short login and
   assert.equal(t.includes('`rapia_cts_create`로 CTS를 만드는 동작과'), false);
 });
 
-test('cts create release: plugin.json and package.json carry the same version 0.2.1', () => {
+test('cts owner release: plugin.json and package.json carry the same version 0.2.2', () => {
   const pkg = JSON.parse(read('package.json'));
   const plugin = JSON.parse(read('.claude-plugin/plugin.json'));
-  assert.equal(pkg.version, '0.2.1'); assert.equal(plugin.version, pkg.version);
+  assert.equal(pkg.version, '0.2.2'); assert.equal(plugin.version, pkg.version);
+});
+
+test('cts owner: README and the skills describe the package lookup and sapUser', () => {
+  const t = docs['README.md'];
+  const cts = read('skills/cts/SKILL.md');
+  const systems = read('skills/systems/SKILL.md');
+  for (const [name, text] of [['README.md', t], ['skills/cts', cts]]) {
+    for (const s of ['사용할 CTS가 있습니까?', '설명만', 'SearchObject', '패키지를 묻지 않습니다']) assert.ok(text.includes(s), `${name}: ${s}`);
+    assert.equal(/패키지 \(선택\)|패키지는 선택/.test(text), false, `${name}: package optional`);
+    assert.equal(text.includes('사용자가 패키지를 말했으면'), false, name);
+  }
+  for (const [name, text] of [['README.md', t], ['skills/systems', systems]]) {
+    for (const s of ['`sapUser`', 'SAP 사용자 ID', '로그인에는 쓰지 않습니다', '스스로 찾아', '`rapia_system_save`']) assert.ok(text.includes(s), `${name}: ${s}`);
+  }
+  assert.ok(t.includes('SAP 사용자 ID (CTS 소유자, 모르면 비워 둠)'));
 });
