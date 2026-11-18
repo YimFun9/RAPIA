@@ -4,11 +4,13 @@ import fs from 'node:fs';
 import { USAGE } from '../src/cli.mjs';
 
 const names = ['connect', 'systems', 'doctor', 'cts'];
-const read = (n) => fs.readFileSync(new URL(`../skills/${n}/SKILL.md`, import.meta.url), 'utf8');
+const read = (n) => fs.readFileSync(new URL(`../skills/${n}/SKILL.md`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+const has = (n, ...parts) => { for (const p of parts) assert.ok(read(n).includes(p), `${n}: ${p}`); };
+const desc = (n) => read(n).match(/\ndescription: (.+)/)[1];
 
 for (const n of names) {
   test(`skill ${n} has frontmatter with name and description`, () => {
-    assert.match(read(n), new RegExp(`^---\nname: ${n}\n`));
+    assert.match(read(n), new RegExp(`^---\\nname: ${n}\\n`));
     assert.match(read(n), /\ndescription: .+/);
   });
 }
@@ -51,4 +53,78 @@ test('terminal commands in skills exist in the usage text', () => {
 
 test('no Hanja and no emoji in skills', () => {
   for (const n of names) assert.equal(/[一-鿿\u{1F300}-\u{1FAFF}]/u.test(read(n)), false, n);
+});
+
+test('item 1: gitattributes forces LF for text', () => {
+  const g = fs.readFileSync(new URL('../.gitattributes', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  assert.ok(g.startsWith('* text=auto eol=lf\n'));
+  assert.ok(g.includes('bin/rapia.cmd text eol=crlf'));
+});
+
+test('item 2: universal SAP tool is unusable', () => {
+  for (const n of ['connect', 'cts']) assert.match(read(n), /범용 `SAP` 도구는 사용할 수 없/, n);
+});
+
+test('item 3: refusals are reported and never worked around', () => {
+  for (const n of ['connect', 'cts']) assert.match(read(n), /RAPIA가 거절한 일은 .*우회하지 않/, n);
+  has('connect', '주 연결을 그 시스템으로 바꾸지 않', '이번 세션', '`unblock`을 권하지 않');
+});
+
+test('item 4: TMP only when sure', () => {
+  assert.match(read('cts'), /로컬이라고 말했거나[\s\S]*패키지를 읽어 `\$TMP`로 확인한 경우에만/);
+  has('cts', '확실하지 않으면');
+});
+
+test('item 5: definition of a task', () => {
+  has('cts', '사용자의 요청 하나', '다른 프로그램이나 패키지', '다른 시스템', '다시 묻습니다', '그 작업 안에서는');
+});
+
+test('item 6: cookie registration', () => {
+  has('systems', 'rapia system add', '`cookie`', '쿠키 파일 위치를 출력');
+});
+
+test('item 7: the user runs terminal commands', () => {
+  for (const n of ['doctor', 'systems']) has(n, '사용자가 직접 실행', '`permissions migrate`를 직접 실행하지 않');
+  has('systems', '`rapia doctor`와 `rapia log`는 읽기 전용이라 에이전트가 직접 실행해도 됩니다');
+});
+
+test('item 8: no unverified task-number claim', () => {
+  assert.ok(!read('cts').includes('하위 태스크'));
+  has('cts', 'CTS 번호가 필요하다');
+});
+
+test('item 9: passwords never repeated', () => {
+  for (const n of names) assert.match(read(n), /되풀이하지 않고[^\n]*명령줄에/, n);
+});
+
+test('item 10: rapia_system_save described per schema', () => {
+  has('systems', '이름은 시스템을 가리키는 값이라 바꿀 수 없', '`customer`', '`env`', '`client`', '`sid`', '`language`', '`user`',
+    '`https://`', '3자리', 'dev, qa, prd', '기본 인증 방식으로 등록', 'basic이나 cookie');
+  assert.ok(!/이름[^\n]*고칩니다/.test(read('systems')));
+});
+
+test('item 11: connect arguments and read rule', () => {
+  has('connect', '`system`', '목록 번호나 이름', '현재 연결(과 같은 시스템의 보조 연결)을 끝냅니다', '이미 연결된 시스템이면 거절',
+    'Get, Search, Grep, List, Find, Compare, Analyze, Check, UI5Get, UI5List', 'SyntaxCheck, RunQuery, GitTypes, PrettyPrint', '`GetSource`');
+});
+
+test('item 12: cts create needs writable connection; wrong target stops', () => {
+  has('cts', '읽기 전용이 아닌', '다른 시스템이면 즉시 멈추');
+});
+
+test('item 13: doctor openwiki sentence matches doctor output', () => {
+  has('doctor', '주의 항목', 'npm install -g openwiki@latest', '사용자가 올리라고 할 때만');
+});
+
+test('item 14: descriptions carry trigger words', () => {
+  const need = {
+    cts: ['WriteSource', 'EditSource', 'CreateTable', 'CreatePackage', 'ImportFromFile', 'Activate', 'CTS 번호가 없'],
+    systems: ['시스템 등록', '비번 설정', '주소 변경', '읽기 전용', '로그인 막힘 해제', '기존 설정 가져오기'],
+    doctor: ['설치 점검', '연결이 안 될 때', '허용 창'],
+    connect: ['연결'],
+  };
+  for (const [n, words] of Object.entries(need)) {
+    assert.ok(!desc(n).includes(': '), `${n} colon`);
+    for (const w of words) assert.ok(desc(n).includes(w), `${n}: ${w}`);
+  }
 });

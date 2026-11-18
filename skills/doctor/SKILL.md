@@ -1,18 +1,20 @@
 ---
 name: doctor
-description: RAPIA 설치 상태를 점검하거나, 연결이 안 되는 이유를 찾을 때 사용
+description: RAPIA 설치 점검을 하거나, 연결이 안 될 때 이유를 찾거나, 도구를 부를 때마다 허용 창이 뜰 때 사용
 ---
 
 # RAPIA 점검
 
-1. 터미널 명령 `rapia doctor`를 Bash 도구로 실행하고, 결과를 그대로 보여줍니다. 명령 경로는 `rapia_status`가 알려주는 것을 씁니다.
+1. 터미널 명령 `rapia doctor`를 Bash 도구로 실행하고, 결과를 그대로 보여줍니다. 명령 경로는 `rapia_status`가 알려주는 것을 씁니다. 이 명령은 읽기 전용이라 에이전트가 직접 실행해도 됩니다.
 2. 연결 문제라면 `rapia_log`를 `errorsOnly: true`로 불러 최근 실패 원인을 함께 보여줍니다.
 3. 문제 항목마다 해결 명령을 한 줄로 안내합니다.
 
 ## 지킬 것
 
 - 설치와 변경은 사용자가 지시할 때만 합니다.
-- openwiki 새 버전 안내가 있고 사용자가 올리라고 하면 `npm install -g openwiki@latest`를 실행합니다.
+- 결과에 openwiki 새 버전을 알리는 주의 항목이 있으면 그대로 전합니다. 사용자가 올리라고 할 때만 `npm install -g openwiki@latest`를 실행합니다.
 - vsp가 없거나 새 버전이 있으면 알리기만 합니다. 사용자가 지시하면 `rapia_vsp`를 `install` 또는 `update`로 부릅니다.
-- 도구를 부를 때마다 허용 창이 뜬다고 하면 `rapia permissions migrate <설정 파일>`을 미리 보기로 안내합니다. 적용(`--apply`)은 사용자가 확인한 뒤에 합니다.
-- 비번이나 쿠키 내용을 대화로 받지 않습니다.
+- 도구를 부를 때마다 허용 창이 뜬다고 하면 `rapia permissions migrate <설정 파일>`을 미리 보기로 안내합니다. 미리 보기 명령과 (사용자가 원하면) `--apply` 명령 모두 사용자가 직접 실행합니다. 에이전트는 `permissions migrate`를 직접 실행하지 않습니다.
+- 그 밖의 터미널 명령은 사용자가 직접 실행하며, 읽기 전용인 `rapia doctor`와 `rapia log`만 예외입니다.
+- 비번이나 쿠키를 대화에 적었더라도 되풀이하지 않고, 어떤 도구에도 넘기지 않고, 명령줄에 넣지 않습니다.
+- RAPIA가 거절한 일은 사용자에게 알리고 우회하지 않습니다.
