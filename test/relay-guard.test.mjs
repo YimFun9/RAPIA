@@ -8,10 +8,11 @@ import { clearAuthFailures, isAuthBlocked, recordAuthFailure } from '../src/auth
 import { isDeleteTool } from '../src/log.mjs';
 import { harness, cleanupHarnesses, tempDir, text } from '../test-support/harness.mjs';
 
-let dir; let logFile; let stateFile; let cookieFile;
+let dir; let logFile; let stateFile; let cookieFile; let callsFile;
 beforeEach(() => {
   dir = tempDir('rapia-guard-');
   logFile = path.join(dir, 'vsp.log'); stateFile = path.join(dir, 'state'); cookieFile = path.join(dir, 'cookies.txt');
+  callsFile = path.join(dir, 'calls.log');
   fs.writeFileSync(cookieFile, 'SAP_SESSIONID_X=made-up\n');
 });
 afterEach(cleanupHarnesses);
@@ -21,7 +22,19 @@ const BLOCK_MSG = (name) => `로그인이 2번 연속 실패해 이 시스템의
 const toolCalls = (h) => h.events().filter((e) => e.type === 'tool_call');
 const connect = (h, system) => h.call('tools/call', { name: 'rapia_connect', arguments: { system } });
 const callTool = (h, name, args = {}) => h.call('tools/call', { name, arguments: args });
-const vspCalls = () => (fs.existsSync(logFile) ? fs.readFileSync(logFile, 'utf8').trim().split('\n').length : 0);
+// Every tools/call the fake vsp received (FAKE_VSP_CALLS), probe included.
+const childCalls = () => (fs.existsSync(callsFile) ? fs.readFileSync(callsFile, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
+const callsNamed = (name) => childCalls().filter((c) => c.name === name).length;
+/** Polls cond every 20 ms, rejects after ms. */
+async function until(cond, ms = 3000) {
+  const end = Date.now() + ms;
+  while (!cond()) {
+    if (Date.now() > end) throw new Error('condition not met in time');
+    await new Promise((r) => setTimeout(r, 20));
+  }
+}
+const within = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error(`not done within ${ms} ms`)), ms))]);
+const RELOGIN_FAILED = '세션이 만료됐고 다시 로그인하지 못했습니다. 비번이 바뀌었는지 확인한 뒤 다시 연결하세요.';
 
 // --- Rule 1: expiry and retry ---
 
@@ -184,14 +197,15 @@ test('isDeleteTool', () => {
 const CTS_ENV = { FAKE_VSP_TOOLS: 'SearchObject,GetSource,EditSource,GetTransport', FAKE_VSP_TRANSPORT_TOOLS: 'EditSource,GetTransport' };
 
 test('a write tool with a transport parameter is refused without a transport and the child is not called', async () => {
-  const h = await harness(CTS_ENV); await h.init(); h.addSystem({ name: 's' }, 'pw');
+  const h = await harness({ ...CTS_ENV, FAKE_VSP_CALLS: callsFile }); await h.init(); h.addSystem({ name: 's' }, 'pw');
   await connect(h, 's');
-  for (const args of [{ name: 'ZCL_A' }, { name: 'ZCL_A', transport: '  ' }, { name: 'ZCL_A', transport: 7 }]) {
+  for (const args of [{ name: 'ZCL_A' }, { name: 'ZCL_A', transport: '  ' }, { name: 'ZCL_A', transport: 7 }, { name: 'ZCL_A', transport: [] }, { name: 'ZCL_A', transport: {} }]) {
     const r = await callTool(h, 'EditSource', args);
     assert.equal(r.result.isError, true); assert.equal(text(r), NO_CTS);
   }
   const calls = toolCalls(h);
-  assert.equal(calls.length, 3); assert.ok(calls.every((e) => e.ok === false && e.blocked === 'no_transport' && e.tool === 'EditSource' && e.system === 's'));
+  assert.equal(calls.length, 5); assert.ok(calls.every((e) => e.ok === false && e.blocked === 'no_transport' && e.tool === 'EditSource' && e.system === 's'));
+  assert.equal(callsNamed('EditSource'), 0);
 });
 
 test('a transport is forwarded unchanged, $TMP is removed, read tools with a transport parameter are untouched', async () => {
@@ -213,16 +227,15 @@ test('on a read-only system the transport rule is skipped', async () => {
 // --- D: default-blocked write tools ---
 
 test('write tools without a transport parameter are blocked and hidden until unblocked in settings', async () => {
-  const h = await harness({ FAKE_VSP_TOOLS: 'GetSource,SearchObject,SetTextElements,CloneObject', FAKE_VSP_LOG: logFile }); await h.init(); h.addSystem({ name: 's' }, 'pw');
+  const h = await harness({ FAKE_VSP_TOOLS: 'GetSource,SearchObject,SetTextElements,CloneObject', FAKE_VSP_CALLS: callsFile }); await h.init(); h.addSystem({ name: 's' }, 'pw');
   const offline = await callTool(h, 'SetTextElements');
   assert.equal(text(offline), 'SetTextElements는 CTS를 지정할 수 없는 쓰기 도구라 RAPIA에서 막아 두었습니다. 필요하면 사용자에게 알리세요.');
   await connect(h, 's');
   const names = () => h.call('tools/list', {}).then((r) => r.result.tools.map((t) => t.name));
   assert.equal((await names()).some((n) => n === 'SetTextElements' || n === 'CloneObject'), false);
-  const vspBefore = vspCalls();
   const r = await callTool(h, 'cloneobject', { name: 'ZCL_A' });
   assert.equal(r.result.isError, true); assert.match(text(r), /^cloneobject는 CTS를 지정할 수 없는/);
-  assert.equal(toolCalls(h).pop().blocked, 'no_transport_param'); assert.equal(vspCalls(), vspBefore);
+  assert.equal(toolCalls(h).pop().blocked, 'no_transport_param'); assert.equal(callsNamed('cloneobject') + callsNamed('CloneObject'), 0);
   setSetting('unblockedTools', ['settextelements']);
   assert.ok((await names()).includes('SetTextElements')); assert.equal((await names()).includes('CloneObject'), false);
   assert.match(text(await callTool(h, 'SetTextElements', { name: 'ZCL_A' })), /^SetTextElements ok/);
@@ -263,7 +276,10 @@ test('rapia_cts_create refuses: not connected, read-only, missing description, v
   h.childEnv.FAKE_VSP_TOOLS = 'SearchObject,GetSource';
   await connect(h, 's');
   assert.equal(text(await callTool(h, 'rapia_cts_create', { description: 'x' })), '이 vsp에는 CTS 생성 기능이 없습니다.');
-  assert.equal(toolCalls(h).length, 0);
+  const e = toolCalls(h);
+  assert.deepEqual(e.map((x) => x.blocked), ['not_connected', 'read_only', 'no_description', 'no_description', 'no_description', 'no_cts_tool']);
+  assert.ok(e.every((x) => x.tool === 'rapia_cts_create' && x.write === true && x.ok === false));
+  assert.equal(e[0].system, undefined); assert.equal(e[1].system, 'p'); assert.equal(e[5].system, 's');
 });
 
 test('rapia_cts_create shows the disabled-transports hint when vsp refuses', async () => {
@@ -321,19 +337,22 @@ test('a tools/list_changed from the child refreshes the list instead of being fo
 // --- m6, m7, G: refusals before forwarding ---
 
 test('unknown rapia_ names and the SAP tool are refused without forwarding and logged once', async () => {
-  const h = await harness({ FAKE_VSP_TOOLS: 'SearchObject,GetSource,rapia_x', FAKE_VSP_LOG: logFile }); await h.init(); h.addSystem({ name: 's' }, 'pw');
+  const h = await harness({ FAKE_VSP_TOOLS: 'SearchObject,GetSource,rapia_x,SAP', FAKE_VSP_CALLS: callsFile }); await h.init(); h.addSystem({ name: 's' }, 'pw');
   await connect(h, 's');
-  const before = vspCalls();
   const r = await callTool(h, 'RAPIA_x');
   assert.equal(r.result.isError, true); assert.equal(text(r), '알 수 없는 RAPIA 도구입니다: RAPIA_x');
   assert.equal(toolCalls(h).pop().blocked, 'unknown_rapia');
-  assert.equal(toolCalls(h).length, 1); assert.equal(vspCalls(), before);
+  const sap = await callTool(h, 'SAP', { action: 'system', params: { type: 'create_transport', description: 'x' } });
+  assert.equal(sap.result.isError, true); assert.equal(text(sap), '범용 SAP 도구는 RAPIA에서 사용할 수 없습니다. 개별 도구를 사용하세요.');
+  assert.equal(toolCalls(h).pop().blocked, 'universal');
+  assert.equal(toolCalls(h).length, 2);
+  assert.deepEqual(childCalls().map((c) => c.name), ['SearchObject']); // only the connect probe
 });
 
 test('tools/call needs a name and object arguments (-32602) and is not forwarded', async () => {
   const h = await harness(); await h.init(); h.addSystem({ name: 's' }, 'pw');
   await connect(h, 's');
-  for (const p of [{}, { name: '' }, { name: 3 }]) {
+  for (const p of [{}, { name: '' }, { name: 3 }, { name: ' DeleteObject' }, { name: 'GetSource ' }]) {
     const r = await h.call('tools/call', p);
     assert.equal(r.error.code, -32602); assert.equal(r.error.message, '도구 이름이 필요합니다');
   }
@@ -384,4 +403,104 @@ test('a connect that fails at spawn after the pre-checks leaves no connection', 
   const r = await connect(h, 'b');
   assert.equal(r.result.isError, true); assert.equal(text(r).includes('그대로입니다'), false);
   assert.match(text(await callTool(h, 'rapia_systems')), /현재: 연결 없음/);
+});
+
+// --- Fix round 1 ---
+
+test('F1: an unknown write-named tool is refused on a writable connection and forwarded on a read-only one', async () => {
+  const h = await harness({ FAKE_VSP_CALLS: callsFile }); await h.init(); h.addSystem({ name: 's' }, 'pw'); h.addSystem({ name: 'p', env: 'prd' }, 'pw');
+  await connect(h, 's');
+  const r = await callTool(h, 'WriteSourceV2', { name: 'ZCL_A' });
+  assert.equal(r.result.isError, true); assert.equal(text(r), '알 수 없는 쓰기 도구입니다: WriteSourceV2. 도구 목록을 다시 확인하세요.');
+  const e = toolCalls(h).pop(); assert.equal(e.blocked, 'unknown_tool'); assert.equal(e.ok, false); assert.equal(e.system, 's');
+  assert.equal(callsNamed('WriteSourceV2'), 0);
+  assert.match(text(await callTool(h, 'GetSourceV2', { name: 'ZCL_A' })), /^GetSourceV2 ok/); // unknown read tools still go to the child
+  await connect(h, 'p');
+  assert.match(text(await callTool(h, 'WriteSourceV2', { name: 'ZCL_A' })), /^WriteSourceV2 ok/);
+});
+
+test('F1: a call after a child list_changed waits for the refreshed list', async () => {
+  const h = await harness({ FAKE_VSP_MODE: 'list-change', FAKE_VSP_NEW_TOOL: 'WriteSourceV2', FAKE_VSP_TRANSPORT_TOOLS: 'EditSource,WriteSourceV2', FAKE_VSP_CALLS: callsFile });
+  await h.init(); h.addSystem({ name: 's' }, 'pw');
+  await connect(h, 's');
+  await callTool(h, 'GetSource'); // the child adds WriteSourceV2 and announces it; the next call is sent at once
+  const refused = await callTool(h, 'WriteSourceV2', { name: 'ZCL_A' });
+  assert.equal(text(refused), NO_CTS); // the transport rule applied, so the refreshed schema was used
+  assert.equal(toolCalls(h).pop().blocked, 'no_transport');
+  assert.match(text(await callTool(h, 'WriteSourceV2', { name: 'ZCL_A', transport: 'ABCK900001' })), /^WriteSourceV2 ok/);
+});
+
+test('F2: closing the input while an expiring call is in flight ends the session without a re-login', async () => {
+  const h = await harness({ FAKE_VSP_MODE: 'expired-once', FAKE_VSP_STATE: stateFile, FAKE_VSP_DELAY_MS: '300', FAKE_VSP_CALLS: callsFile }); await h.init(); h.addSystem({ name: 's' }, 'pw');
+  await connect(h, 's');
+  const pending = callTool(h, 'GetSource');
+  await until(() => callsNamed('GetSource') === 1);
+  await within(h.close(), 2500);
+  const r = await within(pending, 500);
+  assert.equal(r.result.isError, true); assert.match(text(r), /but have <html>/);
+  assert.equal(h.spawnCount, 1);
+  const calls = toolCalls(h); assert.equal(calls.length, 1); assert.equal(calls[0].ok, false);
+  assert.ok(h.events().some((e) => e.type === 'session_end'));
+});
+
+test('F2: the same for a cookie system', async () => {
+  const h = await harness({ FAKE_VSP_MODE: 'expired-after-probe', FAKE_VSP_DELAY_MS: '300', FAKE_VSP_CALLS: callsFile }); await h.init(); h.addSystem({ name: 'c', auth: 'cookie', cookieFile }, null);
+  await connect(h, 'c');
+  const pending = callTool(h, 'GetSource');
+  await until(() => callsNamed('GetSource') === 1);
+  await within(h.close(), 2500);
+  const r = await within(pending, 500);
+  assert.equal(r.result.isError, true); assert.equal(h.spawnCount, 1); assert.equal(toolCalls(h).length, 1);
+});
+
+test('not connected is a logged refusal', async () => {
+  const h = await harness(); await h.init();
+  assert.match(text(await callTool(h, 'SearchObject', { query: 'Z*' })), /연결된 시스템이 없습니다/);
+  const e = toolCalls(h); assert.equal(e.length, 1); assert.equal(e[0].blocked, 'not_connected'); assert.equal(e[0].ok, false); assert.equal(e[0].object, 'Z*');
+});
+
+test('re-login whose spawn fails: disconnected, one failed tool_call, counted unless the reason is a network error', async () => {
+  for (const [stderr, counted] of [['Error: logon failed (401)', 1], ['dial tcp: lookup s.example.invalid: no such host', 0]]) {
+    const h = await harness({ FAKE_VSP_MODE: 'expired-after-probe' }); await h.init(); const s = h.addSystem({ name: 's' }, 'pw');
+    await connect(h, 's');
+    h.childEnv.FAKE_VSP_MODE = 'exit-at-start'; h.childEnv.FAKE_VSP_STDERR = stderr;
+    const r = await callTool(h, 'GetSource');
+    assert.equal(text(r), RELOGIN_FAILED); assert.equal(h.spawnCount, 2);
+    assert.match(text(await callTool(h, 'rapia_systems')), /현재: 연결 없음/);
+    const calls = toolCalls(h).filter((e) => e.tool === 'GetSource');
+    assert.equal(calls.length, 1); assert.equal(calls[0].ok, false); assert.equal(calls[0].blocked, undefined);
+    assert.equal(readJson(dataPath('state', 'auth-fail.json'), {})[s.id]?.count ?? 0, counted);
+    await h.close();
+  }
+});
+
+test('re-login whose probe fails: disconnected and counted', async () => {
+  const h = await harness({ FAKE_VSP_MODE: 'expired-after-probe' }); await h.init(); const s = h.addSystem({ name: 's' }, 'pw');
+  await connect(h, 's');
+  h.childEnv.FAKE_VSP_MODE = 'probe-fail';
+  assert.equal(text(await callTool(h, 'GetSource')), RELOGIN_FAILED); assert.equal(h.spawnCount, 2);
+  assert.match(text(await callTool(h, 'rapia_systems')), /현재: 연결 없음/);
+  assert.equal(readJson(dataPath('state', 'auth-fail.json'), {})[s.id].count, 1);
+});
+
+test('login-failure classification uses the last stderr line, not earlier debug output', async () => {
+  const h = await harness({ FAKE_VSP_MODE: 'exit-at-start', FAKE_VSP_STDERR: 'debug: loaded certificate store\ndebug: x509 roots ok\nError: logon failed (401)\n' }); await h.init();
+  h.addSystem({ name: 's' }, 'pw');
+  await connect(h, 's');
+  assert.equal(text(await connect(h, 's')), BLOCK_MSG('s'));
+});
+
+test('if the failure counter cannot be written, the system is refused for the rest of the session', async () => {
+  let corrupt = false;
+  const resolveVsp = async () => {
+    // Runs after the block check: break the counter file so recordAuthFailure throws.
+    if (corrupt) fs.writeFileSync(dataPath('state', 'auth-fail.json'), '{broken');
+    return { path: process.execPath, version: '2.62.1' };
+  };
+  const h = await harness({ FAKE_VSP_MODE: 'probe-fail' }, { resolveVsp }); await h.init(); h.addSystem({ name: 's' }, 'pw');
+  fs.mkdirSync(path.join(h.home, 'state'), { recursive: true }); corrupt = true;
+  assert.equal(text(await connect(h, 's')), BLOCK_MSG('s'));
+  assert.ok(h.events().some((e) => e.type === 'relay_error'));
+  fs.rmSync(dataPath('state', 'auth-fail.json')); corrupt = false;
+  assert.equal(text(await connect(h, 's')), BLOCK_MSG('s')); assert.equal(h.spawnCount, 1);
 });

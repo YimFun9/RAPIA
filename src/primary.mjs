@@ -1,16 +1,25 @@
 // The main connection of a relay session: connect, switch, disconnect, re-login after expiry,
 // login-failure accounting and the guarded forwarding of a tools/call (timeout, expiry, hint, target line).
 import { dataPath } from './paths.mjs';
-import { writeJsonAtomic, getSetting } from './store.mjs';
+import { writeJsonAtomic } from './store.mjs';
 import { findSystem } from './systems.mjs';
-import { prepareConnection, startConnection } from './connection.mjs';
+import { prepareConnection, startConnection, callTimeoutSec } from './connection.mjs';
 import { recordAuthFailure, clearAuthFailures, isAuthBlocked, isNetworkError, MAX_AUTH_FAILURES } from './authguard.mjs';
 import { isExpired } from './expiry.mjs';
 import { MSG, decorateResult, sidClient } from './guards.mjs';
 
-const DEFAULT_TIMEOUT_SEC = 600;
 // Failures that are not a rejected logon: a wrong system pin (vsp stops before logon) or a vsp that cannot run.
 const NOT_LOGIN_FAILURE_RE = /identity pin refused|spawn\S* .*(ENOENT|EACCES|EPERM)/i;
+
+/**
+ * The text a start failure is classified on: the probe result when the probe failed, otherwise the last
+ * non-empty stderr line (earlier debug lines must not turn a rejected logon into a network error).
+ */
+function failureText(e) {
+  if (e && typeof e.probeText === 'string') return e.probeText;
+  const lines = String((e && e.stderrTail) || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  return lines.length ? lines[lines.length - 1] : '';
+}
 
 /**
  * @param {{
@@ -18,28 +27,23 @@ const NOT_LOGIN_FAILURE_RE = /identity pin refused|spawn\S* .*(ENOENT|EACCES|EPE
  *   resolveVsp: Function, spawnLaunch: Function, secrets: Set<string>,
  *   redact: (t: string) => string, redactAll: (v: any) => any,
  *   toolResult: (text: string, isError?: boolean) => object,
- *   notifyIfChanged: () => void, sendNotification: (msg: object) => void,
+ *   notifyIfChanged: () => void, sendNotification: (msg: object) => void, isEnded: () => boolean,
  * }} deps
  */
 export function createPrimary(deps) {
   const {
     log, env, now, switchWaitMs, resolveVsp, spawnLaunch, secrets,
-    redact, redactAll, toolResult, notifyIfChanged, sendNotification,
+    redact, redactAll, toolResult, notifyIfChanged, sendNotification, isEnded,
   } = deps;
   let primary = null; // current main connection
-  let queue = Promise.resolve(); // serial chain for connect, switch, disconnect, re-login, shutdown
+  let queue = Promise.resolve(); // serial chain for connect, switch, disconnect, re-login, tool refresh, shutdown
+  const unrecorded = new Set(); // systems whose failure could not be recorded: refused for the rest of the session
 
   /** Run fn after every earlier connection operation; the chain itself never rejects. */
   function enqueue(fn) {
     const run = queue.then(fn);
     queue = run.then(() => {}, () => {});
     return run;
-  }
-
-  function timeoutSec() {
-    let n;
-    try { n = Number(getSetting('callTimeoutSec')); } catch { n = NaN; }
-    return Number.isFinite(n) && n > 0 ? n : DEFAULT_TIMEOUT_SEC;
   }
 
   /** Stop the main connection. With wait, forwarded calls in flight get up to switchWaitMs to finish first. */
@@ -68,11 +72,15 @@ export function createPrimary(deps) {
     if (!conn || conn !== primary) return;
     if (msg.method === 'notifications/tools/list_changed') {
       // The relay owns the client's tool list: re-list the child and announce only a visible change.
-      conn.refreshTools().then(() => {
+      // Queued, so a call that arrives after this notification is checked against the refreshed list.
+      if (isEnded()) return;
+      enqueue(async () => {
+        if (conn !== primary) return;
+        try { await conn.refreshTools(); } catch { return; }
         if (conn !== primary) return;
         writeCache(conn);
         notifyIfChanged();
-      }, () => {});
+      });
       return;
     }
     sendNotification(redactAll(msg));
@@ -80,17 +88,26 @@ export function createPrimary(deps) {
 
   /** Block text when the system is blocked by login failures (and the auth_blocked event), else null. */
   function blockedText(system) {
-    if (!isAuthBlocked(system.id)) return null;
+    if (!unrecorded.has(system.id) && !isAuthBlocked(system.id)) return null;
     log.event('auth_blocked', { system: system.name, failures: MAX_AUTH_FAILURES });
     return MSG.authBlocked(system.name);
   }
 
-  /** Count a failed logon for saml and basic systems. Returns { failures, blocked } or null when not counted. */
+  /**
+   * Count a failed logon for saml and basic systems. Returns { failures, blocked } or null when not counted.
+   * If the count cannot be written, fail closed: the system is blocked for the rest of this session.
+   */
   function countLoginFailure(system, reason) {
     if (system.auth !== 'saml' && system.auth !== 'basic') return null;
     if (isNetworkError(reason) || NOT_LOGIN_FAILURE_RE.test(reason)) return null;
     let failures;
-    try { failures = recordAuthFailure(system.id); } catch { return null; }
+    try {
+      failures = recordAuthFailure(system.id);
+    } catch (e) {
+      unrecorded.add(system.id);
+      log.event('relay_error', { system: system.name, method: 'recordAuthFailure', reason: redact(String(e && e.message)).slice(0, 300) });
+      return { failures: undefined, blocked: true };
+    }
     const blocked = failures >= MAX_AUTH_FAILURES;
     if (blocked) log.event('auth_blocked', { system: system.name, failures });
     return { failures, blocked };
@@ -107,7 +124,9 @@ export function createPrimary(deps) {
     });
     if (!conn.alive) {
       await conn.stop();
-      throw new Error(`vsp가 종료되었습니다.\n${conn.stderrTail()}`);
+      const err = new Error(`vsp가 종료되었습니다.\n${conn.stderrTail()}`);
+      err.stderrTail = conn.stderrTail();
+      throw err;
     }
     primary = conn;
     writeCache(conn);
@@ -120,7 +139,7 @@ export function createPrimary(deps) {
   /** Log a failed spawn or probe, count it when it is a rejected logon. */
   function startFailed(system, e) {
     const reason = redact(e && e.message ? e.message : String(e));
-    const counted = countLoginFailure(system, reason);
+    const counted = countLoginFailure(system, failureText(e));
     log.event('connect_failed', { system: system.name, auth: system.auth, reason: reason.slice(0, 500), authFailure: Boolean(counted) });
     notifyIfChanged();
     return { reason, blocked: Boolean(counted && counted.blocked) };
@@ -167,6 +186,7 @@ export function createPrimary(deps) {
    * @returns {Promise<{ conn: object } | { text: string | null, retried: boolean }>} text null: conn was switched away
    */
   async function relogin(conn) {
+    if (isEnded()) return { text: null, retried: false }; // the client is gone: never log in again
     if (primary !== conn) {
       if (primary && primary.system.id === conn.system.id) return { conn: primary }; // another call re-logged already
       return { text: null, retried: false };
@@ -193,7 +213,7 @@ export function createPrimary(deps) {
 
   /** One forwarded call with the timeout; timeouts and a gone child become error results. */
   async function attempt(conn, params, toolName) {
-    const sec = timeoutSec();
+    const sec = callTimeoutSec();
     try {
       return await conn.forwardCall(params, sec * 1000);
     } catch (e) {
@@ -210,6 +230,11 @@ export function createPrimary(deps) {
   async function afterExpired(conn, params, toolName, expiredResult) {
     const system = conn.system;
     const expired = (f) => log.event('expired', { system: system.name, tool: toolName, ...f });
+    // Once the session is ending nothing may be queued (shutdown waits for this handler) and nobody logs in.
+    if (isEnded()) {
+      expired({ retried: false });
+      return expiredResult;
+    }
     if (system.auth === 'cookie') {
       expired({ retried: false });
       await enqueue(async () => { if (primary === conn) { await stopPrimary('expired'); notifyIfChanged(); } });
@@ -227,7 +252,7 @@ export function createPrimary(deps) {
     }
     expired({ retried: true, recovered: false });
     const counted = countLoginFailure(system, '');
-    await enqueue(async () => { if (primary === r.conn) { await stopPrimary('expired'); notifyIfChanged(); } });
+    if (!isEnded()) await enqueue(async () => { if (primary === r.conn) { await stopPrimary('expired'); notifyIfChanged(); } });
     return toolResult(counted && counted.blocked ? MSG.authBlocked(system.name) : MSG.reloginFailed, true);
   }
 

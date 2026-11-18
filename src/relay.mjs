@@ -94,7 +94,7 @@ export function createRelay(deps) {
 
   const mgr = createPrimary({
     log, env, now, switchWaitMs, resolveVsp, spawnLaunch, secrets, redact, redactAll, toolResult,
-    notifyIfChanged, sendNotification: send,
+    notifyIfChanged, sendNotification: send, isEnded: () => ended,
   });
 
   function callFields(conn, tool, args) {
@@ -190,15 +190,19 @@ export function createRelay(deps) {
   async function ctsCreateTool(args) {
     await mgr.idle();
     const conn = mgr.current;
-    if (!conn) return toolResult(MSG.ctsNotConnected, true);
-    if (conn.readOnly) return toolResult(MSG.ctsReadOnly, true);
     const description = typeof args.description === 'string' ? args.description.trim() : '';
-    if (!description) return toolResult(MSG.ctsNoDescription, true);
+    const fields = { system: conn ? conn.system.name : undefined, tool: 'rapia_cts_create', object: description.slice(0, 200), write: true };
+    const no = (textValue, blocked) => {
+      log.event('tool_call', { ...fields, ok: false, blocked });
+      return toolResult(textValue, true);
+    };
+    if (!conn) return no(MSG.ctsNotConnected, 'not_connected');
+    if (conn.readOnly) return no(MSG.ctsReadOnly, 'read_only');
+    if (!description) return no(MSG.ctsNoDescription, 'no_description');
     const sap = universalToolName(conn.tools);
-    if (!sap) return toolResult(MSG.ctsUnsupported, true);
+    if (!sap) return no(MSG.ctsUnsupported, 'no_cts_tool');
     const pkg = typeof args.package === 'string' ? args.package.trim() : '';
     const params = { name: sap, arguments: { action: 'system', params: { type: 'create_transport', description, ...(pkg ? { package: pkg } : {}) } } };
-    const fields = { system: conn.system.name, tool: 'rapia_cts_create', object: description.slice(0, 200), write: true };
     return mgr.guardedCall(conn, { params, fields, write: true });
   }
 
@@ -218,8 +222,8 @@ export function createRelay(deps) {
   async function callVspTool(params) {
     await mgr.idle(); // a call that arrives during a switch waits for it
     const conn = mgr.current;
-    if (!conn) return toolResult(NOT_CONNECTED, true);
     const tool = params.name;
+    if (!conn) return refuse(null, tool, params.arguments, { text: NOT_CONNECTED, blocked: 'not_connected' });
     const rule = applyTransportRule(tool, params.arguments, { readOnly: conn.readOnly, tools: conn.tools });
     if (rule.text) return refuse(conn, tool, params.arguments, rule);
     const forwarded = rule.args === params.arguments ? params : { ...params, arguments: rule.args };

@@ -20,6 +20,10 @@ const tools = (process.env.FAKE_VSP_TOOLS ? process.env.FAKE_VSP_TOOLS.split(','
 const transportTools = new Set(process.env.FAKE_VSP_TRANSPORT_TOOLS ? process.env.FAKE_VSP_TRANSPORT_TOOLS.split(',') : []);
 const notify = (method, params) => writeMessage(process.stdout, { jsonrpc: '2.0', method, params });
 let callCount = 0;
+// Answers after the probe can be held back; the process then waits for them before it exits on stdin end.
+const delayMs = Number(process.env.FAKE_VSP_DELAY_MS) || (mode === 'slow' ? 300 : 0);
+let held = 0;
+let closing = false;
 
 const htmlResult = () => ({ content: [{ type: 'text', text: HTML_TEXT }], isError: true });
 
@@ -27,10 +31,19 @@ function handleCall(msg) {
   callCount++;
   const { name, arguments: args } = msg.params || {};
   const ok = () => ({ content: [{ type: 'text', text: `${name} ok ${JSON.stringify(args)}` }] });
-  const reply = (result) => writeMessage(process.stdout, { jsonrpc: '2.0', id: msg.id, result });
+  if (process.env.FAKE_VSP_CALLS) fs.appendFileSync(process.env.FAKE_VSP_CALLS, JSON.stringify({ name, args }) + '\n');
+  const send = (result) => writeMessage(process.stdout, { jsonrpc: '2.0', id: msg.id, result });
 
-  if (mode === 'probe-fail') return reply(htmlResult());
-  if (callCount === 1) return reply(ok()); // the relay's connect probe is always normal
+  if (mode === 'probe-fail') return send(htmlResult());
+  if (callCount === 1) return send(ok()); // the relay's connect probe is always normal
+  const reply = !delayMs ? send : (result) => {
+    held++;
+    setTimeout(() => {
+      send(result);
+      held--;
+      if (closing && held === 0) process.exit(0);
+    }, delayMs);
+  };
   switch (mode) {
     case 'expired-once': {
       const state = process.env.FAKE_VSP_STATE;
@@ -45,7 +58,7 @@ function handleCall(msg) {
     case 'hang': return undefined;
     case 'big': return reply({ content: [{ type: 'text', text: 'x'.repeat(3 * 1024 * 1024) }] });
     case 'error': return reply({ content: [{ type: 'text', text: process.env.FAKE_VSP_ERROR_TEXT || '' }], isError: true });
-    case 'slow': return setTimeout(() => reply(ok()), Number(process.env.FAKE_VSP_DELAY_MS) || 300);
+    case 'slow': return reply(ok());
     case 'leak': {
       // Echoes the password the relay passed in the environment, in every place a result or notification can carry text.
       const pw = process.env.SAP_SAML_PASSWORD || process.env.SAP_PASSWORD || '';
@@ -56,7 +69,7 @@ function handleCall(msg) {
       });
     }
     case 'list-change':
-      tools.push('NewTool');
+      tools.push(process.env.FAKE_VSP_NEW_TOOL || 'NewTool');
       notify('notifications/tools/list_changed');
       return reply(ok());
     default: return reply(ok());
@@ -84,4 +97,7 @@ function onMessage(msg) {
 
 const reader = createLineReader(onMessage);
 process.stdin.on('data', (chunk) => reader.push(chunk));
-process.stdin.on('end', () => process.exit(0));
+process.stdin.on('end', () => {
+  closing = true;
+  if (held === 0) process.exit(0);
+});

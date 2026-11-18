@@ -162,7 +162,9 @@ export function startVspChild(launch, opts = {}) {
       const why = e.code === 'timeout'
         ? 'vsp가 30초 안에 시작되지 않았습니다.'
         : e.code === 'exit' ? 'vsp가 시작 중에 종료되었습니다.' : `vsp 초기화에 실패했습니다: ${e.message}`;
-      throw failure(`${why}${tail() ? '\n' + tail() : ''}`, e.code);
+      const err = failure(`${why}${tail() ? '\n' + tail() : ''}`, e.code);
+      err.stderrTail = tail();
+      throw err;
     }
     writeMessage(proc.stdin, { jsonrpc: '2.0', method: 'notifications/initialized' });
     return child;

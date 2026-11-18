@@ -34,7 +34,7 @@ test('visibleChildTools hides rapia_, SAP, delete and blocked tools unless unblo
 });
 
 test('transport rule: refuses a write without transport, strips $TMP, leaves read tools and read-only alone', () => {
-  for (const args of [{}, { transport: '' }, { transport: '  ' }, { transport: 5 }, undefined]) {
+  for (const args of [{}, { transport: '' }, { transport: '  ' }, { transport: 5 }, { transport: [] }, { transport: {} }, undefined]) {
     assert.deepEqual(applyTransportRule('EditSource', args, { readOnly: false, tools: TOOLS }), { text: NO_CTS, blocked: 'no_transport' });
   }
   assert.deepEqual(applyTransportRule('EditSource', { name: 'Z', transport: 'ABCK900001' }, { readOnly: false, tools: TOOLS }), { args: { name: 'Z', transport: 'ABCK900001' } });
@@ -42,12 +42,15 @@ test('transport rule: refuses a write without transport, strips $TMP, leaves rea
   assert.deepEqual(applyTransportRule('GetTransport', {}, { readOnly: false, tools: TOOLS }), { args: {} });
   assert.deepEqual(applyTransportRule('GetSource', {}, { readOnly: false, tools: TOOLS }), { args: {} });
   assert.deepEqual(applyTransportRule('EditSource', {}, { readOnly: true, tools: TOOLS }), { args: {} });
-  assert.deepEqual(applyTransportRule('CreateTable', {}, { readOnly: false, tools: TOOLS }), { args: {} });
+  // A write-named tool missing from the list fails closed on a writable connection only.
+  assert.deepEqual(applyTransportRule('CreateTable', {}, { readOnly: false, tools: TOOLS }), { text: '알 수 없는 쓰기 도구입니다: CreateTable. 도구 목록을 다시 확인하세요.', blocked: 'unknown_tool' });
+  assert.deepEqual(applyTransportRule('CreateTable', {}, { readOnly: true, tools: TOOLS }), { args: {} });
+  assert.deepEqual(applyTransportRule('GetTable', {}, { readOnly: false, tools: TOOLS }), { args: {} });
 });
 
 test('validateCallParams', () => {
   assert.equal(validateCallParams({ name: 'GetSource' }), null); assert.equal(validateCallParams({ name: 'GetSource', arguments: {} }), null);
-  for (const p of [undefined, null, {}, { name: '' }, { name: 5 }]) assert.equal(validateCallParams(p), '도구 이름이 필요합니다');
+  for (const p of [undefined, null, {}, { name: '' }, { name: 5 }, { name: ' DeleteObject' }, { name: 'GetSource\t' }]) assert.equal(validateCallParams(p), '도구 이름이 필요합니다');
   for (const a of [null, [], 'x', 3]) assert.equal(validateCallParams({ name: 'GetSource', arguments: a }), 'arguments는 객체여야 합니다');
 });
 

@@ -5,6 +5,14 @@ import { buildLaunch, PROBE } from './vsp-launch.mjs';
 import { resultText } from './guards.mjs';
 
 const LIST_TIMEOUT_MS = 30000;
+const DEFAULT_TIMEOUT_SEC = 600;
+
+/** The callTimeoutSec setting as a positive number of seconds; anything else (or an unreadable file) is 600. */
+export function callTimeoutSec() {
+  let n;
+  try { n = getSetting('callTimeoutSec'); } catch { n = undefined; }
+  return typeof n === 'number' && Number.isFinite(n) && n > 0 ? n : DEFAULT_TIMEOUT_SEC;
+}
 
 async function listAllTools(child) {
   const tools = [];
@@ -117,11 +125,16 @@ export async function startConnection(prepared, opts) {
   try {
     conn.tools = await listAllTools(child);
     if (conn.tools.some((t) => t && t.name === PROBE.name)) {
-      const r = await forwardCall({ name: PROBE.name, arguments: PROBE.arguments }, getSetting('callTimeoutSec') * 1000);
-      if (r && r.isError) throw new Error(`연결 확인 조회가 실패했습니다: ${resultText(r) || '원인 불명'}`);
+      const r = await forwardCall({ name: PROBE.name, arguments: PROBE.arguments }, callTimeoutSec() * 1000);
+      if (r && r.isError) {
+        const err = new Error(`연결 확인 조회가 실패했습니다: ${resultText(r) || '원인 불명'}`);
+        err.probeText = resultText(r);
+        throw err;
+      }
     }
   } catch (e) {
     await stop();
+    if (e && typeof e === 'object' && e.stderrTail === undefined) e.stderrTail = child.stderrTail();
     throw e;
   }
   return conn;

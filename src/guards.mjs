@@ -21,6 +21,7 @@ export const MSG = Object.freeze({
   ctsReadOnly: '이 시스템은 읽기 전용이라 CTS를 만들 수 없습니다.',
   ctsNoDescription: '새 CTS의 설명이 필요합니다. 사용자에게 설명을 받아 description으로 넘기세요.',
   ctsUnsupported: '이 vsp에는 CTS 생성 기능이 없습니다.',
+  unknownWrite: (name) => `알 수 없는 쓰기 도구입니다: ${name}. 도구 목록을 다시 확인하세요.`,
 });
 
 const lower = (s) => String(s).toLowerCase();
@@ -50,7 +51,9 @@ export function visibleChildTools(tools, unblocked = []) {
 
 /** @returns {string | null} the -32602 message for bad tools/call params */
 export function validateCallParams(params) {
-  if (!isPlainObject(params) || typeof params.name !== 'string' || params.name === '') return '도구 이름이 필요합니다';
+  if (!isPlainObject(params) || typeof params.name !== 'string' || params.name === '' || params.name.trim() !== params.name) {
+    return '도구 이름이 필요합니다';
+  }
   if (params.arguments !== undefined && !isPlainObject(params.arguments)) return 'arguments는 객체여야 합니다';
   return null;
 }
@@ -80,11 +83,14 @@ function takesTransport(tools, name) {
 }
 
 /**
- * The CTS rule: a write must never let vsp choose a transport.
+ * The CTS rule: a write must never let vsp choose a transport. On a writable connection a write-named tool that
+ * is not in the child's list fails closed (its schema is unknown, so the rule could not be checked).
  * @returns {{ args: object | undefined } | { text: string, blocked: string }}
  */
 export function applyTransportRule(name, args, { readOnly, tools }) {
-  if (readOnly || !takesTransport(tools, name)) return { args };
+  if (readOnly) return { args };
+  if (isWriteTool(name) && !findTool(tools, name)) return { text: MSG.unknownWrite(name), blocked: 'unknown_tool' };
+  if (!takesTransport(tools, name)) return { args };
   const transport = isPlainObject(args) ? args.transport : undefined;
   if (typeof transport !== 'string' || transport.trim() === '') return { text: MSG.noTransport, blocked: 'no_transport' };
   if (transport.trim().toUpperCase() === '$TMP') {
