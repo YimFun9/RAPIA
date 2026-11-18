@@ -6,7 +6,8 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { dataPath } from './paths.mjs';
-import { runPowerShell } from './secrets.mjs';
+import { spawn } from 'node:child_process';
+import { runPowerShellAsync, powershellPath } from './secrets.mjs';
 
 /** The terminal command of this plugin copy. */
 export const CLI_PATH = fileURLToPath(new URL('./cli.mjs', import.meta.url));
@@ -138,8 +139,9 @@ export function withDirRemoved(value, dir, platform = process.platform, env = pr
 
 // The user Path is read raw (not expanded) with its value kind and written back with the same kind through the
 // registry provider. Values travel as base64 of UTF-8 on stdin, so nothing user-given is put into the script text
-// and no console code page can change a character. After a write a throwaway user variable is set and removed:
-// that API broadcasts the settings change so newly opened terminals see the new Path.
+// and no console code page can change a character. The settings-change broadcast (a throwaway user variable set and
+// removed, which announces the change so newly opened programs see the new Path) is slow, so it runs in a separate
+// detached PowerShell that nobody waits for.
 const PATH_KINDS = ['String', 'ExpandString'];
 
 export function buildReadUserPathScript() {
@@ -157,9 +159,34 @@ export function buildWriteUserPathScript() {
     "if($kind -ne 'String' -and $kind -ne 'ExpandString'){throw 'bad kind'};" +
     '$v=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($in.Substring($i+1)));' +
     "Set-ItemProperty -LiteralPath 'HKCU:\\Environment' -Name Path -Value $v -Type $kind;" +
-    "$r='OK';try{[Environment]::SetEnvironmentVariable('RAPIA_PATH_REFRESH','1','User');" +
-    "[Environment]::SetEnvironmentVariable('RAPIA_PATH_REFRESH',$null,'User')}catch{$r='OK:NOBROADCAST'};" +
-    '[Console]::Out.Write($r)';
+    "[Console]::Out.Write('OK')";
+}
+
+/** The broadcast step alone: set and remove a throwaway user variable. Failures are ignored. */
+export function buildBroadcastScript() {
+  return "try{[Environment]::SetEnvironmentVariable('RAPIA_PATH_REFRESH','1','User');" +
+    "[Environment]::SetEnvironmentVariable('RAPIA_PATH_REFRESH',$null,'User')}catch{}";
+}
+
+/**
+ * Start the broadcast in a detached, hidden PowerShell with a neutral working folder, and do not wait for it.
+ * spawnFn is injectable (tests). Never throws.
+ * @returns {boolean} true when the process was started
+ */
+export function startPathBroadcast(spawnFn = spawn, env = process.env) {
+  try {
+    const child = spawnFn(powershellPath(env), ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', buildBroadcastScript()], {
+      cwd: path.win32.join(env.SystemRoot || 'C:\\Windows', 'System32'),
+      detached: true,
+      windowsHide: true,
+      stdio: 'ignore',
+    });
+    if (child && typeof child.on === 'function') child.on('error', () => { /* ignored */ });
+    if (child && typeof child.unref === 'function') child.unref();
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** The parsed output of the read script: { value, kind }. Throws unless it is a string value of a known kind. */
@@ -176,26 +203,43 @@ export function writeInput(value, kind) {
   return `${kind}:${Buffer.from(value, 'utf8').toString('base64')}`;
 }
 
-/** The raw user Path and its value kind from the registry (Windows). Throws when it cannot be read. */
-export function readUserPathWindows() {
-  return parseReadOutput(runPowerShell(buildReadUserPathScript(), '', '사용자 PATH를 읽지 못했습니다.'));
+/** The raw user Path and its value kind from the registry (Windows). Rejects when it cannot be read. */
+export async function readUserPathWindows() {
+  return parseReadOutput(await runPowerShellAsync(buildReadUserPathScript(), '', '사용자 PATH를 읽지 못했습니다.'));
+}
+
+/** Write the user Path back with the given kind (Windows). Never setx (it cuts long values), never the machine Path. */
+export async function writeUserPathWindows(value, kind) {
+  const out = await runPowerShellAsync(buildWriteUserPathScript(), writeInput(value, kind), '사용자 PATH를 쓰지 못했습니다.');
+  if (out !== 'OK') throw new Error('사용자 PATH를 쓰지 못했습니다.');
+  return {};
 }
 
 /**
- * Write the user Path back with the given kind (Windows). Never setx (it cuts long values), never the machine Path.
- * @returns {{ broadcast: boolean }} broadcast false: written, but the settings change could not be announced
+ * True when the user Path in the registry names the shim folder; null when it cannot be told (no reader, not
+ * Windows, or a read failure: the caller then keeps its process PATH judgement).
  */
-export function writeUserPathWindows(value, kind) {
-  const out = runPowerShell(buildWriteUserPathScript(), writeInput(value, kind), '사용자 PATH를 쓰지 못했습니다.');
-  if (out === 'OK') return { broadcast: true };
-  if (out === 'OK:NOBROADCAST') return { broadcast: false };
-  throw new Error('사용자 PATH를 쓰지 못했습니다.');
+export async function registryHasShimDir(readUserPath, platform, env = process.env) {
+  if (platform !== 'win32' || typeof readUserPath !== 'function') return null;
+  try {
+    const r = await readUserPath();
+    if (!r || typeof r.value !== 'string') return null;
+    return pathHasDir(r.value, shimDir(), 'win32', env);
+  } catch {
+    return null;
+  }
+}
+
+/** A full-path command for the user to paste: PowerShell needs "& " before a quoted path (cmd takes it without). */
+export function pasteCommand(file, args, platform = process.platform) {
+  return `${platform === 'win32' ? '& ' : ''}"${file}" ${args}`;
 }
 
 /**
- * The real PATH access, used only by the direct-run entry of the terminal command. Tests inject their own.
- * readUserPath returns { value, kind }; writeUserPath(value, kind) returns { broadcast }. Both are null where RAPIA
- * does not change the PATH itself (not Windows). env expands %NAME% entries when looking for the folder.
+ * The real PATH access, used only by the direct-run entry of the terminal command (and the relay entry for the
+ * read). Tests inject their own. readUserPath resolves { value, kind }; writeUserPath(value, kind) resolves after the
+ * registry write; startBroadcast() starts the detached settings broadcast. All null where RAPIA does not change the
+ * PATH itself (not Windows). env expands %NAME% entries when looking for the folder.
  */
 export function realPathSetup() {
   const win = process.platform === 'win32';
@@ -205,5 +249,6 @@ export function realPathSetup() {
     env: process.env,
     readUserPath: win ? readUserPathWindows : null,
     writeUserPath: win ? writeUserPathWindows : null,
+    startBroadcast: win ? () => startPathBroadcast() : null,
   };
 }

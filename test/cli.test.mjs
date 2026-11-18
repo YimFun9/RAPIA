@@ -311,12 +311,17 @@ test('vsp rollback with nothing kept prints the error and returns 1', async () =
 
 // ---- prompt ----
 
+// The user types once the question is shown: keys typed before a question on a terminal are discarded (0.3.1).
+// discardPending is injected as a no-op so these tests see only the raw-mode handling of askHidden itself.
+const afterQuestion = () => new Promise((r) => setImmediate(r));
+
 test('askHidden on a TTY reads raw characters, handles backspace, and never echoes them', async () => {
   const input = new EventEmitter();
   input.isTTY = true; input.raw = [];
   input.setRawMode = (v) => input.raw.push(v); input.resume = () => {}; input.pause = () => {};
   let out = ''; const output = new Writable({ write(c, _e, cb) { out += c; cb(); } });
-  const p = askHidden('비밀번호: ', { input, output });
+  const p = askHidden('비밀번호: ', { input, output, discardPending: async () => {} });
+  await afterQuestion();
   input.emit('data', 'ab'); input.emit('data', 'X'); input.emit('data', '\u007f'); input.emit('data', 'c\r');
   assert.equal(await p, 'abc');
   assert.equal(out, '비밀번호: \n'); assert.deepEqual(input.raw, [true, false]);
@@ -327,7 +332,8 @@ test('askHidden on a TTY aborts on Ctrl+C and restores raw mode', async () => {
   input.isTTY = true; input.raw = [];
   input.setRawMode = (v) => input.raw.push(v); input.resume = () => {}; input.pause = () => {};
   const output = new Writable({ write(_c, _e, cb) { cb(); } });
-  const p = askHidden('x: ', { input, output });
+  const p = askHidden('x: ', { input, output, discardPending: async () => {} });
+  await afterQuestion();
   input.emit('data', 'a'); input.emit('data', '\u0003');
   await assert.rejects(p, /취소했습니다/);
   assert.deepEqual(input.raw, [true, false]);
@@ -508,7 +514,8 @@ test('askHidden on a TTY rejects with the cancel error when the input ends, and 
     input.isTTY = true; input.raw = [];
     input.setRawMode = (v) => input.raw.push(v); input.resume = () => {}; input.pause = () => {};
     const output = new Writable({ write(_c, _e, cb) { cb(); } });
-    const p = askHidden('x: ', { input, output });
+    const p = askHidden('x: ', { input, output, discardPending: async () => {} });
+    await afterQuestion();
     input.emit('data', 'a'); input.emit(evt);
     await assert.rejects(p, /취소했습니다/);
     assert.deepEqual(input.raw, [true, false]);

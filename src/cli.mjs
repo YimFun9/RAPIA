@@ -9,16 +9,17 @@ import {
   describeSystem, exportSystems, importSystems, previewImport, rejectedExtraArgs, extraArgsMessage,
   canonicalExtraArgs, findSimilarSystem, nameProblems, renameSystem,
 } from './systems.mjs';
-import { setSecret, deleteSecret, secretBackend, hasSecret } from './secrets.mjs';
+import { setSecretAsync, deleteSecret, secretBackend, hasSecret } from './secrets.mjs';
 import { clearAuthFailures, isAuthBlocked } from './authguard.mjs';
 import { createLogger, readEvents, formatEvent } from './log.mjs';
 import { BLOCKED_TOOLS } from './guards.mjs';
 import { resolveVsp, checkUpdate, installVsp, updateVsp, rollbackVsp, keptVspVersion } from './vsp-manager.mjs';
 import { migratePermissions, detectIndent } from './permissions.mjs';
 import { doctorReport } from './doctor.mjs';
-import { ask, askHidden, isAbort } from './prompt.mjs';
+import { ask, askHidden, isAbort, markBusy } from './prompt.mjs';
+import { withProgress } from './progress.mjs';
 import {
-  ensureShim, shimDir, pathHasDir, withDirAdded, withDirRemoved, realPathSetup,
+  ensureShim, shimDir, pathHasDir, withDirAdded, withDirRemoved, realPathSetup, registryHasShimDir,
 } from './shim.mjs';
 
 export const USAGE = [
@@ -107,6 +108,10 @@ function makeCtx(io, deps) {
     },
     async yes(question) {
       return (await ask(question + ' ', io)).trim().toLowerCase() === 'yes';
+    },
+    /** Store a password (PowerShell on Windows: slow) with the progress indicator. deps.setSecret replaces it in tests. */
+    saveSecret(id, value, binding) {
+      return withProgress(io, '비밀번호를 저장하는 중', () => (deps.setSecret ?? setSecretAsync)(id, value, binding));
     },
   };
 }
@@ -294,7 +299,7 @@ async function systemAdd(ctx) {
 
   if (password) {
     try {
-      setSecret(system.id, password, { url: system.url, user: system.user });
+      await ctx.saveSecret(system.id, password, { url: system.url, user: system.user });
       changed.push('password');
     } catch (err) {
       rollback();
@@ -325,7 +330,7 @@ async function systemSetPassword(ctx, args) {
   const pw = await askPasswordTwice(ctx);
   if (pw.mismatch) { ctx.out('비밀번호가 서로 다릅니다. 저장하지 않았습니다.'); return 1; }
   try {
-    setSecret(s.id, pw.value, { url: s.url, user: s.user });
+    await ctx.saveSecret(s.id, pw.value, { url: s.url, user: s.user });
   } catch (err) {
     ctx.out(`비밀번호를 저장하지 못했습니다: ${err.message}`);
     return 1;
@@ -360,7 +365,7 @@ async function systemSetUrl(ctx, args) {
   const changed = ['url'];
   if (password) {
     try {
-      setSecret(s.id, password, { url: next, user: s.user });
+      await ctx.saveSecret(s.id, password, { url: next, user: s.user });
       changed.push('password');
     } catch (err) {
       try { upsertSystem({ name: s.name, url: s.url }, { allowProtected: true }); } catch { /* best effort */ }
@@ -436,7 +441,7 @@ async function editPassword(ctx, s) {
   if (pw.mismatch) { ctx.out('비밀번호가 서로 다릅니다. 바꾸지 않았습니다.'); return false; }
   if (!pw.value) { ctx.out('비밀번호가 비어 있습니다. 바꾸지 않았습니다.'); return false; }
   try {
-    setSecret(s.id, pw.value, { url: s.url, user: s.user });
+    await ctx.saveSecret(s.id, pw.value, { url: s.url, user: s.user });
   } catch (err) {
     ctx.out(`비밀번호를 저장하지 못했습니다: ${err.message}`);
     return false;
@@ -525,7 +530,7 @@ async function editField(ctx, s, f) {
   const changed = [...r.changed];
   if (password) {
     try {
-      setSecret(s.id, password, { url: r.system.url, user: r.system.user });
+      await ctx.saveSecret(s.id, password, { url: r.system.url, user: r.system.user });
       changed.push('password');
     } catch (err) {
       try {
@@ -892,7 +897,7 @@ async function vspCommand(ctx, args) {
   const sub = args[0];
   const d = ctx.vspDeps;
   if (sub === 'status') {
-    const r = await resolveVsp(d);
+    const r = await withProgress(ctx.io, 'vsp를 확인하는 중', () => resolveVsp(d));
     if (r.error) {
       ctx.out(r.error);
     } else {
@@ -900,7 +905,7 @@ async function vspCommand(ctx, args) {
       ctx.out(`vsp 버전: v${r.version}`);
       ctx.out(`종류: ${r.managed ? 'RAPIA가 관리하는 사본' : '사용자 지정 파일(RAPIA_VSP_PATH)'}`);
       if (r.managed) {
-        const u = await checkUpdate(d);
+        const u = await withProgress(ctx.io, '최신 버전을 확인하는 중', () => checkUpdate(d));
         ctx.out(u ? `최신 버전: v${u.latest}${u.updateAvailable ? ' (업데이트 가능: rapia vsp update)' : ''}` : '최신 버전: 확인하지 못했습니다');
       }
     }
@@ -911,19 +916,20 @@ async function vspCommand(ctx, args) {
   if (sub !== 'install' && sub !== 'update' && sub !== 'rollback') throw usage();
   if (sub !== 'rollback' && !(await ctx.yes(WARN_VSP_DOWNLOAD))) { ctx.out('취소했습니다. 아무것도 내려받지 않았습니다.'); return 1; }
   const type = `vsp_${sub}`;
+  const label = sub === 'rollback' ? 'vsp를 되돌리는 중' : 'vsp를 내려받는 중';
   let from = null;
-  try { from = (await resolveVsp(d)).version ?? null; } catch { /* unknown */ }
+  try { from = (await withProgress(ctx.io, 'vsp를 확인하는 중', () => resolveVsp(d))).version ?? null; } catch { /* unknown */ }
   try {
     if (sub === 'install') {
-      const r = await installVsp(d);
+      const r = await withProgress(ctx.io, label, () => installVsp(d));
       ctx.log(type, { from, to: r.version, ok: true });
       ctx.out(`vsp v${r.version}을(를) 설치했습니다.`);
     } else if (sub === 'update') {
-      const r = await updateVsp(d);
+      const r = await withProgress(ctx.io, label, () => updateVsp(d));
       ctx.log(type, { from: r.from, to: r.to, ok: true });
       ctx.out(`vsp를 업데이트했습니다: ${r.from ? 'v' + r.from : '?'} -> v${r.to} (이전 버전은 보관됩니다. 되돌리려면 rapia vsp rollback)`);
     } else {
-      const r = rollbackVsp(d);
+      const r = await withProgress(ctx.io, label, () => rollbackVsp(d));
       ctx.log(type, { from: r.from, to: r.to, ok: true });
       ctx.out(`이전 버전으로 되돌렸습니다: ${r.from ? 'v' + r.from : '?'} -> ${r.to ? 'v' + r.to : '?'}`);
     }
@@ -978,8 +984,8 @@ function logCommand(ctx, args) {
 
 async function doctorCommand(ctx) {
   const ps = ctx.io.pathSetup;
-  const fromIo = ps ? { processPath: ps.processPath ?? '', platform: ps.platform } : {};
-  const r = await doctorReport({ vspDeps: ctx.vspDeps, ...fromIo, ...(ctx.deps.doctor ?? {}) });
+  const fromIo = ps ? { processPath: ps.processPath ?? '', platform: ps.platform, readUserPath: ps.readUserPath, env: ps.env } : {};
+  const r = await withProgress(ctx.io, '점검하는 중', () => doctorReport({ vspDeps: ctx.vspDeps, ...fromIo, ...(ctx.deps.doctor ?? {}) }));
   for (const line of r.lines) ctx.out(line);
   return r.ok ? 0 : 1;
 }
@@ -999,7 +1005,16 @@ function pathAccess(ctx) {
  * Put the shim folder on the user Path (Windows) or print the line to add (elsewhere).
  * @returns {boolean} true when it is registered, or the line was given
  */
-function registerPath(ctx, remove = false) {
+async function registerPath(ctx, remove = false) {
+  try {
+    return await registerPathSteps(ctx, remove);
+  } finally {
+    // Keys pressed while the registry step ran must not answer the next question.
+    if (ctx.io.input) markBusy(ctx.io);
+  }
+}
+
+async function registerPathSteps(ctx, remove) {
   const ps = pathAccess(ctx);
   const dir = shimDir();
   if (!ps) { ctx.out(`이 환경에서는 PATH를 확인할 수 없습니다. ${NOT_CHANGED}`); return false; }
@@ -1021,29 +1036,39 @@ function registerPath(ctx, remove = false) {
     ctx.out(`rapia 명령 파일을 만들지 못해 PATH에 등록하지 않았습니다: ${dir}`);
     return false;
   }
-  // The raw (unexpanded) value and its registry kind; anything else means "could not read" and nothing is written.
-  let current;
-  try { current = ps.readUserPath(); } catch { current = null; }
-  if (!current || typeof current.value !== 'string' || !['String', 'ExpandString'].includes(current.kind)) {
-    ctx.out(`사용자 PATH를 읽지 못해 ${NOT_CHANGED}`);
-    return false;
-  }
   const env = ps.env ?? process.env;
-  const next = remove ? withDirRemoved(current.value, dir, 'win32', env) : withDirAdded(current.value, dir, 'win32', env);
-  let broadcast = true;
-  if (next.changed) {
-    try {
-      const w = ps.writeUserPath(next.value, current.kind);
-      broadcast = !(w && w.broadcast === false);
-    } catch (e) {
-      ctx.out(`사용자 PATH를 쓰지 못했습니다: ${e?.message ?? e}`);
-      return false;
+  // Read and write in one progress step: each starts PowerShell. The raw (unexpanded) value and its registry kind;
+  // anything else means "could not read" and nothing is written.
+  const step = await withProgress(ctx.io, remove ? 'PATH에서 빼는 중' : 'PATH에 등록하는 중', async () => {
+    let current;
+    try { current = await ps.readUserPath(); } catch { current = null; }
+    if (!current || typeof current.value !== 'string' || !['String', 'ExpandString'].includes(current.kind)) {
+      return { error: `사용자 PATH를 읽지 못해 ${NOT_CHANGED}` };
     }
-    ctx.log('path_changed', { added: !remove, removed: remove, broadcast });
+    const next = remove ? withDirRemoved(current.value, dir, 'win32', env) : withDirAdded(current.value, dir, 'win32', env);
+    if (next.changed) {
+      try {
+        await ps.writeUserPath(next.value, current.kind);
+      } catch (e) {
+        return { error: `사용자 PATH를 쓰지 못했습니다: ${e?.message ?? e}` };
+      }
+    }
+    return { changed: next.changed };
+  });
+  if (step.error) { ctx.out(step.error); return false; }
+  if (step.changed) {
+    // The settings-change broadcast runs detached; nobody waits for it and its failure changes nothing.
+    let started = false;
+    try { if (typeof ps.startBroadcast === 'function') { ps.startBroadcast(); started = true; } } catch { /* ignored */ }
+    ctx.log('path_changed', { added: !remove, removed: remove, broadcast: started });
   }
-  if (remove) ctx.out(next.changed ? '뺐습니다. 새로 여는 터미널부터 적용됩니다.' : '사용자 PATH에 이 폴더가 없습니다.');
-  else ctx.out('등록했습니다. 터미널을 새로 열면 rapia만 입력해도 됩니다.');
-  if (!broadcast) ctx.out('설정 변경을 알리지 못했습니다. 새 터미널에 반영되지 않으면 로그아웃하거나 다시 시작하세요.');
+  if (remove) {
+    ctx.out(step.changed ? '뺐습니다. 이미 열려 있는 터미널에는 남아 있습니다.' : '사용자 PATH에 이 폴더가 없습니다.');
+  } else {
+    ctx.out('등록했습니다.');
+    ctx.out(`- 지금 이 터미널에서 바로 쓰려면: $env:Path += ";${dir}"   (cmd에서는: set "PATH=%PATH%;${dir}")`);
+    ctx.out('- 그 밖에는 터미널 프로그램을 새로 열면 됩니다. 에디터(Cursor, VS Code) 안의 터미널은 에디터를 완전히 종료했다가 다시 켜야 적용됩니다.');
+  }
   return true;
 }
 
@@ -1054,7 +1079,7 @@ async function setupCommand(ctx, args) {
   ctx.out(`rapia 명령 폴더: ${shimDir()}`);
   const question = remove ? '이 폴더를 사용자 PATH에서 뺄까요? (yes 입력)' : '이 폴더를 사용자 PATH에 등록할까요? (yes 입력)';
   if (!(await ctx.yes(question))) { ctx.out('취소했습니다.'); return 1; }
-  if (!registerPath(ctx, remove)) return 1;
+  if (!(await registerPath(ctx, remove))) return 1;
   try { setSetting('pathOffer', remove ? 'declined' : 'done'); } catch { /* asked again next time */ }
   return 0;
 }
@@ -1067,10 +1092,15 @@ async function offerPath(ctx) {
   try { state = getSetting('pathOffer'); } catch { return; }
   if (state === 'declined' || state === 'done') return;
   if (pathHasDir(ps.processPath ?? '', shimDir(), ps.platform)) return;
+  // Registered earlier (this terminal only started before): record done and do not ask.
+  if (await withProgress(ctx.io, 'PATH를 확인하는 중', () => registryHasShimDir(ps.readUserPath, ps.platform, ps.env ?? process.env))) {
+    try { setSetting('pathOffer', 'done'); } catch { /* asked again next time */ }
+    return;
+  }
   const answer = (await ask(PATH_OFFER + ' ', ctx.io)).trim().toLowerCase();
   try {
     if (answer === 'yes') {
-      if (registerPath(ctx)) setSetting('pathOffer', 'done');
+      if (await registerPath(ctx)) setSetting('pathOffer', 'done');
     } else if (answer === 'no') {
       setSetting('pathOffer', 'declined');
     }
@@ -1081,8 +1111,10 @@ async function offerPath(ctx) {
 
 /**
  * Run one command. Never throws and never exits the process; returns the exit code.
- * io: { input, output, env?, isTTY?, pathSetup? } where pathSetup = { platform, processPath, readUserPath, writeUserPath }
- * is the user's PATH access (the real one only from the direct-run entry; without it nothing touches the PATH).
+ * io: { input, output, env?, isTTY?, pathSetup?, timers?, now?, discardPending? } where pathSetup = { platform,
+ * processPath, env, readUserPath, writeUserPath, startBroadcast } is the user's PATH access (the real one only from
+ * the direct-run entry; without it nothing touches the PATH). timers drive the progress indicator, now and
+ * discardPending the discarding of keys typed while the command was busy (src/progress.mjs, src/prompt.mjs).
  */
 export async function runCli(argv, io, deps = {}) {
   const ctx = makeCtx(io, deps);

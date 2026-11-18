@@ -19,7 +19,9 @@ import {
   ctsTargetLine, isTaskOwnerRefusal, onSeparateLines, ownersOf, targetsOf,
 } from './cts-create.mjs';
 import { OWN_TOOLS, OWN_NAMES, LOG_LIMIT_MAX } from './own-tools.mjs';
-import { ensureShim, shimDir, terminalCommandPath, pathHasDir, pathValueOf } from './shim.mjs';
+import {
+  ensureShim, shimDir, terminalCommandPath, pathHasDir, pathValueOf, registryHasShimDir, pasteCommand, realPathSetup,
+} from './shim.mjs';
 import { vspFunctions, createVspTool, VSP_CHECK_MS } from './vsp-tool.mjs';
 import {
   MSG, refusalFor, applyTransportRule, validateCallParams, unblockedFrom, visibleChildTools,
@@ -51,6 +53,7 @@ const SWITCH_WAIT_MS = 10000;
 export function createRelay(deps) {
   const { input, output, spawnLaunch = startVspChild, switchWaitMs = SWITCH_WAIT_MS } = deps;
   const env = deps.env || process.env;
+  const platform = deps.platform || process.platform;
   const vspFns = vspFunctions(deps, env);
   const resolveVsp = vspFns.resolve;
   const now = deps.now || (() => Date.now());
@@ -195,10 +198,13 @@ export function createRelay(deps) {
     const secondaryLine = sec.statusLine();
     if (secondaryLine) lines.push(secondaryLine);
     lines.push(`vsp 버전: ${vspVersion}`);
-    const command = terminalCommandPath();
+    const command = terminalCommandPath(platform);
     lines.push(`터미널 명령: ${command}`);
-    // Judged from this relay process's own PATH.
-    lines.push(pathHasDir(pathValueOf(env), shimDir()) ? 'PATH 등록: 됨' : `PATH 등록: 안 됨 (터미널에서 "${command}" setup path)`);
+    // Judged from this relay process's own PATH, then from the user Path in the registry (deps.readUserPath, given
+    // by the relay entry on Windows): registered there means it takes effect once this program is restarted.
+    if (pathHasDir(pathValueOf(env), shimDir(), platform)) lines.push('PATH 등록: 됨');
+    else if (await registryHasShimDir(deps.readUserPath, platform, env)) lines.push('PATH 등록: 됨 (이 프로그램을 다시 시작하면 적용)');
+    else lines.push(`PATH 등록: 안 됨 (터미널에서 ${pasteCommand(command, 'setup path', platform)})`);
     return toolResult(lines.join('\n'));
   }
 
@@ -508,7 +514,7 @@ export function createRelay(deps) {
 }
 
 if (isMainModule(import.meta.url)) {
-  const relay = createRelay({ input: process.stdin, output: process.stdout });
+  const relay = createRelay({ input: process.stdin, output: process.stdout, readUserPath: realPathSetup().readUserPath });
   // No process.exit: pending stdout writes drain and the process ends when nothing is left to do.
   relay.done.then(() => { process.exitCode = 0; });
 }

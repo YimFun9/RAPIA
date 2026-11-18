@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import crypto from 'node:crypto';
-import { spawnSync } from 'node:child_process';
+import { spawnSync, spawn } from 'node:child_process';
 import { dataPath } from './paths.mjs';
 import os from 'node:os';
 import path from 'node:path';
@@ -47,6 +47,35 @@ export function runPowerShell(script, inputB64, failMsg) {
   return out;
 }
 
+/**
+ * Like runPowerShell, but without blocking the event loop (so the terminal can show progress meanwhile).
+ * Resolves the trimmed output; rejects with failMsg on any failure or an empty output.
+ */
+export function runPowerShellAsync(script, input, failMsg) {
+  return new Promise((resolve, reject) => {
+    const exe = powershellPath();
+    if (!fs.existsSync(exe)) { reject(new Error(failMsg)); return; }
+    let child;
+    try {
+      child = spawn(exe, ['-NoProfile', '-NonInteractive', '-Command', script], { cwd: os.tmpdir(), windowsHide: true });
+    } catch {
+      reject(new Error(failMsg));
+      return;
+    }
+    let out = '';
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', (c) => { out += c; });
+    child.stderr.resume();
+    child.on('error', () => reject(new Error(failMsg)));
+    child.on('close', (code) => {
+      const text = out.trim();
+      if (code !== 0 || !text) reject(new Error(failMsg)); else resolve(text);
+    });
+    child.stdin.on('error', () => { /* reported by close */ });
+    child.stdin.end(input ?? '');
+  });
+}
+
 function writeFileAtomic(file, text, mode) {
   const tmp = `${file}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
   try {
@@ -83,6 +112,14 @@ function protect(plain) {
   return runPowerShell(PS_PROTECT, Buffer.from(plain, 'utf8').toString('base64'), '비밀번호를 암호화하지 못했습니다.');
 }
 
+function protectAsync(plain) {
+  return runPowerShellAsync(PS_PROTECT, Buffer.from(plain, 'utf8').toString('base64'), '비밀번호를 암호화하지 못했습니다.');
+}
+
+async function unprotectAsync(stored) {
+  return Buffer.from(await runPowerShellAsync(PS_UNPROTECT, stored.trim(), '저장된 비밀번호를 복호화하지 못했습니다.'), 'base64').toString('utf8');
+}
+
 function unprotect(stored) {
   return Buffer.from(runPowerShell(PS_UNPROTECT, stored.trim(), '저장된 비밀번호를 복호화하지 못했습니다.'), 'base64').toString('utf8');
 }
@@ -104,6 +141,16 @@ export function setSecret(id, value, binding = null) {
   ensureDir();
   const plain = encodeSecret(value, binding);
   writeFileAtomic(secretFile(id), secretBackend() === 'dpapi' ? protect(plain) : plain, 0o600);
+  clearAuthFailures(id);
+}
+
+/** setSecret without blocking the event loop (the terminal command shows progress while PowerShell runs). */
+export async function setSecretAsync(id, value, binding = null) {
+  checkId(id);
+  if (typeof value !== 'string' || value === '') throw new Error('비밀번호 값이 올바르지 않습니다.');
+  ensureDir();
+  const plain = encodeSecret(value, binding);
+  writeFileAtomic(secretFile(id), secretBackend() === 'dpapi' ? await protectAsync(plain) : plain, 0o600);
   clearAuthFailures(id);
 }
 
@@ -150,6 +197,14 @@ export function secretSelfTest() {
   } finally {
     fs.rmSync(file, { force: true });
   }
+  return true;
+}
+
+/** secretSelfTest without blocking the event loop. */
+export async function secretSelfTestAsync() {
+  if (secretBackend() !== 'dpapi') return secretSelfTest();
+  const value = `rapia-self-test-${crypto.randomBytes(4).toString('hex')}`;
+  if ((await unprotectAsync(await protectAsync(value))) !== value) throw new Error('꺼낸 값이 다릅니다');
   return true;
 }
 

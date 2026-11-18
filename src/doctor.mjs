@@ -1,13 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { dataPath } from './paths.mjs';
 import { getSetting } from './store.mjs';
 import { listSystems } from './systems.mjs';
-import { hasSecret, secretSelfTest, secretBackend } from './secrets.mjs';
+import { hasSecret, secretSelfTestAsync, secretBackend } from './secrets.mjs';
 import { isAuthBlocked } from './authguard.mjs';
 import { resolveVsp, checkUpdate, keptVspVersion } from './vsp-manager.mjs';
-import { shimDir, pathHasDir, pathValueOf, terminalCommandPath } from './shim.mjs';
+import { shimDir, pathHasDir, pathValueOf, terminalCommandPath, registryHasShimDir, pasteCommand } from './shim.mjs';
 
 /**
  * Working folder for the shell commands: the Windows system folder (cmd looks in the current folder first, and
@@ -18,11 +18,26 @@ export function neutralCwd() {
 }
 
 function shellOut(command, timeout) {
-  // Fixed command strings only. On Windows these are .cmd shims, so they need the shell.
-  const r = spawnSync(command, { shell: true, encoding: 'utf8', windowsHide: true, timeout, cwd: neutralCwd() });
-  if (r.error || r.status !== 0) return null;
-  const m = /\d+\.\d+\.\d+\S*/.exec(String(r.stdout ?? ''));
-  return m ? m[0] : null;
+  // Fixed command strings only. On Windows these are .cmd shims, so they need the shell. Not blocking, so the
+  // terminal can show progress meanwhile.
+  return new Promise((resolve) => {
+    let child;
+    try {
+      child = spawn(command, { shell: true, windowsHide: true, timeout, cwd: neutralCwd(), stdio: ['ignore', 'pipe', 'ignore'] });
+    } catch {
+      resolve(null);
+      return;
+    }
+    let out = '';
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', (c) => { out += c; });
+    child.on('error', () => resolve(null));
+    child.on('close', (code) => {
+      if (code !== 0) { resolve(null); return; }
+      const m = /\d+\.\d+\.\d+\S*/.exec(out);
+      resolve(m ? m[0] : null);
+    });
+  });
 }
 
 function defaultRunOpenwiki() {
@@ -102,13 +117,13 @@ export async function doctorReport(deps = {}) {
     if (blocked.length) add('주의', `로그인 막힘(잠금 보호 중): ${blocked.join(', ')} (비번 확인 후 rapia system unblock)`);
   });
 
-  await check('비밀번호 저장', () => {
+  await check('비밀번호 저장', async () => {
     const backend = secretBackend() === 'dpapi' ? 'Windows 사용자 암호화(DPAPI)' : '사용자 전용 권한 파일';
     // A round trip that stores no system's password and touches no login-failure state.
     let good = false;
     let why = '';
     try {
-      good = secretSelfTest() === true;
+      good = (await secretSelfTestAsync()) === true;
     } catch (e) {
       why = errText(e);
     }
@@ -129,12 +144,14 @@ export async function doctorReport(deps = {}) {
     if (Array.isArray(list) && list.length) add('주의', `풀려 있는 쓰기 도구: ${list.join(', ')} (rapia tools list)`);
   });
 
-  await check('PATH 등록', () => {
-    // A hint, never a failure: the full path always works.
+  await check('PATH 등록', async () => {
+    // A hint, never a failure: the full path always works. Without the folder on this process's PATH the user Path
+    // in the registry (deps.readUserPath, given only by the terminal command) tells whether a restart is all it takes.
     const platform = deps.platform ?? process.platform;
     const current = deps.processPath ?? pathValueOf(process.env);
     if (pathHasDir(current, shimDir(), platform)) add('OK', `PATH 등록: 됨 (${shimDir()})`);
-    else add('주의', `PATH 등록: 안 됨. rapia만 입력해 쓰려면 터미널에서 "${terminalCommandPath(platform)}" setup path`);
+    else if (await registryHasShimDir(deps.readUserPath, platform, deps.env ?? process.env)) add('OK', 'PATH 등록: 됨 (이 프로그램을 다시 시작하면 적용)');
+    else add('주의', `PATH 등록: 안 됨. rapia만 입력해 쓰려면 터미널에서 ${pasteCommand(terminalCommandPath(platform), 'setup path', platform)}`);
   });
 
   await check('openwiki', async () => {

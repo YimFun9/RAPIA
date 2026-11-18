@@ -117,6 +117,9 @@ export async function harness(childEnv = {}, opts = {}) {
     spawnLaunch,
     now: opts.now,
     switchWaitMs: opts.switchWaitMs,
+    // Never the real registry: a test gives its own reader (and platform) or there is none.
+    readUserPath: opts.readUserPath,
+    platform: opts.platform,
   });
 
   h.call = (method, params) => new Promise((resolve) => {
