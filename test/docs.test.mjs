@@ -70,10 +70,10 @@ test('cts create: README and the cts skill describe the separate short login and
   assert.equal(t.includes('`rapia_cts_create`로 CTS를 만드는 동작과'), false);
 });
 
-test('software component release: plugin.json and package.json carry the same version 0.2.4', () => {
+test('cli usability release: plugin.json and package.json carry the same version 0.3.0', () => {
   const pkg = JSON.parse(read('package.json'));
   const plugin = JSON.parse(read('.claude-plugin/plugin.json'));
-  assert.equal(pkg.version, '0.2.4'); assert.equal(plugin.version, pkg.version);
+  assert.equal(pkg.version, '0.3.0'); assert.equal(plugin.version, pkg.version);
 });
 
 test('cts target: README and the skills say the target is found from existing requests, asked otherwise, local only on request', () => {
@@ -115,4 +115,10 @@ test('software component: README and the skills say RAPIA fills the remembered v
     for (const s of ['`sapUser`', '`transportTarget`', '`softwareComponent`']) assert.ok(text.includes(s), `${name}: ${s}`);
   }
   assert.ok(t.includes('소프트웨어 컴포넌트 (패키지 생성용, 예: ZCUSTOM_DEVELOPMENT, 모르면 비워 둠)'));
+});
+
+test('cli usability: README documents system edit, the list shown by system add, setup path and its consent question', () => {
+  const t = docs['README.md'];
+  for (const s of ['rapia system edit', '등록된 시스템 목록을 먼저 보여', '- 입력 시 지움', 'rapia setup path', '이 폴더를 사용자 PATH에 등록할까요?',
+    'rapia를 어디서나 쓸 수 있게 PATH에 등록할까요?', '`bin/`', 'pathOffer', 'setx', 'PATH 등록']) assert.ok(t.includes(s), s);
 });

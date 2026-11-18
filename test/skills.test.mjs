@@ -42,7 +42,7 @@ test('skills reference only tools the relay defines', () => {
 });
 
 test('terminal commands in skills exist in the usage text', () => {
-  const re = /\brapia (system|permissions|tools|vsp|log|doctor)(?: ([a-z-]+))?/g;
+  const re = /\brapia (system|permissions|tools|vsp|log|doctor|setup)(?: ([a-z-]+))?/g;
   for (const n of names) {
     for (const m of read(n).matchAll(re)) {
       const cmd = m[2] ? `rapia ${m[1]} ${m[2]}` : `rapia ${m[1]}`;
@@ -98,7 +98,7 @@ test('item 9: passwords never repeated', () => {
 });
 
 test('item 10: rapia_system_save described per schema', () => {
-  has('systems', '이름은 시스템을 가리키는 값이라 바꿀 수 없', '`customer`', '`env`', '`client`', '`sid`', '`language`', '`user`',
+  has('systems', '대화로는 이름을 바꿀 수 없', '`customer`', '`env`', '`client`', '`sid`', '`language`', '`user`',
     '`https://`', '3자리', 'dev, qa, prd', '기본 인증 방식으로 등록', 'basic이나 cookie');
   assert.ok(!/이름[^\n]*고칩니다/.test(read('systems')));
 });
@@ -137,4 +137,13 @@ test('final review: skills say terminal-only commands are refused outside a real
   has('doctor', '실제 터미널이 아니면 거절');
   has('cts', '아직 확인하지 못했습니다', '[RAPIA 경고]', 'CallRFC', 'Release로 시작', 'Remove, Drop, Undeploy, Purge');
   has('connect', 'SAP가 로그인을 거부했습니다', '읽기 전용으로 등록돼 있습니다');
+});
+
+test('cli usability: the systems skill documents system edit, the list shown by system add, and setup path', () => {
+  has('systems', 'rapia system edit', '등록된 시스템 목록을 먼저 보여', '- 입력 시 지움', '이름 바꾸기',
+    'rapia setup path', '이 폴더를 사용자 PATH에 등록할까요?', '전체 경로', 'setup path`를 직접 실행하지 않');
+});
+
+test('cli usability: the doctor skill explains the PATH line and leaves setup path to the user', () => {
+  has('doctor', 'PATH 등록', 'rapia setup path', 'setup path`를 직접 실행하지 않', '전체 경로');
 });
