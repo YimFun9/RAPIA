@@ -7,21 +7,9 @@ import { readJson, getSetting } from './store.mjs';
 import { listSystems } from './systems.mjs';
 import { setSecret, getSecret, deleteSecret, secretBackend } from './secrets.mjs';
 import { isAuthBlocked } from './authguard.mjs';
-import { resolveVsp, checkUpdate } from './vsp-manager.mjs';
+import { resolveVsp, checkUpdate, keptVspVersion } from './vsp-manager.mjs';
 
 const isWin = () => process.platform === 'win32';
-
-/** Version of the previous vsp kept for rollback, or null. */
-export function keptVspVersion() {
-  try {
-    const prev = dataPath('vsp', isWin() ? 'vsp.prev.exe' : 'vsp.prev');
-    if (!fs.existsSync(prev)) return null;
-    const v = readJson(dataPath('vsp', 'state.json'), {}).prevVersion;
-    return typeof v === 'string' && v ? v : 'unknown';
-  } catch {
-    return null;
-  }
-}
 
 function shellOut(command, timeout) {
   // Fixed command strings only. On Windows these are .cmd shims, so they need the shell.

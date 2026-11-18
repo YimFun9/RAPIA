@@ -73,3 +73,15 @@ test('a child that exits while a grandchild keeps its pipes open still ends pend
   await c.stop();
   assert.deepEqual(exits, [3]);
 });
+
+test('M4: the stderr tail is redacted before it is cut, so a password across the cut never shows', async () => {
+  const pw = 'Cut-Through-Secret-1234';
+  await assert.rejects(
+    startVspChild(launch({ FAKE_VSP_MODE: 'exit-at-start', FAKE_VSP_STDERR: 'start ' + pw + 'x'.repeat(1990) }), { redact: [pw] }),
+    (e) => {
+      assert.equal(e.message.includes(pw.slice(14)), false); assert.equal(e.stderrTail.includes(pw.slice(14)), false);
+      assert.ok(e.stderrTail.length <= 2000);
+      return true;
+    },
+  );
+});

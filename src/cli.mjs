@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import crypto from 'node:crypto';
-import { pathToFileURL, fileURLToPath } from 'node:url';
+import { isMainModule } from './is-main.mjs';
 import { dataPath } from './paths.mjs';
 import { getSetting, setSetting } from './store.mjs';
 import {
@@ -11,9 +11,9 @@ import { setSecret, deleteSecret, secretBackend } from './secrets.mjs';
 import { clearAuthFailures, isAuthBlocked } from './authguard.mjs';
 import { createLogger, readEvents, formatEvent } from './log.mjs';
 import { BLOCKED_TOOLS } from './guards.mjs';
-import { resolveVsp, checkUpdate, installVsp, updateVsp, rollbackVsp } from './vsp-manager.mjs';
+import { resolveVsp, checkUpdate, installVsp, updateVsp, rollbackVsp, keptVspVersion } from './vsp-manager.mjs';
 import { migratePermissions, detectIndent } from './permissions.mjs';
-import { doctorReport, keptVspVersion } from './doctor.mjs';
+import { doctorReport } from './doctor.mjs';
 import { ask, askHidden, isAbort } from './prompt.mjs';
 
 export const USAGE = [
@@ -758,16 +758,7 @@ export async function runCli(argv, io, deps = {}) {
   }
 }
 
-function isDirectRun() {
-  if (!process.argv[1]) return false;
-  try {
-    return fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url));
-  } catch {
-    return pathToFileURL(process.argv[1]).href === import.meta.url;
-  }
-}
-
-if (isDirectRun()) {
+if (isMainModule(import.meta.url)) {
   process.exitCode = await runCli(process.argv.slice(2), {
     input: process.stdin, output: process.stdout, env: process.env, isTTY: process.stdin.isTTY === true,
   });

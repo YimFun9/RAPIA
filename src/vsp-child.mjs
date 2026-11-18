@@ -2,7 +2,8 @@
 import { spawn } from 'node:child_process';
 import { createLineReader, writeMessage } from './jsonrpc.mjs';
 
-const STDERR_KEEP = 2000;
+const STDERR_RAW_KEEP = 16000; // kept before redaction, so a secret is never cut in half before it is replaced
+const STDERR_TAIL = 2000; // what is shown, after redaction
 const INIT_TIMEOUT_MS = 30000;
 const STOP_WAIT_MS = 2000;
 const EXIT_GRACE_MS = 200;
@@ -42,7 +43,7 @@ export function startVspChild(launch, opts = {}) {
     windowsHide: true,
   });
 
-  const tail = () => redactText(stderr, redact);
+  const tail = () => redactText(stderr, redact).slice(-STDERR_TAIL);
 
   const child = {
     alive: true,
@@ -88,7 +89,7 @@ export function startVspChild(launch, opts = {}) {
   const reader = createLineReader(onMessage);
   proc.stdout.on('data', (chunk) => { try { reader.push(chunk); } catch { /* handled in onMessage */ } });
   proc.stderr.on('data', (chunk) => {
-    stderr = (stderr + chunk.toString('utf8')).slice(-STDERR_KEEP);
+    stderr = (stderr + chunk.toString('utf8')).slice(-STDERR_RAW_KEEP);
   });
   proc.stdin.on('error', () => { /* child gone; exit handling rejects the requests */ });
 
@@ -115,7 +116,7 @@ export function startVspChild(launch, opts = {}) {
     closed.then(() => clearTimeout(timer));
   });
   proc.on('error', (e) => {
-    stderr = (stderr + `\n${e.message}`).slice(-STDERR_KEEP);
+    stderr = (stderr + `\n${e.message}`).slice(-STDERR_RAW_KEEP);
     onGone(-1);
   });
 

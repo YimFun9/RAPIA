@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { dataPath } from './paths.mjs';
 import { readJson } from './store.mjs';
+import { vspEnv } from './vsp-launch.mjs';
 
 export const MIN_VSP = '2.40.0';
 export const REPO = 'oisee/vibing-steampunk';
@@ -79,9 +80,17 @@ function writeState(F, value) {
   }
 }
 
-/** env without the SAP_* and VSP_* variables (any case), as for every vsp child. */
-export function vspEnv(env) {
-  return Object.fromEntries(Object.entries(env).filter(([k]) => !/^(sap|vsp)_/i.test(k)));
+export { vspEnv };
+
+/** Version of the previous vsp kept for rollback ('unknown' when not recorded), or null when none is kept. */
+export function keptVspVersion() {
+  try {
+    if (!nodeFs.existsSync(prevVspPath())) return null;
+    const v = readState().prevVersion;
+    return typeof v === 'string' && v ? v : 'unknown';
+  } catch {
+    return null;
+  }
 }
 
 /** Run `<file> --version` without blocking the event loop. */

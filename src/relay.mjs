@@ -1,7 +1,8 @@
 // The relay MCP server: own rapia_* tools plus the tools of the vsp child for the connected system.
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
+import { isMainModule } from './is-main.mjs';
 import { createLineReader, writeMessage } from './jsonrpc.mjs';
 import { dataPath } from './paths.mjs';
 import { readJson, getSetting } from './store.mjs';
@@ -352,11 +353,7 @@ export function createRelay(deps) {
   return { done, tick: sec.tick };
 }
 
-function isMain() {
-  try { return Boolean(process.argv[1]) && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url; } catch { return false; }
-}
-
-if (isMain()) {
+if (isMainModule(import.meta.url)) {
   const relay = createRelay({ input: process.stdin, output: process.stdout });
   // No process.exit: pending stdout writes drain and the process ends when nothing is left to do.
   relay.done.then(() => { process.exitCode = 0; });

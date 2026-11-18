@@ -135,3 +135,16 @@ test('I8: buildLaunch refuses anything outside the allow-list, with the same mes
     assert.throws(() => L(extra), (e) => e.message.startsWith('허용되지 않는 추가 옵션입니다: ') && e.message.endsWith('쓸 수 있는 옵션: --allowed-packages <패키지>, --block-free-sql, --disallowed-ops <글자>'), extra.join(' '));
   }
 });
+
+test('I9: the child gets SAP_INSECURE=false and SAP_ENABLE_TRANSPORTS=false, whatever the parent had', () => {
+  for (const sys of [base, { ...base, readOnly: true }]) {
+    const l = buildLaunch(sys, { vspPath: 'v', secret: 'p', baseEnv: { SAP_INSECURE: 'true', SAP_ENABLE_TRANSPORTS: 'true', PATH: '/bin' } });
+    assert.equal(l.env.SAP_INSECURE, 'false'); assert.equal(l.env.SAP_ENABLE_TRANSPORTS, 'false');
+  }
+});
+
+test('M8: one SAP_/VSP_ environment filter, shared with the vsp manager', async () => {
+  const launchMod = await import('../src/vsp-launch.mjs');
+  const managerMod = await import('../src/vsp-manager.mjs');
+  assert.equal(typeof launchMod.vspEnv, 'function'); assert.equal(managerMod.vspEnv, launchMod.vspEnv);
+});

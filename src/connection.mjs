@@ -1,4 +1,5 @@
 // One connection to a registered SAP system: a vsp child that passed the connect probe.
+import fs from 'node:fs';
 import { getSecretRecord } from './secrets.mjs';
 import { validateSystem } from './systems.mjs';
 import { callTimeoutSec } from './store.mjs';
@@ -8,6 +9,25 @@ import { resultText } from './guards.mjs';
 export { callTimeoutSec };
 
 const LIST_TIMEOUT_MS = 30000;
+/** The connect probe's own limit, independent of callTimeoutSec (a silent SAP must not hold a connect for minutes). */
+export const PROBE_TIMEOUT_MS = 45000;
+
+/**
+ * Values of a Netscape cookie file worth redacting: the last tab-separated field of each line that is not a
+ * comment (#HttpOnly_ lines are cookies), when it is 8 characters or longer. An unreadable file gives none.
+ */
+function cookieValues(file) {
+  let text;
+  try { text = fs.readFileSync(file, 'utf8'); } catch { return []; }
+  const out = [];
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || (line.startsWith('#') && !line.startsWith('#HttpOnly_'))) continue;
+    const value = line.split('\t').pop().trim();
+    if (value.length >= 8) out.push(value);
+  }
+  return out;
+}
 
 async function listAllTools(child) {
   const tools = [];
@@ -29,7 +49,7 @@ async function listAllTools(child) {
  *   resolveVsp: () => Promise<{ path: string, version?: string } | { error: string }>,
  *   onSecret?: (secret: string) => void,
  * }} opts
- * @returns {Promise<{ system: object, readOnly: boolean, launch: object, secret: string | null, vspVersion: string }>}
+ * @returns {Promise<{ system: object, readOnly: boolean, launch: object, secret: string | null, redact: string[], vspVersion: string }>}
  */
 export async function prepareConnection(opts) {
   const { system, forceReadOnly = false, resolveVsp, baseEnv = process.env } = opts;
@@ -53,7 +73,9 @@ export async function prepareConnection(opts) {
     }
     secret = rec ? rec.password : null;
   }
-  if (secret && opts.onSecret) opts.onSecret(secret);
+  // Strings never to show: the password, or the values of a cookie connection's cookie file.
+  const redact = system.auth === 'cookie' ? cookieValues(system.cookieFile) : secret ? [secret] : [];
+  if (opts.onSecret) for (const s of redact) opts.onSecret(s);
 
   let launch;
   try {
@@ -65,7 +87,7 @@ export async function prepareConnection(opts) {
     throw e;
   }
   // Writable only when the record says exactly false.
-  return { system, readOnly: system.readOnly !== false || forceReadOnly, launch, secret, vspVersion: vsp.version || '' };
+  return { system, readOnly: system.readOnly !== false || forceReadOnly, launch, secret, redact, vspVersion: vsp.version || '' };
 }
 
 /**
@@ -83,7 +105,7 @@ export async function startConnection(prepared, opts) {
   const child = await opts.spawnLaunch(launch, {
     onNotification: opts.onNotification,
     onExit: opts.onExit,
-    redact: secret ? [secret] : [],
+    redact: prepared.redact ?? (secret ? [secret] : []),
   });
 
   const inflight = new Set(); // forwarded tools/call requests not yet answered
@@ -136,7 +158,7 @@ export async function startConnection(prepared, opts) {
   try {
     conn.tools = await listAllTools(child);
     if (conn.tools.some((t) => t && t.name === PROBE.name)) {
-      const r = await forwardCall({ name: PROBE.name, arguments: PROBE.arguments }, callTimeoutSec() * 1000);
+      const r = await forwardCall({ name: PROBE.name, arguments: PROBE.arguments }, PROBE_TIMEOUT_MS);
       if (r && r.isError) {
         const err = new Error(`연결 확인 조회가 실패했습니다: ${resultText(r) || '원인 불명'}`);
         err.probeText = resultText(r);
@@ -151,7 +173,3 @@ export async function startConnection(prepared, opts) {
   return conn;
 }
 
-/** prepareConnection followed by startConnection. */
-export async function openConnection(opts) {
-  return startConnection(await prepareConnection(opts), opts);
-}

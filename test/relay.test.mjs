@@ -263,3 +263,14 @@ test('M10: rapia_system_save never takes auth, and cannot change sid or client o
   const desc = (await h.call('tools/list', {})).result.tools.find((t) => t.name === 'rapia_system_save');
   assert.equal('auth' in desc.inputSchema.properties, false); assert.match(desc.description, /saml/);
 });
+
+test('M4: the values of a cookie connection\'s cookie file are redacted like passwords', async () => {
+  const dir = tempDir('rapia-cookie-');
+  const cookieFile = path.join(dir, 'c.txt');
+  fs.writeFileSync(cookieFile, '# Netscape HTTP Cookie File\n#HttpOnly_s.example.invalid\tFALSE\t/\tTRUE\t0\tSAP_SESSIONID_ABC\tCookieValue-Leaky-9\n.s.example.invalid\tTRUE\t/\tTRUE\t0\tshort\tab\n');
+  const h = await harness({ FAKE_VSP_MODE: 'exit-at-start', FAKE_VSP_STDERR: 'cookie CookieValue-Leaky-9 rejected' }); await h.init();
+  h.addSystem({ name: 'c', auth: 'cookie', cookieFile }, null);
+  const r = await h.call('tools/call', { name: 'rapia_connect', arguments: { system: 'c' } });
+  assert.equal(r.result.isError, true); assert.match(text(r), /cookie \*\*\* rejected/);
+  assert.equal(h.everything().includes('CookieValue-Leaky-9'), false);
+});

@@ -508,8 +508,7 @@ test('if the failure counter cannot be written, the system is refused for the re
   assert.match(text(await connect(h, 's')), /s 연결됨/);
   fs.writeFileSync(dataPath('state', 'auth-fail.json'), '{broken');
   const sessionBlock = '로그인 실패를 기록하지 못해 이번 세션에서는 이 시스템의 연결을 막았습니다. 원인을 해결한 뒤 새 세션에서 다시 연결하세요.';
-  assert.equal(text(await callTool(h, 'GetSource')), `SAP가 로그인을 거부했습니다. 비번이 바뀌었는지 확인하세요.
-${sessionBlock}`);
+  assert.equal(text(await callTool(h, 'GetSource')), `SAP가 로그인을 거부했습니다. 비번이 바뀌었는지 확인하세요.\n${sessionBlock}`);
   fs.rmSync(dataPath('state', 'auth-fail.json'));
   assert.equal(text(await connect(h, 's')), sessionBlock); assert.equal(h.spawnCount, 1);
 });

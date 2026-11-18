@@ -14,6 +14,11 @@ export const PROBE = { name: 'SearchObject', arguments: { query: 'CL_ABAP_TYPEDE
 
 const OPT = '--disallowed-ops';
 
+/** env without the SAP_* and VSP_* variables (any case): the one filter for every vsp process RAPIA runs. */
+export function vspEnv(env) {
+  return Object.fromEntries(Object.entries(env).filter(([k]) => !/^(sap|vsp)_/i.test(k)));
+}
+
 /**
  * Splits extraArgs (already checked against the allow-list) into the remaining args and the merged
  * disallowed-ops letters. Every spelling of the option (--x LETTERS, --x=LETTERS, any case, _ for -) is consumed.
@@ -77,10 +82,10 @@ export function buildLaunch(system, opts) {
   const { rest, value } = splitDisallowedOps(extra || []);
   args.push(OPT, value, ...rest);
 
-  const env = {};
-  for (const [k, v] of Object.entries(baseEnv)) {
-    if (!/^(SAP_|VSP_)/i.test(k)) env[k] = v;
-  }
+  const env = vspEnv(baseEnv);
+  // Set explicitly: an environment variable wins over a .env file vsp might read from its working folder.
+  env.SAP_INSECURE = 'false';
+  env.SAP_ENABLE_TRANSPORTS = 'false';
   env.SAP_URL = system.url;
   env.SAP_CLIENT = system.client;
   if (system.auth === 'saml') {

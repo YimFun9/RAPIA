@@ -1,7 +1,6 @@
 // The relay's side of the managed vsp copy: which vsp functions it uses, the rapia_vsp tool (status, install,
 // update, rollback) and the one-line update notice after a successful rapia_connect.
 import * as manager from './vsp-manager.mjs';
-import { keptVspVersion } from './doctor.mjs';
 
 export const VSP_CHECK_MS = 1500;
 const ACTIONS = ['status', 'install', 'update', 'rollback'];
@@ -91,7 +90,7 @@ export function createVspTool(deps) {
       }
     }
     let kept = null;
-    try { kept = keptVspVersion(); } catch { kept = 'failed'; }
+    try { kept = manager.keptVspVersion(); } catch { kept = 'failed'; }
     if (kept === 'failed') lines.push('보관 중인 이전 버전: 확인하지 못했습니다');
     else lines.push(kept ? `보관 중인 이전 버전: ${kept === 'unknown' ? '버전 미확인' : 'v' + kept}` : '보관 중인 이전 버전: 없음');
     return toolResult(lines.join('\n'));
