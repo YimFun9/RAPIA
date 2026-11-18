@@ -44,6 +44,7 @@ export const OWN_TOOLS = [
         language: { type: 'string', description: '로그인 언어 (영문 2자)' },
         user: { type: 'string', description: '로그인 아이디 (SAML이면 보통 이메일 주소)' },
         sapUser: { type: 'string', description: 'SAP 사용자 ID (CTS 작업 소유자, 영문/숫자/밑줄 12자 이내). 로그인 아이디와 다를 수 있으며 로그인에는 쓰지 않습니다' },
+        transportTarget: { type: 'string', description: 'CTS 대상 (새 CTS가 놓이는 이관 대상, 예: /XXX_ATO/, 30자 이내). 빈 값이면 지웁니다' },
       },
       required: ['name'],
     },
@@ -70,6 +71,8 @@ export const OWN_TOOLS = [
       properties: {
         description: { type: 'string', description: '사용자가 알려준 새 CTS의 설명' },
         package: { type: 'string', description: '고치려는 오브젝트의 패키지. SearchObject로 조회해 넘기고 지어내지 마세요' },
+        target: { type: 'string', description: 'CTS 대상(예: /XXX_ATO/). 사용자가 대상을 말한 경우에만 넘기고 지어내지 마세요. 없으면 RAPIA가 등록 값이나 사용자의 기존 CTS에서 찾습니다' },
+        local: { type: 'boolean', description: '대상 없는 로컬 요청(이관할 수 없음)으로 만듭니다. 사용자가 로컬 요청을 명시적으로 요청한 경우에만 true로 넘기세요' },
       },
       required: ['description', 'package'],
     },

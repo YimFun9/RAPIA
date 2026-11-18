@@ -197,3 +197,30 @@ test('cts owner: export and import carry sapUser', () => {
   importSystems(JSON.parse(JSON.stringify(data)));
   assert.equal(findSystem('o').sapUser, 'CB0000000001');
 });
+
+const TARGET_MESSAGE = 'CTS 대상은 비우거나 따옴표, 꺾쇠, 제어 문자 없이 30자 이내여야 합니다.';
+test('cts target: transportTarget is optional, stored trimmed as given, not protected and validated in shape', () => {
+  const a = upsertSystem(sysBase).system;
+  assert.equal('transportTarget' in a, false); assert.deepEqual(validateSystem(a), []);
+  const b = upsertSystem({ name: 'o', transportTarget: '  /xxx_ATO/ ' });
+  assert.deepEqual(b.changed, ['transportTarget']); assert.equal(b.system.transportTarget, '/xxx_ATO/');
+  assert.equal(findSystem('o').transportTarget, '/xxx_ATO/');
+  assert.equal(PROTECTED_FIELDS.includes('transportTarget'), false);
+  assert.equal(upsertSystem({ ...sysBase, name: 'o2', transportTarget: '/YYY_ATO/' }).system.transportTarget, '/YYY_ATO/');
+  for (const bad of ['x'.repeat(31), 'a"b', "a'b", 'a<b', 'a>b', 'a\nb', 'a\tb', 'a\u007fb', 5]) {
+    assert.ok(validateSystem({ ...a, transportTarget: bad }).includes(TARGET_MESSAGE), JSON.stringify(bad));
+  }
+  assert.throws(() => upsertSystem({ name: 'o', transportTarget: '<x>' }), /CTS 대상은/);
+  assert.equal(findSystem('o').transportTarget, '/xxx_ATO/');
+  for (const ok of ['', 'A', 'x'.repeat(30), '/XXX_ATO/', 'ABC.100']) assert.deepEqual(validateSystem({ ...a, transportTarget: ok }), [], ok);
+  // An empty value clears it.
+  assert.equal(upsertSystem({ name: 'o', transportTarget: '' }).system.transportTarget, '');
+});
+test('cts target: export and import carry transportTarget', () => {
+  upsertSystem({ ...sysBase, transportTarget: '/XXX_ATO/' });
+  const data = exportSystems();
+  assert.equal(data.systems[0].transportTarget, '/XXX_ATO/');
+  fs.rmSync(dataPath('systems.json'));
+  importSystems(JSON.parse(JSON.stringify(data)));
+  assert.equal(findSystem('o').transportTarget, '/XXX_ATO/');
+});

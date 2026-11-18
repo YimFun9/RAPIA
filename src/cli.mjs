@@ -170,10 +170,12 @@ async function systemAdd(ctx) {
   }
   // The SAP user id that owns the tasks of transports RAPIA creates (not the login id). Empty keeps the current one.
   const sapUser = (await field('SAP 사용자 ID (CTS 소유자, 모르면 비워 둠)', existing?.sapUser)).toUpperCase();
+  // The transport target new transports are created for (stored as given). Empty keeps the current one.
+  const transportTarget = await field('CTS 대상 (예: /XXX_ATO/, 모르면 비워 둠)', existing?.transportTarget);
 
   // Validate before asking for the password, so a typo does not cost two password entries.
   const cand = {
-    name, customer, env, url, client, sid, language, auth, user, cookieFile: cookieFile || 'pending', sapUser,
+    name, customer, env, url, client, sid, language, auth, user, cookieFile: cookieFile || 'pending', sapUser, transportTarget,
     readOnly: existing ? existing.readOnly || (existing.env === 'dev' && env !== 'dev') : env !== 'dev',
     extraArgs: existing ? existing.extraArgs : [],
   };
@@ -206,6 +208,7 @@ async function systemAdd(ctx) {
   if (passwordNeeded) input.user = user;
   if (auth === 'cookie') input.cookieFile = cookieFile || dataPath('cookies', 'pending.txt');
   if (sapUser) input.sapUser = sapUser;
+  if (transportTarget) input.transportTarget = transportTarget;
   if (envLocked) input.readOnly = true;
   const r = upsertSystem(input, { allowProtected: true });
   let system = r.system;

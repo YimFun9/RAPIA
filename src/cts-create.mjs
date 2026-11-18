@@ -29,18 +29,46 @@ export function isTaskOwnerRefusal(textValue) {
   return typeof textValue === 'string' && (textValue.includes('조건 점검 실패') || textValue.includes('tm:task'));
 }
 
+/** The refusal when the transport target is neither given, registered nor found. */
+export const CTS_TARGET_UNKNOWN = 'CTS 대상을 알 수 없습니다. 사용자에게 CTS 대상(ADT의 Transport Organizer에서 요청이 놓이는 폴더 이름, 예: /XXX_ATO/)을 물어 rapia_system_save의 transportTarget으로 저장한 뒤 다시 시도하세요. 로컬 요청으로 만들려면 사용자가 그렇게 말한 경우에만 local: true를 넘기세요.';
+
+/** Added to CTS_TARGET_UNKNOWN when the user's requests showed more than one target. */
+export const ctsSeveralTargets = (list) => `사용자의 기존 CTS에 여러 대상이 보입니다: ${list.join(', ')}`;
+
+/** The answer line naming the target of the created request. */
+export const ctsTargetLine = (target) => `대상: ${target || '없음(로컬 요청)'}`;
+
 /**
- * The distinct non-empty owner values (upper-case) of a ListTransports result: every "owner" key (any case, any
- * depth) of the JSON texts and of structuredContent. Text that is not JSON gives none.
+ * The result with a line break at the start of every text item that follows another text item (unless one is
+ * there already), so that a client that joins the items without a separator still shows each on its own line.
+ * Used for rapia_cts_create only; other tools keep their items unchanged.
  */
-export function ownersOf(result) {
+export function onSeparateLines(result) {
+  if (!result || !Array.isArray(result.content)) return result;
+  let prev = null; // the previous text item's text
+  const content = result.content.map((c) => {
+    if (!c || c.type !== 'text' || typeof c.text !== 'string') return c;
+    const needs = prev !== null && !prev.endsWith('\n') && !c.text.startsWith('\n');
+    prev = c.text;
+    return needs ? { ...c, text: `\n${c.text}` } : c;
+  });
+  return { ...result, content };
+}
+
+/** What a ListTransports row shows as target for a local request (target grouping on). */
+const LOCAL_GROUP = 'local change requests';
+
+/**
+ * The distinct trimmed string values of every key named key (any case, any depth) of the JSON texts and of
+ * structuredContent of a result. Error results and text that is not JSON give none.
+ */
+function valuesOf(result, key) {
   const found = new Set();
   const walk = (v, depth) => {
     if (depth > 20 || v === null || typeof v !== 'object') return;
     if (Array.isArray(v)) { for (const x of v) walk(x, depth + 1); return; }
     for (const [k, x] of Object.entries(v)) {
-      if (k.toLowerCase() === 'owner' && typeof x === 'string' && x.trim()) found.add(x.trim().toUpperCase());
-      else walk(x, depth + 1);
+      if (k.toLowerCase() === key && typeof x === 'string') { if (x.trim()) found.add(x.trim()); } else walk(x, depth + 1);
     }
   };
   if (!result || result.isError) return [];
@@ -50,6 +78,19 @@ export function ownersOf(result) {
   }
   walk(result.structuredContent, 0);
   return [...found];
+}
+
+/** The distinct non-empty owner values (upper-case) of a ListTransports result ("owner" keys, see valuesOf). */
+export function ownersOf(result) {
+  return [...new Set(valuesOf(result, 'owner').map((x) => x.toUpperCase()))];
+}
+
+/**
+ * The distinct transport targets of a ListTransports result ("target" keys, see valuesOf), without the local
+ * requests group (Local Change Requests, any case). Empty targets are ignored.
+ */
+export function targetsOf(result) {
+  return valuesOf(result, 'target').filter((x) => x.toLowerCase() !== LOCAL_GROUP);
 }
 
 /**

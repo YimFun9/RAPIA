@@ -86,15 +86,23 @@ function handleCreate(args, send) {
   }, delay);
 }
 
+// The made-up transport target every listed request carries unless FAKE_VSP_TARGETS says otherwise.
+const DEFAULT_TARGET = '/TST_ATO/';
+
 /**
  * ListTransports: one request per owner in FAKE_VSP_OWNERS (comma list, may be empty), as JSON text with a task of
- * the same owner. FAKE_VSP_LIST_MODE=error answers with an error result.
+ * the same owner. FAKE_VSP_LIST_MODE=error answers with an error result. With targets: true (target grouping) each
+ * request also carries a "target": the value at its position in FAKE_VSP_TARGETS (comma list, '' allowed, missing
+ * positions are ''), or DEFAULT_TARGET when FAKE_VSP_TARGETS is not set.
  */
-function handleList(send) {
+function handleList(args, send) {
   if (process.env.FAKE_VSP_LIST_MODE === 'error') return send({ content: [{ type: 'text', text: 'list failed' }], isError: true });
   const owners = (process.env.FAKE_VSP_OWNERS || '').split(',').filter(Boolean);
+  const targets = process.env.FAKE_VSP_TARGETS === undefined ? null : process.env.FAKE_VSP_TARGETS.split(',');
+  const grouped = Boolean(args && args.targets === true);
   const requests = owners.map((owner, i) => ({
     number: `TSTK9001${String(i).padStart(2, '0')}`, owner, status: 'D', description: 'made-up',
+    ...(grouped ? { target: targets ? targets[i] ?? '' : DEFAULT_TARGET } : {}),
     tasks: [{ number: `TSTK9002${String(i).padStart(2, '0')}`, owner }],
   }));
   return send({ content: [{ type: 'text', text: JSON.stringify({ source: 'params', count: requests.length, requests }) }] });
@@ -108,7 +116,7 @@ function handleCall(msg) {
   const send = (result) => writeMessage(process.stdout, { jsonrpc: '2.0', id: msg.id, result });
 
   if (isCreateTransport(name, args)) return handleCreate(args, send);
-  if (name === 'ListTransports') return handleList(send);
+  if (name === 'ListTransports') return handleList(args, send);
   if (mode === 'probe-fail' || callCount === 1) {
     // The relay's connect probe is always normal except in probe-fail mode; its answer can be held back.
     // FAKE_VSP_PROBE_TEXT replaces the HTML text of probe-fail (for example a 401 answer).

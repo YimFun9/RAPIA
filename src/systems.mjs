@@ -11,8 +11,8 @@ export const PROTECTED_FIELDS = ['url', 'readOnly', 'auth', 'cookieFile', 'extra
 /** Fields whose change by import is shown field by field and needs the user's yes. */
 export const IMPORT_CONFIRM_FIELDS = [...PROTECTED_FIELDS, 'user', 'env'];
 
-const STRING_FIELDS = ['customer', 'url', 'client', 'sid', 'language', 'user', 'cookieFile', 'sapUser'];
-const SYSTEM_KEYS = ['id', 'name', 'customer', 'env', 'url', 'client', 'sid', 'language', 'auth', 'user', 'sapUser', 'cookieFile', 'readOnly', 'extraArgs'];
+const STRING_FIELDS = ['customer', 'url', 'client', 'sid', 'language', 'user', 'cookieFile', 'sapUser', 'transportTarget'];
+const SYSTEM_KEYS = ['id', 'name', 'customer', 'env', 'url', 'client', 'sid', 'language', 'auth', 'user', 'sapUser', 'transportTarget', 'cookieFile', 'readOnly', 'extraArgs'];
 
 /**
  * sapUser: the SAP user id that owns the tasks of transports RAPIA creates (vsp writes it as the task owner). It is
@@ -20,6 +20,13 @@ const SYSTEM_KEYS = ['id', 'name', 'customer', 'env', 'url', 'client', 'sid', 'l
  */
 export const SAP_USER_ID_RE = /^[A-Za-z0-9_]{1,12}$/;
 export const SAP_USER_ID_MESSAGE = 'SAP 사용자 ID는 비우거나 영문, 숫자, 밑줄로 된 12자 이내여야 합니다.';
+
+/**
+ * transportTarget: the transport target (for example /XXX_ATO/) new transport requests are created for. Without it
+ * SAP creates a local request that can never be transported. Stored as given (trimmed).
+ */
+export const TRANSPORT_TARGET_RE = /^[^\u0000-\u001f\u007f"'<>]{1,30}$/;
+export const TRANSPORT_TARGET_MESSAGE = 'CTS 대상은 비우거나 따옴표, 꺾쇠, 제어 문자 없이 30자 이내여야 합니다.';
 const ENVS = ['dev', 'qa', 'prd'];
 const AUTHS = ['saml', 'basic', 'cookie'];
 
@@ -205,6 +212,7 @@ function applyUpsert(systems, input, opts) {
       readOnly: allowProtected && given.readOnly !== undefined ? given.readOnly : env !== 'dev',
       extraArgs: allowProtected && given.extraArgs !== undefined ? given.extraArgs : [],
       ...(given.sapUser ? { sapUser: given.sapUser } : {}),
+      ...(given.transportTarget ? { transportTarget: given.transportTarget } : {}),
     };
   } else {
     system = { ...systems[index] };
@@ -255,6 +263,10 @@ export function validateSystem(s) {
   if (s.language && !/^[A-Za-z]{2}$/.test(s.language)) problems.push('언어는 비우거나 영문 2자여야 합니다.');
   if (s.sapUser !== undefined && s.sapUser !== '' && !(typeof s.sapUser === 'string' && SAP_USER_ID_RE.test(s.sapUser))) {
     problems.push(SAP_USER_ID_MESSAGE);
+  }
+  if (s.transportTarget !== undefined && s.transportTarget !== ''
+    && !(typeof s.transportTarget === 'string' && TRANSPORT_TARGET_RE.test(s.transportTarget))) {
+    problems.push(TRANSPORT_TARGET_MESSAGE);
   }
   if (typeof s.readOnly !== 'boolean') problems.push('읽기 전용은 true 또는 false여야 합니다');
   const args = s.extraArgs === undefined ? [] : s.extraArgs;
