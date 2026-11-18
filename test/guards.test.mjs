@@ -38,7 +38,7 @@ test('transport rule: refuses a write without transport, strips $TMP, leaves rea
     assert.deepEqual(applyTransportRule('EditSource', args, { readOnly: false, tools: TOOLS }), { text: NO_CTS, blocked: 'no_transport' });
   }
   assert.deepEqual(applyTransportRule('EditSource', { name: 'Z', transport: 'ABCK900001' }, { readOnly: false, tools: TOOLS }), { args: { name: 'Z', transport: 'ABCK900001' } });
-  assert.deepEqual(applyTransportRule('EditSource', { name: 'Z', transport: ' $tmp ' }, { readOnly: false, tools: TOOLS }), { args: { name: 'Z' } });
+  assert.deepEqual(applyTransportRule('EditSource', { name: 'Z', transport: ' $tmp ' }, { readOnly: false, tools: TOOLS }), { args: { name: 'Z' }, tmp: true }); // I5: tmp marks the stripped call
   assert.deepEqual(applyTransportRule('GetTransport', {}, { readOnly: false, tools: TOOLS }), { args: {} });
   assert.deepEqual(applyTransportRule('GetSource', {}, { readOnly: false, tools: TOOLS }), { args: {} });
   // I11: a read-only connection refuses write tools in the relay itself (it used to forward them).

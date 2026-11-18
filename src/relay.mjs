@@ -262,7 +262,7 @@ export function createRelay(deps) {
     const rule = applyTransportRule(tool, params.arguments, { readOnly: conn.readOnly, tools: conn.tools });
     if (rule.text) return refuse(conn, tool, params.arguments, rule);
     const forwarded = rule.args === params.arguments ? params : { ...params, arguments: rule.args };
-    return mgr.guardedCall(conn, { params: forwarded, fields: callFields(conn.system.name, tool, params.arguments), write: isWriteTool(tool) });
+    return mgr.guardedCall(conn, { params: forwarded, fields: callFields(conn.system.name, tool, params.arguments), write: isWriteTool(tool), tmp: rule.tmp === true });
   }
 
   /** params are validated: name is a non-empty string, arguments absent or a plain object. */

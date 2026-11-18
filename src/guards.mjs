@@ -201,9 +201,24 @@ export function applyTransportRule(name, args, { readOnly, tools }) {
   if (typeof transport !== 'string' || transport.trim() === '') return { text: MSG.noTransport, blocked: 'no_transport' };
   if (transport.trim().toUpperCase() === '$TMP') {
     const { transport: _dropped, ...rest } = args;
-    return { args: rest };
+    return { args: rest, tmp: true };
   }
   return { args };
+}
+
+// A transport named in a result: a JSON "transport" field with a value, or a request number like ABCK900001.
+const RESULT_TRANSPORT_FIELD_RE = /"transport"\s*:\s*"([^"]+)"/i;
+const RESULT_TRANSPORT_NO_RE = /\b[A-Z0-9]{3}K\d{6}\b/;
+
+/**
+ * I5: the $TMP passage relies on vsp behaviour not yet verified on a real system. After a call sent as $TMP (the
+ * transport stripped), a result that names a transport gets a warning line for the user; otherwise null.
+ */
+export function tmpTransportWarning(result) {
+  const t = resultText(result);
+  const m = RESULT_TRANSPORT_FIELD_RE.exec(t) || RESULT_TRANSPORT_NO_RE.exec(t);
+  const no = m ? (m[1] ?? m[0]).trim() : '';
+  return no ? `[RAPIA 경고] 로컬($TMP)이라고 했지만 CTS ${no}에 등록된 것으로 보입니다. 즉시 사용자에게 알리세요.` : null;
 }
 
 /** Name of the child's universal SAP tool, or null when the child has none. */

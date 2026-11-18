@@ -72,6 +72,7 @@ function handleCall(msg) {
     case 'hang': return undefined;
     case 'big': return reply({ content: [{ type: 'text', text: 'x'.repeat(3 * 1024 * 1024) }] });
     case 'error': return reply({ content: [{ type: 'text', text: process.env.FAKE_VSP_ERROR_TEXT || '' }], isError: true });
+    case 'text': return reply({ content: [{ type: 'text', text: process.env.FAKE_VSP_TEXT || '' }] });
     case 'slow': return reply(ok());
     case 'leak': {
       // Echoes the password the relay passed in the environment, in every place a result or notification can carry text.

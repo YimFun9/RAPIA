@@ -10,7 +10,7 @@ import {
   authFailureCount,
 } from './authguard.mjs';
 import { isExpired, isAuthRejected, isAuthRejectedText } from './expiry.mjs';
-import { MSG, decorateResult, sidClient } from './guards.mjs';
+import { MSG, decorateResult, sidClient, tmpTransportWarning } from './guards.mjs';
 
 /** The longest stderr tail, verbose args and verbose result kept in one log line. */
 export const VERBOSE_MAX = 2000;
@@ -434,8 +434,11 @@ export function createConnectionManager(deps) {
     return toolResult(blocked ? `${MSG.authRejected}\n${guard.blockMessage(conn.system)}` : MSG.authRejected, true);
   }
 
-  /** Forward a call with timeout, expiry handling, redaction, hint and result line; one tool_call event. */
-  async function guardedCall(conn, { params, fields, write }) {
+  /**
+   * Forward a call with timeout, expiry handling, redaction, hint and result line; one tool_call event.
+   * tmp: the call was sent with transport "$TMP" removed (see tmpTransportWarning).
+   */
+  async function guardedCall(conn, { params, fields, write, tmp = false }) {
     const started = now();
     let result = await attempt(conn, params, fields.tool);
     const counted = conn.system.auth === 'saml' || conn.system.auth === 'basic';
@@ -448,7 +451,10 @@ export function createConnectionManager(deps) {
       try { done.result = JSON.stringify(clean ?? null).slice(0, VERBOSE_MAX); } catch { /* unserializable */ }
     }
     event('tool_call', done);
-    return decorateResult(clean, { tool: fields.tool, system: conn.system, write, secondary });
+    // I5: a call sent as $TMP whose result names a transport gets a warning before the hint and target lines.
+    const warning = tmp ? tmpTransportWarning(clean) : null;
+    const shown = warning ? { ...clean, content: [...(Array.isArray(clean && clean.content) ? clean.content : []), { type: 'text', text: warning }] } : clean;
+    return decorateResult(shown, { tool: fields.tool, system: conn.system, write, secondary });
   }
 
   return {

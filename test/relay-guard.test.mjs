@@ -641,3 +641,26 @@ test('M13: parallel calls that expire again after one re-login count one failure
   assert.ok(rs.every((r) => r.result.isError === true));
   assert.equal(failsOf(s.id), 1); assert.equal(isAuthBlocked(s.id), false);
 });
+
+// --- Final review: I5 ---
+
+const TMP_WARN = (no) => `[RAPIA 경고] 로컬($TMP)이라고 했지만 CTS ${no}에 등록된 것으로 보입니다. 즉시 사용자에게 알리세요.`;
+
+test('I5: a $TMP write whose result shows a transport gets a warning line; others do not', async () => {
+  const cases = [
+    ['{"status":"ok","transport":"ABCK900123"}', ' $TMP ', 'ABCK900123'],
+    ['saved; recorded in request DEVK912345', '$tmp', 'DEVK912345'],
+    ['{"status":"ok","transport":""}', '$TMP', null],
+    ['saved locally', '$TMP', null],
+    ['{"transport":"ABCK900123"}', 'ABCK900123', null],
+  ];
+  for (const [resultText, transport, warned] of cases) {
+    const h = await harness({ ...CTS_ENV, FAKE_VSP_MODE: 'text', FAKE_VSP_TEXT: resultText }); await h.init(); h.addSystem({ name: 's' }, 'pw');
+    await connect(h, 's');
+    const c = (await callTool(h, 'EditSource', { name: 'ZCL_A', transport })).result.content.map((x) => x.text);
+    assert.equal(c[0], resultText);
+    if (warned) assert.deepEqual(c.slice(1), [TMP_WARN(warned), '[RAPIA] 대상 시스템: s (100)'], resultText);
+    else assert.deepEqual(c.slice(1), ['[RAPIA] 대상 시스템: s (100)'], resultText);
+    await h.close();
+  }
+});
