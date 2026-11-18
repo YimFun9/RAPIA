@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { isAuthBlocked } from '../src/authguard.mjs';
-import { harness, cleanupHarnesses, text } from '../test-support/harness.mjs';
+import { harness, cleanupHarnesses, tempDir, text } from '../test-support/harness.mjs';
 
 afterEach(cleanupHarnesses);
 
@@ -60,6 +60,12 @@ test('connect without vsp explains how to install instead of crashing', async ()
 test('a vsp resolver given through deps.vsp is used when no top-level resolver is given', async () => {
   const h = await harness({}, { vsp: { resolveVsp: missingVsp } }); await h.init(); h.addSystem({ name: 's' }, 'pw');
   assert.equal(text(await connect(h, 's')), NOT_INSTALLED);
+  const { vspFunctions } = await import('../src/vsp-tool.mjs');
+  const seen = [];
+  const viaVsp = vspFunctions({ vsp: { resolveVsp: async (d) => { seen.push(d); return { error: 'from deps.vsp' }; } } }, { A: '1' });
+  assert.equal((await viaVsp.resolve()).error, 'from deps.vsp'); assert.deepEqual(seen[0].env, { A: '1' });
+  const both = vspFunctions({ resolveVsp: async () => ({ error: 'top' }), vsp: { resolveVsp: async () => ({ error: 'from deps.vsp' }) } }, {});
+  assert.equal((await both.resolve()).error, 'top');
 });
 
 // --- B: rapia_vsp ---
@@ -281,26 +287,129 @@ test('closing the input during an install: the install finishes and is answered,
   assert.ok(types.indexOf('vsp_install') < types.indexOf('session_end'));
 });
 
-// --- D: vsp version at session start ---
+// --- D: vsp version at session start (fix round 1: nothing is run for it) ---
 
-test('session_start carries the vsp version', async () => {
-  const h = await harness({}, { resolveVsp: managedVsp }); await h.init();
-  await until(() => ofType(h, 'session_start').length === 1);
+const managedFile = (home) => path.join(home, 'vsp', process.platform === 'win32' ? 'vsp.exe' : 'vsp');
+function placeManaged(home, version = '2.62.1') {
+  fs.mkdirSync(path.join(home, 'vsp'), { recursive: true });
+  fs.writeFileSync(managedFile(home), `FAKEBIN:${version}`);
+  fs.writeFileSync(path.join(home, 'vsp', 'state.json'), JSON.stringify({ version }));
+}
+/** A runVersion that reads the fake binary's marker and counts its calls. */
+function countingRunVersion({ delayMs = 0, fail = false } = {}) {
+  const f = async (file) => {
+    f.calls++;
+    if (fail) throw new Error('runVersion must not be called');
+    if (delayMs) await sleep(delayMs);
+    const m = /^FAKEBIN:(.+)$/.exec(fs.readFileSync(file, 'utf8'));
+    return m ? `vsp version v${m[1]} (commit: x)` : 'vsp version v2.50.0 (commit: x)';
+  };
+  f.calls = 0;
+  return f;
+}
+
+test('session_start and rapia_status take the managed version from state.json and run nothing', async () => {
+  const home = tempDir(); placeManaged(home, '2.62.1');
+  const runVersion = countingRunVersion({ fail: true });
+  const h = await harness({}, { home, realVsp: { runVersion } });
+  const i = await h.init();
+  assert.equal(i.result.serverInfo.name, 'rapia');
   assert.equal(ofType(h, 'session_start')[0].vspVersion, '2.62.1');
+  assert.match(text(await h.call('tools/call', { name: 'rapia_status', arguments: {} })), /^vsp 버전: 2\.62\.1$/m);
+  assert.equal(runVersion.calls, 0);
 });
 
-test('a failing or hanging vsp lookup never breaks or delays initialize', async () => {
-  const h1 = await harness({}, { resolveVsp: async () => { throw new Error('boom'); } });
-  const i1 = await h1.init();
-  assert.equal(i1.result.serverInfo.name, 'rapia');
-  await until(() => ofType(h1, 'session_start').length === 1);
-  assert.equal(ofType(h1, 'session_start')[0].vspVersion, undefined);
-  await h1.close();
-  const h2 = await harness({}, { resolveVsp: () => new Promise(() => {}), vspCheckMs: 50 });
+test('a user-specified vsp: session_start omits the version, the first real resolve fills it in', async () => {
+  const runVersion = countingRunVersion();
+  const custom = path.join(tempDir(), 'custom-vsp'); fs.writeFileSync(custom, 'FAKEBIN:2.50.0');
+  const h = await harness({}, { env: { RAPIA_VSP_PATH: custom }, realVsp: { runVersion } }); await h.init();
+  assert.equal(ofType(h, 'session_start')[0].vspVersion, undefined);
+  assert.equal(runVersion.calls, 0);
+  assert.match(text(await vspTool(h, 'status')), /^vsp 버전: v2\.50\.0$/m);
+  assert.equal(runVersion.calls, 1);
+  assert.match(text(await h.call('tools/call', { name: 'rapia_status', arguments: {} })), /^vsp 버전: 2\.50\.0$/m);
+  assert.equal(runVersion.calls, 1);
+});
+
+test('initialize never calls the resolver', async () => {
+  const resolveVsp = stub(() => { throw new Error('must not be called'); });
+  const h = await harness({}, { resolveVsp }); const i = await h.init();
+  assert.equal(i.result.serverInfo.name, 'rapia'); assert.equal(resolveVsp.calls, 0);
+  assert.equal(ofType(h, 'session_start').length, 1);
+});
+
+test('other requests are answered while a slow version run is pending', async () => {
+  const home = tempDir(); placeManaged(home);
+  const runVersion = countingRunVersion({ delayMs: 400 });
+  const h = await harness({}, { home, realVsp: { runVersion } }); await h.init();
+  const order = [];
+  const status = vspTool(h, 'status').then(() => order.push('status'));
+  await until(() => runVersion.calls === 1);
+  await h.call('tools/list', {}).then(() => order.push('list'));
+  await status;
+  assert.deepEqual(order, ['list', 'status']);
+});
+
+test('two connects run vsp for its version once; an update in between makes it run again', async () => {
+  const home = tempDir(); placeManaged(home);
+  const runVersion = countingRunVersion();
+  const updateVsp = stub(() => ({ from: '2.62.1', to: '2.63.0' }));
+  const h = await harness({}, { home, realVsp: { runVersion }, vsp: { updateVsp } }); await h.init(); h.addSystem({ name: 'a' }, 'pa');
+  assert.equal(text(await connect(h, 'a')), CONNECTED_A);
+  assert.equal(text(await connect(h, 'a')), CONNECTED_A);
+  assert.equal(runVersion.calls, 1);
+  await vspTool(h, 'update');
+  assert.equal(updateVsp.calls, 1);
+  const before = runVersion.calls;
+  assert.equal(text(await connect(h, 'a')), CONNECTED_A);
+  assert.equal(runVersion.calls, before + 1);
+});
+
+// --- M1: session end aborts a download ---
+
+test('closing the input while a download hangs: done resolves promptly, the update fails cleanly', { timeout: 10000 }, async () => {
+  const { assetName } = await import('../src/vsp-manager.mjs');
+  const home = tempDir(); placeManaged(home, '2.62.1');
+  let assetAsked = false;
+  const fetch = async (url) => {
+    if (url.includes('releases/latest')) return { ok: true, status: 200, json: async () => ({ tag_name: 'v2.63.0' }) };
+    if (url.endsWith('/checksums.txt')) return { ok: true, status: 200, text: async () => `${'0'.repeat(64)}  ${assetName()}\n` };
+    assetAsked = true;
+    return new Promise(() => {}); // never answers and ignores the signal
+  };
+  const h = await harness({}, { home, realVsp: { runVersion: countingRunVersion(), fetch } }); await h.init();
+  const pending = vspTool(h, 'update');
+  await until(() => assetAsked);
   const started = Date.now();
-  const i2 = await h2.init();
-  assert.ok(Date.now() - started < 40, `initialize took ${Date.now() - started} ms`); assert.equal(i2.result.serverInfo.name, 'rapia');
-  await h2.close();
-  const s = ofType(h2, 'session_start'); assert.equal(s.length, 1); assert.equal(s[0].vspVersion, undefined);
-  const types = h2.events().map((e) => e.type); assert.ok(types.indexOf('session_start') < types.indexOf('session_end'));
+  await h.close();
+  assert.ok(Date.now() - started < 2000, `close took ${Date.now() - started} ms`);
+  const r = await pending;
+  assert.equal(r.result.isError, true); assert.equal(text(r), '세션이 끝나 내려받기를 멈췄습니다.');
+  const [e] = ofType(h, 'vsp_update'); assert.equal(e.ok, false); assert.equal(e.reason, '세션이 끝나 내려받기를 멈췄습니다.');
+  assert.deepEqual(fs.readdirSync(path.join(home, 'vsp')).sort(), [path.basename(managedFile(home)), 'state.json'].sort());
+  assert.equal(fs.readFileSync(managedFile(home), 'utf8'), 'FAKEBIN:2.62.1');
+});
+
+// --- M5, M6 ---
+
+test('a forwarded main call in flight when an update starts is answered once, then the update runs', async () => {
+  const order = [];
+  const updateVsp = stub(() => { order.push('update'); return { from: '2.62.1', to: '2.63.0' }; });
+  const h = await harness({ FAKE_VSP_MODE: 'slow', FAKE_VSP_DELAY_MS: '300' }, { resolveVsp: managedVsp, vsp: { updateVsp } }); await h.init(); h.addSystem({ name: 'a' }, 'pa');
+  await connect(h, 'a');
+  const call = h.call('tools/call', { name: 'GetSource', arguments: { name: 'ZCL_A' } }).then((r) => { order.push('call'); return r; });
+  await sleep(50);
+  const u = await vspTool(h, 'update');
+  const r = await call;
+  assert.match(text(r), /^GetSource ok \{"name":"ZCL_A"\}/);
+  assert.deepEqual(order, ['call', 'update']);
+  assert.equal(text(u), `vsp를 v2.62.1에서 v2.63.0로 올렸습니다.\n${RECONNECT}`);
+  assert.equal(ofType(h, 'tool_call').length, 1); assert.equal(h.unmatched.length, 0);
+});
+
+test('vspFunctions ignores deps.vsp keys whose value is undefined', async () => {
+  const { vspFunctions } = await import('../src/vsp-tool.mjs');
+  const f = vspFunctions({ vsp: { checkUpdate: undefined, recordedVersion: undefined } }, { RAPIA_VSP_PATH: 'x' });
+  assert.equal(await f.checkUpdate(), null); // the manager's checkUpdate: null for a user-specified vsp, no network
+  assert.equal(typeof f.recordedVersion, 'function');
 });

@@ -12,6 +12,7 @@ const T = {
   userSpecifiedInstall: 'RAPIA_VSP_PATH로 vsp를 직접 지정한 상태입니다. 지정을 없앤 뒤 설치하세요.',
   reconnect: '연결을 끊었습니다. 다시 연결하세요.',
   ended: '세션이 끝나 vsp를 바꾸지 않았습니다.',
+  aborted: '세션이 끝나 내려받기를 멈췄습니다.',
   notice: (u) => `vsp 새 버전 v${u.latest}이 있습니다(현재 v${u.current}). 올리려면 "vsp 업데이트해"라고 하세요.`,
 };
 const ver = (v) => (v ? `v${v}` : '알 수 없는 버전');
@@ -27,28 +28,36 @@ export function within(fn, ms) {
 
 /**
  * The vsp functions of a relay: deps.resolveVsp wins for resolving, then deps.vsp.resolveVsp, then the manager.
- * resolve() remembers its last answer (last()), so the update notice knows whether the connect used a
- * user-specified vsp without running vsp again.
+ * Keys of deps.vsp whose value is undefined keep the manager's function.
+ * resolve() remembers its last answer (last()), so the update notice and the version shown for a user-specified
+ * vsp need no second run. The parsed version of an unchanged binary is cached for the life of the relay
+ * (dropCache() after a change); downloads stop when abort() is called at session end.
  * @param {{ resolveVsp?: Function, vsp?: object }} deps
  * @param {object} env
  */
 export function vspFunctions(deps, env) {
-  const fns = { ...manager, ...(deps.vsp || {}) };
-  const own = deps.resolveVsp || (deps.vsp && deps.vsp.resolveVsp);
-  // The manager runs vsp --version synchronously: let the answer that was being written go out first.
-  const base = own ? () => own({ env }) : async () => { await new Promise((r) => setImmediate(r)); return manager.resolveVsp({ env }); };
+  const given = Object.fromEntries(Object.entries(deps.vsp || {}).filter(([, v]) => v !== undefined));
+  const fns = { ...manager, ...given };
+  const own = deps.resolveVsp || given.resolveVsp || manager.resolveVsp;
+  let versionCache = new Map();
+  const controller = new AbortController();
+  const d = () => ({ env, versionCache, signal: controller.signal });
   let lastResolved = null;
   return {
     async resolve() {
-      const r = await base();
+      const r = await own(d());
       lastResolved = r;
       return r;
     },
     last: () => lastResolved,
-    checkUpdate: () => fns.checkUpdate({ env }),
-    installVsp: () => fns.installVsp({ env }),
-    updateVsp: () => fns.updateVsp({ env }),
-    rollbackVsp: () => fns.rollbackVsp({ env }),
+    recordedVersion: () => fns.recordedVersion(),
+    checkUpdate: () => fns.checkUpdate(d()),
+    installVsp: () => fns.installVsp(d()),
+    updateVsp: () => fns.updateVsp(d()),
+    rollbackVsp: () => fns.rollbackVsp(d()),
+    dropCache() { versionCache = new Map(); },
+    abort() { controller.abort(); },
+    get aborted() { return controller.signal.aborted; },
   };
 }
 
@@ -121,9 +130,11 @@ export function createVspTool(deps) {
         log.event(type, { ...fields, ok: true });
         return toolResult(msg + tail);
       } catch (e) {
-        const reason = e && e.message ? String(e.message) : String(e);
+        const reason = fns.aborted ? T.aborted : e && e.message ? String(e.message) : String(e);
         log.event(type, { from, to: null, ok: false, reason: reason.slice(0, 300) });
         return toolResult(reason + tail, true);
+      } finally {
+        fns.dropCache(); // the binary may have changed: the next resolve runs it again
       }
     });
   }
@@ -142,11 +153,18 @@ export function createVspTool(deps) {
     return u && u.updateAvailable ? T.notice(u) : null;
   }
 
-  /** The resolved vsp version for session_start, or null. Waits at most checkMs; never throws. */
-  async function sessionVersion() {
-    const r = await within(() => fns.resolve(), checkMs);
-    return r && !r.error && r.version ? r.version : null;
+  /**
+   * The vsp version known without running anything (session_start, rapia_status), or null: for the managed copy the
+   * version recorded in vsp/state.json, for a user-specified vsp the version of its last resolve.
+   */
+  function knownVersion() {
+    const last = fns.last();
+    const lastOk = last && !last.error && last.version ? last.version : null;
+    if (userSpecified(last)) return lastOk;
+    let recorded = null;
+    try { recorded = fns.recordedVersion(); } catch { /* none */ }
+    return recorded || lastOk;
   }
 
-  return { call, updateNotice, sessionVersion };
+  return { call, updateNotice, knownVersion, abort: () => fns.abort() };
 }

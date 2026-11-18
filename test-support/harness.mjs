@@ -9,6 +9,7 @@ import { startVspChild } from '../src/vsp-child.mjs';
 import { createLineReader, writeMessage } from '../src/jsonrpc.mjs';
 import { upsertSystem, findSystem } from '../src/systems.mjs';
 import { setSecret } from '../src/secrets.mjs';
+import * as manager from '../src/vsp-manager.mjs';
 
 export const FAKE_VSP = fileURLToPath(new URL('./fake-vsp.mjs', import.meta.url));
 
@@ -30,12 +31,32 @@ export function text(res) {
 
 const unexpected = (name) => async () => { throw new Error(`unexpected ${name} call in a test`); };
 
+/** Stubs for the vsp manager. The recorded version matches the default resolver stub. */
+function stubVsp(ownResolver) {
+  return {
+    checkUpdate: async () => null, installVsp: unexpected('installVsp'), updateVsp: unexpected('updateVsp'), rollbackVsp: unexpected('rollbackVsp'),
+    recordedVersion: ownResolver ? () => null : () => '2.62.1',
+  };
+}
+
+/** The real vsp manager on the test's RAPIA_HOME with injected runVersion and fetch (fetch fails unless given). */
+function realVsp(extra) {
+  const inject = { fetch: async () => { throw new Error('no network in tests'); }, ...extra };
+  const wrap = (fn) => (d) => fn({ ...d, ...inject });
+  return {
+    resolveVsp: wrap(manager.resolveVsp), checkUpdate: wrap(manager.checkUpdate), installVsp: wrap(manager.installVsp),
+    updateVsp: wrap(manager.updateVsp), rollbackVsp: wrap(manager.rollbackVsp), recordedVersion: manager.recordedVersion,
+  };
+}
+
 /**
  * @param {object} childEnv extra env for the fake vsp child (can be changed later via h.childEnv)
  * @param {{
  *   home?: string, env?: object, now?: () => number, resolveVsp?: Function, switchWaitMs?: number,
- *   vsp?: { resolveVsp?, checkUpdate?, installVsp?, updateVsp?, rollbackVsp? }, vspCheckMs?: number,
- * }} opts vsp: stubs for the vsp manager functions (resolveVsp here is used when opts.resolveVsp is absent)
+ *   vsp?: { resolveVsp?, checkUpdate?, installVsp?, updateVsp?, rollbackVsp?, recordedVersion? }, vspCheckMs?: number,
+ *   realVsp?: { runVersion?: Function, fetch?: Function },
+ * }} opts vsp: stubs for the vsp manager functions (resolveVsp here is passed as deps.vsp.resolveVsp);
+ *   realVsp: use the real manager with these injected (overridden per function by opts.vsp)
  */
 export async function harness(childEnv = {}, opts = {}) {
   const home = opts.home || tempDir();
@@ -83,13 +104,15 @@ export async function harness(childEnv = {}, opts = {}) {
   // A RAPIA_VSP_PATH of the machine running the tests must not change what a test sees.
   const env = { ...process.env };
   delete env.RAPIA_VSP_PATH;
+  // The top-level resolver is left unset when a test gives one through opts.vsp or uses the real manager.
+  const ownResolver = Boolean(opts.resolveVsp || (opts.vsp && opts.vsp.resolveVsp) || opts.realVsp);
   const relay = createRelay({
     input,
     output,
     env: { ...env, ...(opts.env || {}) },
-    resolveVsp: opts.resolveVsp || (opts.vsp && opts.vsp.resolveVsp) || (async () => ({ path: process.execPath, version: '2.62.1' })),
+    resolveVsp: opts.resolveVsp || (ownResolver ? undefined : async () => ({ path: process.execPath, version: '2.62.1' })),
     // No test reaches GitHub: no update is ever found, and install, update and rollback fail unless a test stubs them.
-    vsp: { checkUpdate: async () => null, installVsp: unexpected('installVsp'), updateVsp: unexpected('updateVsp'), rollbackVsp: unexpected('rollbackVsp'), ...(opts.vsp || {}) },
+    vsp: { ...(opts.realVsp ? realVsp(opts.realVsp) : stubVsp(ownResolver)), ...(opts.vsp || {}) },
     vspCheckMs: opts.vspCheckMs,
     spawnLaunch,
     now: opts.now,

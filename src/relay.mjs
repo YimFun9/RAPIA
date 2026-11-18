@@ -36,10 +36,10 @@ function terminalCommand() {
  * @param {{
  *   input: import('node:stream').Readable, output: import('node:stream').Writable, env?: object,
  *   resolveVsp?: () => Promise<{ path: string, version?: string, managed?: boolean } | { error: string }>,
- *   vsp?: { resolveVsp?, checkUpdate?, installVsp?, updateVsp?, rollbackVsp? }, vspCheckMs?: number,
+ *   vsp?: { resolveVsp?, checkUpdate?, installVsp?, updateVsp?, rollbackVsp?, recordedVersion? }, vspCheckMs?: number,
  *   spawnLaunch?: typeof startVspChild, now?: () => number, switchWaitMs?: number,
  * }} deps resolveVsp wins over vsp.resolveVsp; both default to src/vsp-manager.mjs. vspCheckMs: the longest
- *   wait for the update check after a connect and for the vsp version at session start.
+ *   wait for the update check after a connect.
  * @returns {{ done: Promise<void>, tick: () => Promise<void> }} tick: runs the secondary idle check once
  */
 export function createRelay(deps) {
@@ -151,13 +151,9 @@ export function createRelay(deps) {
   async function statusTool() {
     const lines = [];
     const primary = mgr.current;
-    let vspVersion = primary ? primary.vspVersion : '';
-    if (!vspVersion) {
-      try {
-        const v = await resolveVsp();
-        vspVersion = v && !v.error ? v.version || '알 수 없음' : '설치 안 됨';
-      } catch { vspVersion = '확인 실패'; }
-    }
+    // Never runs vsp: the connection's version, else the recorded or last resolved one.
+    let vspVersion = (primary && primary.vspVersion) || vspTool.knownVersion();
+    if (!vspVersion) vspVersion = env.RAPIA_VSP_PATH ? '확인 전(rapia_vsp status로 확인)' : '설치 안 됨';
     if (primary) {
       const s = primary.system;
       lines.push(`현재 시스템: ${s.name}`);
@@ -303,13 +299,11 @@ export function createRelay(deps) {
     }
   }
 
-  /** session_start with the vsp version when it can be resolved; initialize does not wait for it. */
+  /** session_start with the vsp version known without running vsp (none for a user-specified vsp not yet resolved). */
   function logSessionStart() {
-    const work = vspTool.sessionVersion().then((v) => {
-      log.event('session_start', { rapiaVersion: RAPIA_VERSION, ...(v ? { vspVersion: v } : {}) });
-    }).catch(() => {});
-    inflight.add(work); // session_end comes after it
-    work.finally(() => inflight.delete(work));
+    let v = null;
+    try { v = vspTool.knownVersion(); } catch { /* omitted */ }
+    log.event('session_start', { rapiaVersion: RAPIA_VERSION, ...(v ? { vspVersion: v } : {}) });
   }
 
   async function handleMessage(msg) {
@@ -338,6 +332,7 @@ export function createRelay(deps) {
   function shutdown() {
     if (ended) return;
     ended = true;
+    vspTool.abort(); // a download in progress stops; a file replacement already under way finishes
     mgr.enqueue(async () => {
       await Promise.all([mgr.stop('session_end'), sec.stop('session_end')]);
       // Stopping the child settles pending vsp calls; let every answer go out before done.

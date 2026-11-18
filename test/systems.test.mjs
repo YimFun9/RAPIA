@@ -150,3 +150,17 @@ test('forbidden extra options are matched with _ and - as the same character', a
   assert.deepEqual(forbiddenExtraArgs(bad), bad);
   assert.deepEqual(forbiddenExtraArgs(['--allowed-packages', 'Z_PKG*', '--block-free-sql', '--disallowed-ops', 'CA', '--allowed_packages', 'Z*']), []);
 });
+
+test('_ is normalised only in option names, not in values', async () => {
+  const { forbiddenExtraArgs } = await import('../src/systems.mjs');
+  assert.deepEqual(forbiddenExtraArgs(['--allowed-packages', '_S*']), []);
+  assert.deepEqual(forbiddenExtraArgs(['--allowed-packages=_S*', '--allowed_packages', '_U_']), []);
+  assert.deepEqual(forbiddenExtraArgs(['--read_only=false', '--allowed_ops']), ['--read_only=false', '--allowed_ops']);
+  assert.deepEqual(forbiddenExtraArgs(['--allowed-packages=--url_x']), []);
+});
+
+test('--call-timeout is a forbidden extra option in every spelling', async () => {
+  const { forbiddenExtraArgs } = await import('../src/systems.mjs');
+  const bad = ['--call-timeout', '--call-timeout=5', '-call-timeout', '--CALL_TIMEOUT=1', '-call_timeout'];
+  assert.deepEqual(forbiddenExtraArgs(bad), bad);
+});

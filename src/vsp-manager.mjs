@@ -1,7 +1,7 @@
 import nodeFs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { spawnSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { dataPath } from './paths.mjs';
 import { readJson } from './store.mjs';
 
@@ -79,26 +79,72 @@ function writeState(F, value) {
   }
 }
 
-function defaultRunVersion(file) {
-  const r = spawnSync(file, ['--version'], { encoding: 'utf8', windowsHide: true, timeout: 15_000 });
-  if (r.error) throw r.error;
-  if (r.status !== 0) throw new Error(`vsp --version 종료 코드 ${r.status}`);
-  return r.stdout;
+/** env without the SAP_* and VSP_* variables (any case), as for every vsp child. */
+export function vspEnv(env) {
+  return Object.fromEntries(Object.entries(env).filter(([k]) => !/^(sap|vsp)_/i.test(k)));
+}
+
+/** Run `<file> --version` without blocking the event loop. */
+function defaultRunVersion(file, env) {
+  return new Promise((resolve, reject) => {
+    execFile(path.resolve(file), ['--version'], { encoding: 'utf8', windowsHide: true, timeout: 15_000, env: vspEnv(env) }, (err, stdout) => {
+      if (err) reject(err);
+      else resolve(stdout);
+    });
+  });
 }
 
 function withDefaults(deps = {}) {
+  const env = deps.env ?? process.env;
   return {
     fetch: deps.fetch ?? globalThis.fetch,
-    runVersion: deps.runVersion ?? defaultRunVersion,
+    runVersion: deps.runVersion ?? ((file) => defaultRunVersion(file, env)),
     now: deps.now ?? Date.now,
-    env: deps.env ?? process.env,
+    env,
     fs: deps.fs ?? nodeFs,
+    signal: deps.signal,
+    versionCache: deps.versionCache,
   };
 }
 
-function readVersionOf(file, d) {
+/**
+ * The version of a vsp binary, or null. With d.versionCache (a Map), an unchanged binary (same path, size and
+ * modification time) is run only once.
+ */
+async function readVersionOf(file, d) {
+  let key = null;
+  if (d.versionCache) {
+    try {
+      const st = d.fs.statSync(file);
+      key = `${path.resolve(file)}|${st.size}|${st.mtimeMs}`;
+      if (d.versionCache.has(key)) return d.versionCache.get(key);
+    } catch { key = null; }
+  }
+  let version;
   try {
-    return parseVersion(d.runVersion(file));
+    version = parseVersion(await d.runVersion(file));
+  } catch {
+    return null;
+  }
+  if (key && version) d.versionCache.set(key, version);
+  return version;
+}
+
+/** Rejects as soon as signal is aborted, even when p never settles. */
+function abortable(p, signal) {
+  if (!signal) return p;
+  if (signal.aborted) return Promise.reject(new Error('aborted'));
+  let onAbort;
+  const stop = new Promise((_, reject) => { onAbort = () => reject(new Error('aborted')); signal.addEventListener('abort', onAbort, { once: true }); });
+  return Promise.race([p, stop]).finally(() => signal.removeEventListener('abort', onAbort));
+}
+
+/** The version recorded in vsp/state.json for the managed copy, or null. Runs nothing. */
+export function recordedVersion() {
+  try {
+    if (!nodeFs.existsSync(managedVspPath())) return null;
+    const v = readState().version;
+    return typeof v === 'string' && v ? v : null;
   } catch {
     return null;
   }
@@ -141,7 +187,7 @@ export async function resolveVsp(deps) {
     }
     managed = true;
   }
-  const version = readVersionOf(file, d);
+  const version = await readVersionOf(file, d);
   if (!version) return { error: `vsp 버전을 확인할 수 없습니다: ${file}` };
   if (compareVersions(version, MIN_VSP) < 0) {
     return { error: `vsp v${MIN_VSP} 이상이 필요합니다(현재 v${version}).` };
@@ -152,12 +198,12 @@ export async function resolveVsp(deps) {
 async function getLatestTag(d) {
   let res;
   try {
-    res = await d.fetch(`https://api.github.com/repos/${REPO}/releases/latest`, { headers: HEADERS });
+    res = await abortable(d.fetch(`https://api.github.com/repos/${REPO}/releases/latest`, { headers: HEADERS, signal: d.signal }), d.signal);
   } catch (e) {
     throw new Error(`내려받기 실패(최신 버전 조회): ${e.message}`);
   }
   if (!res.ok) throw new Error(`내려받기 실패(최신 버전 조회): HTTP ${res.status}`);
-  const body = await res.json();
+  const body = await abortable(res.json(), d.signal);
   const tag = body?.tag_name;
   if (typeof tag !== 'string' || !/^v?\d+\.\d+\.\d+$/.test(tag)) {
     throw new Error('내려받기 실패(최신 버전 조회): 응답의 버전 형식이 올바르지 않습니다.');
@@ -168,7 +214,7 @@ async function getLatestTag(d) {
 async function httpGet(d, url) {
   let res;
   try {
-    res = await d.fetch(url, { headers: HEADERS });
+    res = await abortable(d.fetch(url, { headers: HEADERS, signal: d.signal }), d.signal);
   } catch (e) {
     throw new Error(`내려받기 실패: ${e.message}`);
   }
@@ -192,9 +238,9 @@ async function downloadVerified(d, tag) {
   const F = d.fs;
   const asset = assetName();
   const base = `https://github.com/${REPO}/releases/download/${tag}`;
-  const sums = await (await httpGet(d, `${base}/checksums.txt`)).text();
+  const sums = await abortable((await httpGet(d, `${base}/checksums.txt`)).text(), d.signal);
   const expected = expectedChecksum(sums, asset);
-  const buf = Buffer.from(await (await httpGet(d, `${base}/${asset}`)).arrayBuffer());
+  const buf = Buffer.from(await abortable((await httpGet(d, `${base}/${asset}`)).arrayBuffer(), d.signal));
   const actual = crypto.createHash('sha256').update(buf).digest('hex');
   if (actual !== expected) throw new Error('체크섬이 일치하지 않아 내려받은 파일을 버렸습니다.');
   F.mkdirSync(vspDir(), { recursive: true });
@@ -227,7 +273,7 @@ export async function installVsp(deps) {
     }
     F.renameSync(tmp, target);
     undos.push(() => F.rmSync(target, { force: true }));
-    const version = readVersionOf(target, d);
+    const version = await readVersionOf(target, d);
     if (!version) throw new Error('설치한 vsp의 버전을 확인할 수 없습니다.');
     writeState(F, { ...state, version });
     quietRm(F, aside);
@@ -245,7 +291,7 @@ export async function checkUpdate(deps) {
     if (d.env.RAPIA_VSP_PATH) return null;
     if (!d.fs.existsSync(managedVspPath())) return null;
     const state = readState();
-    const current = state.version || readVersionOf(managedVspPath(), d);
+    const current = state.version || await readVersionOf(managedVspPath(), d);
     if (!current) return null;
     const now = d.now();
     let latest;
@@ -267,7 +313,7 @@ export async function updateVsp(deps) {
   const target = managedVspPath();
   if (!F.existsSync(target)) throw new Error('관리 중인 vsp가 없습니다. 먼저 install을 실행하세요.');
   const state = readState();
-  const current = state.version || readVersionOf(target, d);
+  const current = state.version || await readVersionOf(target, d);
   const tag = await getLatestTag(d);
   const latest = parseVersion(tag);
   if (current && compareVersions(current, latest) >= 0) throw new Error(`이미 최신 버전입니다(v${current}).`);
@@ -286,7 +332,7 @@ export async function updateVsp(deps) {
     undos.push(() => F.renameSync(prev, target));
     F.renameSync(tmp, target);
     undos.push(() => F.rmSync(target, { force: true }));
-    const version = readVersionOf(target, d);
+    const version = await readVersionOf(target, d);
     if (!version) throw new Error('새 vsp의 버전을 확인할 수 없습니다.');
     writeState(F, { ...state, version, prevVersion: current ?? null });
     quietRm(F, aside);

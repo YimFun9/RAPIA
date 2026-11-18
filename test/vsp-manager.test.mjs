@@ -350,3 +350,65 @@ test('install and update remove leftovers of an interrupted run', async () => {
   await updateVsp({ fetch: fakeFetch({ latest: 'v2.62.0' }), runVersion });
   assert.deepEqual(leftovers(), []);
 });
+
+// --- Fix round 1 (task 11b) ---
+
+test('vspEnv removes every SAP_ and VSP_ variable in any case and keeps the rest', async () => {
+  const { vspEnv } = await import('../src/vsp-manager.mjs');
+  assert.deepEqual(vspEnv({ SAP_X: '1', sap_y: '2', VSP_Z: '3', Vsp_w: '4', PATH: 'p', SAPX: 'k', MY_SAP_X: 'm' }), { PATH: 'p', SAPX: 'k', MY_SAP_X: 'm' });
+});
+
+test('the default version run is asynchronous: timers fire while it runs', async () => {
+  let ticked = false;
+  setTimeout(() => { ticked = true; }, 0);
+  const r = await resolveVsp({ env: { RAPIA_VSP_PATH: process.execPath } });
+  assert.equal(ticked, true);
+  assert.match(r.version, /^\d+\.\d+\.\d+$/); assert.equal(r.managed, false);
+});
+
+test('an asynchronous runVersion is awaited everywhere', async () => {
+  const later = async (file) => { await new Promise((r) => setTimeout(r, 5)); return runVersion(file); };
+  assert.equal((await installVsp({ fetch: fakeFetch({}), runVersion: later })).version, '2.62.1');
+  assert.deepEqual(await resolveVsp({ runVersion: later, env: {} }), { path: managedVspPath(), version: '2.62.1', managed: true });
+  assert.deepEqual(await updateVsp({ fetch: fakeFetch({ latest: 'v2.63.0' }), runVersion: later }), { from: '2.62.1', to: '2.63.0' });
+});
+
+test('versionCache: an unchanged binary is run for its version once; a changed one again', async () => {
+  placeManaged('2.62.1');
+  let n = 0;
+  const counting = (file) => { n++; return runVersion(file); };
+  const versionCache = new Map();
+  for (let i = 0; i < 3; i++) assert.equal((await resolveVsp({ runVersion: counting, env: {}, versionCache })).version, '2.62.1');
+  assert.equal(n, 1);
+  fs.writeFileSync(managedVspPath(), binFor('2.63.0'));
+  fs.utimesSync(managedVspPath(), new Date(), new Date(Date.now() + 5000));
+  assert.equal((await resolveVsp({ runVersion: counting, env: {}, versionCache })).version, '2.63.0');
+  assert.equal(n, 2);
+  await resolveVsp({ runVersion: counting, env: {} }); assert.equal(n, 3); // no cache given: always runs
+});
+
+test('recordedVersion reads state.json without running anything', async () => {
+  const { recordedVersion } = await import('../src/vsp-manager.mjs');
+  assert.equal(recordedVersion(), null);
+  await installVsp({ fetch: fakeFetch({}), runVersion });
+  assert.equal(recordedVersion(), '2.62.1');
+  fs.rmSync(managedVspPath());
+  assert.equal(recordedVersion(), null);
+});
+
+test('an aborted signal stops a pending download: no temp file, the managed copy unchanged', { timeout: 5000 }, async () => {
+  placeManaged('2.62.1');
+  fs.writeFileSync(path.join(dir, 'vsp', 'state.json'), JSON.stringify({ version: '2.62.1' }));
+  const base = fakeFetch({ latest: 'v2.63.0' });
+  const hanging = (url, init) => (url.endsWith(assetName()) ? new Promise(() => {}) : base(url, init));
+  for (const run of [(signal) => updateVsp({ fetch: hanging, runVersion, signal }), (signal) => installVsp({ fetch: hanging, runVersion, signal })]) {
+    const ac = new AbortController();
+    const p = run(ac.signal);
+    await new Promise((r) => setTimeout(r, 20));
+    ac.abort();
+    await assert.rejects(p);
+    assert.deepEqual(fs.readdirSync(path.join(dir, 'vsp')).sort(), [path.basename(managedVspPath()), 'state.json'].sort());
+    assert.equal(fs.readFileSync(managedVspPath(), 'utf8'), 'FAKEBIN:2.62.1');
+  }
+  assert.ok(base.log.every((c) => c.init.signal instanceof AbortSignal));
+});

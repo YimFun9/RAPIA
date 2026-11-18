@@ -106,3 +106,19 @@ test('buildLaunch refuses forbidden extra options on every launch, read-only or 
   const a = buildLaunch({ ...base, extraArgs: ['--allowed-packages', 'Z*', '--block-free-sql', '--disallowed-ops', 'CA'] }, { vspPath: 'v', secret: 'p', baseEnv: {}, forceReadOnly: true }).args;
   assert.ok(a.includes('--allowed-packages') && a.includes('Z*') && a.includes('--block-free-sql'));
 });
+
+test('underscore spellings of --disallowed-ops are merged like the hyphen ones', () => {
+  const cases = [
+    [['--disallowed_ops', 'ca'], 'DCA'],
+    [['--disallowed_ops=X'], 'DX'],
+    [['-disallowed_ops', 'u'], 'DU'],
+    [['-Disallowed_Ops=b', '--disallowed-ops', 'c'], 'DBC'],
+  ];
+  for (const [extra, want] of cases) {
+    const a = L(extra);
+    assert.equal(opsOf(a), want, extra.join(' '));
+    assert.equal(a.filter((x) => /disallowed[-_]ops/i.test(x)).length, 1, extra.join(' '));
+    assert.equal(a.filter((x) => x === '--disallowed-ops').length, 1);
+    assert.ok(opsOf(a).startsWith('D'));
+  }
+});

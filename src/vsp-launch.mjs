@@ -13,11 +13,11 @@ export const TRANSPORT_CHOICE = 'off';
 export const PROBE = { name: 'SearchObject', arguments: { query: 'CL_ABAP_TYPEDESCR', maxResults: 1 } };
 
 const OPT = '--disallowed-ops';
-const OPT_RE = /^--?disallowed-ops(=|$)/i;
+const OPT_RE = /^--?disallowed[-_]ops(=|$)/i; // vsp may read _ like -: every spelling is merged
 
 /**
  * Splits extraArgs into the remaining args and the merged disallowed-ops letters.
- * Every spelling of the option (--x, -x, --x=LETTERS, any case) is consumed here.
+ * Every spelling of the option (--x, -x, --x=LETTERS, any case, _ for -) is consumed here.
  * D always comes first; other letters are upper-cased, ASCII only, first-seen order, no duplicates.
  */
 function splitDisallowedOps(extraArgs) {

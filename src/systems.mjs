@@ -10,26 +10,35 @@ const SYSTEM_KEYS = ['id', 'name', 'customer', 'env', 'url', 'client', 'sid', 'l
 const ENVS = ['dev', 'qa', 'prd'];
 const AUTHS = ['saml', 'basic', 'cookie'];
 
-// extraArgs elements starting with one of these change address, account, auth, mode or read-only.
+// extraArgs elements starting with one of these change address, account, auth, mode, read-only or the call
+// timeout the relay sets (a second --call-timeout after it would override it).
 const FORBIDDEN_ARG_PREFIXES = [
   '--url', '--service', '--client', '--user', '-u', '--password', '--pass', '-p',
   '--saml-', '--cookie-', '--sso', '--browser-auth', '--credential-cmd',
   '--transport-cmd', '--transport-arg', '--mode', '--read-only', '--insecure',
   '--system', '-s', '--expect', '--language', '--allowed-ops',
-  '--enable-transports', '--allow-transportable-edits', '--transport-choice',
+  '--enable-transports', '--allow-transportable-edits', '--transport-choice', '--call-timeout',
 ];
 
 // The same prefixes in lower case, plus the single-dash spelling of every long option (vsp's flag parser
 // accepts both). Genuine short flags (-u, -p, -s) stay prefix matches as they are.
 const FORBIDDEN_ARG_MATCHERS = [...new Set(FORBIDDEN_ARG_PREFIXES.flatMap((p) => (p.startsWith('--') ? [p, p.slice(1)] : [p])))];
 
+/** An option element in lower case with _ read as - in its name (up to the first =); values stay as they are. */
+function normalisedOption(a) {
+  const l = a.toLowerCase();
+  if (!l.startsWith('-')) return l;
+  const eq = l.indexOf('=');
+  return eq < 0 ? l.replace(/_/g, '-') : l.slice(0, eq).replace(/_/g, '-') + l.slice(eq);
+}
+
 /**
- * The extraArgs elements that would override address, account, auth, mode or read-only (case-insensitive, and
- * _ counts as - so --read_only is caught like --read-only).
+ * The extraArgs elements that would override address, account, auth, mode, read-only or the call timeout
+ * (case-insensitive, and _ counts as - in option names so --read_only is caught like --read-only).
  */
 export function forbiddenExtraArgs(args) {
   return (Array.isArray(args) ? args : []).filter((a) => typeof a === 'string'
-    && FORBIDDEN_ARG_MATCHERS.some((p) => a.toLowerCase().replace(/_/g, '-').startsWith(p)));
+    && FORBIDDEN_ARG_MATCHERS.some((p) => normalisedOption(a).startsWith(p)));
 }
 
 function file() {
