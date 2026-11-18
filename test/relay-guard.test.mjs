@@ -5,7 +5,7 @@ import path from 'node:path';
 import { setSetting, readJson } from '../src/store.mjs';
 import { dataPath } from '../src/paths.mjs';
 import { clearAuthFailures, isAuthBlocked, recordAuthFailure } from '../src/authguard.mjs';
-import { isDeleteTool } from '../src/log.mjs';
+import { isDeleteTool } from '../src/guards.mjs';
 import { harness, cleanupHarnesses, tempDir, text } from '../test-support/harness.mjs';
 
 let dir; let logFile; let stateFile; let cookieFile; let callsFile;
@@ -218,10 +218,10 @@ test('a transport is forwarded unchanged, $TMP is removed, read tools with a tra
   assert.ok(toolCalls(h).every((e) => e.ok === true));
 });
 
-test('on a read-only system the transport rule is skipped', async () => {
+test('on a read-only system write tools are refused by the relay (I11; they used to be forwarded)', async () => {
   const h = await harness(CTS_ENV); await h.init(); h.addSystem({ name: 'p', env: 'prd' }, 'pw');
   assert.match(text(await connect(h, 'p')), /읽기 전용/);
-  assert.equal(text(await callTool(h, 'EditSource', { name: 'ZCL_A' })), 'EditSource ok {"name":"ZCL_A"}\n[RAPIA] 대상 시스템: p (100)');
+  assert.equal(text(await callTool(h, 'EditSource', { name: 'ZCL_A' })), '이 시스템은 읽기 전용으로 등록돼 있습니다. 쓰기는 개발 시스템에서 하세요.');
 });
 
 // --- D: default-blocked write tools ---
@@ -407,7 +407,7 @@ test('a connect that fails at spawn after the pre-checks leaves no connection', 
 
 // --- Fix round 1 ---
 
-test('F1: an unknown write-named tool is refused on a writable connection and forwarded on a read-only one', async () => {
+test('F1: an unknown write-named tool is refused on a writable connection and on a read-only one (I11)', async () => {
   const h = await harness({ FAKE_VSP_CALLS: callsFile }); await h.init(); h.addSystem({ name: 's' }, 'pw'); h.addSystem({ name: 'p', env: 'prd' }, 'pw');
   await connect(h, 's');
   const r = await callTool(h, 'WriteSourceV2', { name: 'ZCL_A' });
@@ -416,7 +416,8 @@ test('F1: an unknown write-named tool is refused on a writable connection and fo
   assert.equal(callsNamed('WriteSourceV2'), 0);
   assert.match(text(await callTool(h, 'GetSourceV2', { name: 'ZCL_A' })), /^GetSourceV2 ok/); // unknown read tools still go to the child
   await connect(h, 'p');
-  assert.match(text(await callTool(h, 'WriteSourceV2', { name: 'ZCL_A' })), /^WriteSourceV2 ok/);
+  assert.equal(text(await callTool(h, 'WriteSourceV2', { name: 'ZCL_A' })), '이 시스템은 읽기 전용으로 등록돼 있습니다. 쓰기는 개발 시스템에서 하세요.');
+  assert.equal(toolCalls(h).pop().blocked, 'read_only'); assert.equal(callsNamed('WriteSourceV2'), 0);
 });
 
 test('F1: a call after a child list_changed waits for the refreshed list', async () => {
@@ -504,4 +505,70 @@ test('if the failure counter cannot be written, the system is refused for the re
   assert.ok(h.events().some((e) => e.type === 'relay_error'));
   fs.rmSync(dataPath('state', 'auth-fail.json')); corrupt = false;
   assert.equal(text(await connect(h, 's')), sessionBlock); assert.equal(h.spawnCount, 1);
+});
+
+// --- Final review: C1, I4, I11 ---
+
+const ARB = (n) => `${n}는 임의의 프로그램이나 함수를 실행하는 도구라 RAPIA에서 막아 두었습니다. 필요하면 사용자에게 알리세요.`;
+const READ_ONLY_TEXT = '이 시스템은 읽기 전용으로 등록돼 있습니다. 쓰기는 개발 시스템에서 하세요.';
+const listNames = async (h) => (await h.call('tools/list', {})).result.tools.map((t) => t.name).filter((n) => !n.startsWith('rapia_'));
+
+test('C1: generic executors are always refused and hidden, on writable and read-only connections, even when unblocked', async () => {
+  const execs = ['CallRFC', 'RunReport', 'RunReportAsync', 'ExecuteABAP'];
+  const h = await harness({ FAKE_VSP_CALLS: callsFile, FAKE_VSP_TOOLS: ['SearchObject', ...execs].join(',') }); await h.init();
+  h.addSystem({ name: 's' }, 'pw'); h.addSystem({ name: 'p', env: 'prd' }, 'pw');
+  setSetting('unblockedTools', [...execs]);
+  for (const sys of ['s', 'p']) {
+    await connect(h, sys);
+    assert.deepEqual(await listNames(h), ['SearchObject'], sys);
+    for (const n of execs) {
+      const r = await callTool(h, n, { name: 'X' });
+      assert.equal(r.result.isError, true, n); assert.equal(text(r), ARB(n));
+      const e = toolCalls(h).pop(); assert.equal(e.tool, n); assert.equal(e.ok, false); assert.equal(e.blocked, 'arbitrary_exec');
+    }
+  }
+  assert.equal(toolCalls(h).length, 8);
+  for (const n of execs) assert.equal(callsNamed(n), 0, n);
+});
+
+test('C1: rapia_read_other refuses generic executors with the same text and never starts a child', async () => {
+  const h = await harness({ FAKE_VSP_CALLS: callsFile }); await h.init(); h.addSystem({ name: 'b' }, 'pb');
+  setSetting('unblockedTools', ['CallRFC']);
+  for (const n of ['CallRFC', 'executeAnything']) {
+    const r = await callTool(h, 'rapia_read_other', { system: 'b', tool: n });
+    assert.equal(text(r), ARB(n)); assert.equal(toolCalls(h).pop().blocked, 'arbitrary_exec');
+  }
+  assert.equal(h.spawnCount, 0);
+});
+
+test('I4: the CTS rule and the release/remove refusals do not depend on the name prefix list', async () => {
+  const h = await harness({
+    FAKE_VSP_CALLS: callsFile,
+    FAKE_VSP_TOOLS: 'SearchObject,RenameObject,PublishServiceBinding,ReleaseTransport,RemoveObject,ListTransports,GetTransport',
+    FAKE_VSP_TRANSPORT_TOOLS: 'RenameObject,PublishServiceBinding',
+  });
+  await h.init(); h.addSystem({ name: 's' }, 'pw');
+  await connect(h, 's');
+  assert.deepEqual(await listNames(h), ['SearchObject', 'RenameObject', 'PublishServiceBinding', 'ListTransports', 'GetTransport']);
+  for (const n of ['RenameObject', 'PublishServiceBinding']) {
+    assert.equal(text(await callTool(h, n, { name: 'X' })), NO_CTS, n); assert.equal(toolCalls(h).pop().blocked, 'no_transport');
+  }
+  assert.equal(text(await callTool(h, 'ReleaseTransport', { name: 'X' })), 'CTS를 바꾸는 도구는 RAPIA에서 막혀 있습니다. CTS 릴리즈와 정리는 사용자가 직접 합니다.');
+  assert.equal(toolCalls(h).pop().blocked, 'transport_change');
+  assert.match(text(await callTool(h, 'RemoveObject', { name: 'X' })), /^오브젝트 삭제는 RAPIA에서 막혀 있습니다/);
+  assert.equal(toolCalls(h).pop().blocked, 'delete');
+  for (const n of ['RenameObject', 'PublishServiceBinding', 'ReleaseTransport', 'RemoveObject']) assert.equal(callsNamed(n), 0, n);
+  assert.match(text(await callTool(h, 'RenameObject', { name: 'X', transport: 'ABCK900001' })), /^RenameObject ok/);
+});
+
+test('I11: a read-only main connection refuses write tools without forwarding', async () => {
+  const h = await harness({ ...CTS_ENV, FAKE_VSP_CALLS: callsFile }); await h.init(); h.addSystem({ name: 'p', env: 'prd' }, 'pw');
+  await connect(h, 'p');
+  for (const args of [{ name: 'ZCL_A' }, { name: 'ZCL_A', transport: 'ABCK900001' }]) {
+    const r = await callTool(h, 'EditSource', args);
+    assert.equal(r.result.isError, true); assert.equal(text(r), READ_ONLY_TEXT);
+    const e = toolCalls(h).pop(); assert.equal(e.blocked, 'read_only'); assert.equal(e.ok, false); assert.equal(e.system, 'p');
+  }
+  assert.equal(callsNamed('EditSource'), 0);
+  assert.match(text(await callTool(h, 'GetTransport', { user: 'X' })), /^GetTransport ok/);
 });

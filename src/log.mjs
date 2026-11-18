@@ -6,13 +6,6 @@ import { getSetting } from './store.mjs';
 const LOG_FILE = /^(\d{4})-(\d{2})-(\d{2})\.log$/;
 const ERROR_TYPES = new Set(['connect_failed', 'child_exit', 'expired', 'auth_blocked', 'timeout']);
 const OBJECT_KEYS = ['object_url', 'objectUrl', 'url', 'object_name', 'objectName', 'name', 'query', 'package', 'table'];
-const WRITE_PREFIXES = [
-  'Edit', 'Write', 'Create', 'Delete', 'Activate', 'Import', 'Deploy', 'Clone', 'Move',
-  'Lock', 'Unlock', 'SetTextElements', 'Install', 'CallRFC', 'RunReport', 'Execute',
-];
-
-/** Tools starting with Delete that do not delete SAP objects (matched case-insensitively). */
-export const DELETE_EXCEPTIONS = Object.freeze(['DeleteBreakpoint']);
 
 const pad = (n) => String(n).padStart(2, '0');
 
@@ -23,20 +16,6 @@ function localDate(d) {
 /** Day number of a local calendar date, immune to DST shifts. */
 function dayNumber(y, m, d) {
   return Math.round(Date.UTC(y, m, d) / 86400000);
-}
-
-/** Fails closed: a non-string name counts as a write tool. */
-export function isWriteTool(name) {
-  if (typeof name !== 'string') return true;
-  const n = name.toLowerCase();
-  return n === 'sap' || WRITE_PREFIXES.some((p) => n.startsWith(p.toLowerCase()));
-}
-
-/** Fails closed: a non-string name counts as a delete tool. */
-export function isDeleteTool(name) {
-  if (typeof name !== 'string') return true;
-  const n = name.toLowerCase();
-  return n.startsWith('delete') && !DELETE_EXCEPTIONS.some((x) => x.toLowerCase() === n);
 }
 
 /** Target of a tool call. The query key is used only for Search* tools. */

@@ -6,8 +6,9 @@ import path from 'node:path';
 import { dataPath } from '../src/paths.mjs';
 import { setSetting } from '../src/store.mjs';
 import {
-  createLogger, readEvents, formatEvent, pruneLogs, objectOf, isWriteTool, isDeleteTool, DELETE_EXCEPTIONS,
+  createLogger, readEvents, formatEvent, pruneLogs, objectOf,
 } from '../src/log.mjs';
+import { isWriteTool, isDeleteTool, DELETE_EXCEPTIONS } from '../src/guards.mjs';
 
 function withHome(fn) {
   return () => {

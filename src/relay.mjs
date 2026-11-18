@@ -6,7 +6,7 @@ import { createLineReader, writeMessage } from './jsonrpc.mjs';
 import { dataPath } from './paths.mjs';
 import { readJson, getSetting } from './store.mjs';
 import { listSystems, upsertSystem, describeSystem, PROTECTED_FIELDS } from './systems.mjs';
-import { createLogger, readEvents, formatEvent, objectOf, isWriteTool } from './log.mjs';
+import { createLogger, readEvents, formatEvent, objectOf } from './log.mjs';
 import { startVspChild, redactText } from './vsp-child.mjs';
 import { createConnectionManager, createLoginGuard } from './primary.mjs';
 import { createSecondary } from './secondary.mjs';
@@ -14,7 +14,7 @@ import { OWN_TOOLS, OWN_NAMES, LOG_LIMIT_MAX } from './own-tools.mjs';
 import { vspFunctions, createVspTool, VSP_CHECK_MS } from './vsp-tool.mjs';
 import {
   MSG, refusalFor, applyTransportRule, validateCallParams, unblockedFrom, visibleChildTools,
-  universalToolName, redactDeep, sidClient,
+  universalToolName, redactDeep, sidClient, isWriteTool,
 } from './guards.mjs';
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));

@@ -369,9 +369,11 @@ test('Ruling: the secondary forwards only allow-listed read tools', async () => 
   const refusedNames = ['DebuggerAttach', 'DebuggerStep', 'RunUnitTests', 'RunATCCheck', 'ExportToFile', 'GitExport', 'TraceExecution', 'SetBreakpoint', 'RunReport', 'CallRFC', 'SyntaxCheckAll', 'RunQueryX', 'Activate', 'AMDPDebuggerStart'];
   for (const n of refusedNames) assert.equal(isSecondaryReadTool(n), false, n);
   const h = await harness({ FAKE_VSP_TOOLS: 'SearchObject,GetSource,GitTypes' }); await h.init(); h.addSystem({ name: 'b' }, 'secret-b1');
-  for (const n of refusedNames) assert.equal(text(await readOther(h, 'b', n)), READ_ONLY_TEXT, n);
+  // C1: the two arbitrary-execution names now get their own refusal; every other name the read-only text.
+  const exec = ['RunReport', 'CallRFC'];
+  for (const n of refusedNames) assert.equal(text(await readOther(h, 'b', n)), exec.includes(n) ? `${n}는 임의의 프로그램이나 함수를 실행하는 도구라 RAPIA에서 막아 두었습니다. 필요하면 사용자에게 알리세요.` : READ_ONLY_TEXT, n);
   assert.equal(h.spawnCount, 0);
-  assert.ok(toolCalls(h).every((x) => x.blocked === 'secondary_write'));
+  assert.ok(toolCalls(h).every((x) => x.blocked === (exec.includes(x.tool) ? 'arbitrary_exec' : 'secondary_write')));
   assert.equal((await callTool(h, 'rapia_read_other', { system: 'b', tool: 'GetSource ' })).error.code, -32602);
   assert.match(text(await readOther(h, 'b', 'gitTypes')), /^GitTypes ok/);
 });

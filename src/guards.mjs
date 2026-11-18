@@ -1,6 +1,53 @@
 // Decisions the relay makes about a tools/call before and after it reaches vsp. Pure functions, no state.
-import { isWriteTool, isDeleteTool } from './log.mjs';
+// This module must not import log.mjs (log.mjs may import from here).
 import { hintFor } from './hints.mjs';
+
+const WRITE_PREFIXES = [
+  'Edit', 'Write', 'Create', 'Delete', 'Activate', 'Import', 'Deploy', 'Clone', 'Move',
+  'Lock', 'Unlock', 'SetTextElements', 'Install', 'CallRFC', 'RunReport', 'Execute',
+  'Remove', 'Drop', 'Undeploy', 'Purge', 'Release',
+];
+
+/** Names starting with one of these delete SAP objects (matched case-insensitively). */
+const DELETE_PREFIXES = ['Delete', 'Remove', 'Drop', 'Undeploy', 'Purge'];
+
+/** Tools starting with Delete that do not delete SAP objects (matched case-insensitively). */
+export const DELETE_EXCEPTIONS = Object.freeze(['DeleteBreakpoint']);
+
+/** Tools that run an arbitrary function module or report: always refused (exact names, any case). */
+const ARBITRARY_EXEC_EXACT = ['CallRFC', 'RunReport', 'RunReportAsync'];
+
+/** The only transport tools that are allowed: they read. */
+const TRANSPORT_READ_TOOLS = ['ListTransports', 'GetTransport'];
+
+/** Fails closed: a non-string name counts as a write tool. */
+export function isWriteTool(name) {
+  if (typeof name !== 'string') return true;
+  const n = name.toLowerCase();
+  return n === 'sap' || WRITE_PREFIXES.some((p) => n.startsWith(p.toLowerCase()));
+}
+
+/** Fails closed: a non-string name counts as a delete tool. */
+export function isDeleteTool(name) {
+  if (typeof name !== 'string') return true;
+  const n = name.toLowerCase();
+  return DELETE_PREFIXES.some((p) => n.startsWith(p.toLowerCase())) && !DELETE_EXCEPTIONS.some((x) => x.toLowerCase() === n);
+}
+
+/** CallRFC, RunReport, RunReportAsync and every name starting with Execute (any case). Fails closed. */
+export function isArbitraryExecTool(name) {
+  if (typeof name !== 'string') return true;
+  const n = name.toLowerCase();
+  return ARBITRARY_EXEC_EXACT.some((x) => x.toLowerCase() === n) || n.startsWith('execute');
+}
+
+/** Names starting with Release, or containing Transport other than ListTransports and GetTransport. Fails closed. */
+export function isTransportChangeTool(name) {
+  if (typeof name !== 'string') return true;
+  const n = name.toLowerCase();
+  if (n.startsWith('release')) return true;
+  return n.includes('transport') && !TRANSPORT_READ_TOOLS.some((x) => x.toLowerCase() === n);
+}
 
 /** Write tools that take no transport, so the CTS rule cannot protect them. Blocked until verified (any case). */
 export const BLOCKED_TOOLS = Object.freeze(['SetTextElements', 'CloneObject', 'MoveObject', 'DeployZip', 'InstallZADTVSP']);
@@ -29,6 +76,9 @@ export const MSG = Object.freeze({
   unknownTool: (name) => `알 수 없는 도구입니다: ${name}. 도구 목록을 확인하세요.`,
   systemsUnreadable: '시스템 목록(systems.json)을 읽지 못했습니다. 파일을 확인하세요.',
   authStateUnreadable: '로그인 실패 기록(state/auth-fail.json)을 읽지 못했습니다. 파일을 확인하세요.',
+  arbitraryExec: (name) => `${name}는 임의의 프로그램이나 함수를 실행하는 도구라 RAPIA에서 막아 두었습니다. 필요하면 사용자에게 알리세요.`,
+  transportChange: 'CTS를 바꾸는 도구는 RAPIA에서 막혀 있습니다. CTS 릴리즈와 정리는 사용자가 직접 합니다.',
+  readOnlyWrite: '이 시스템은 읽기 전용으로 등록돼 있습니다. 쓰기는 개발 시스템에서 하세요.',
 });
 
 const lower = (s) => String(s).toLowerCase();
@@ -49,10 +99,21 @@ function isBlockedTool(name, unblocked) {
   return BLOCKED_TOOLS.some((b) => lower(b) === n) && !unblocked.some((u) => lower(u) === n);
 }
 
-/** Child tools the relay shows: no rapia_* names, no universal SAP tool, no delete tools, no blocked tools. */
+/**
+ * Refusals no setting can lift (unblockedTools included): delete, transport-changing and arbitrary-execution tools.
+ * @returns {{ text: string, blocked: string } | null}
+ */
+export function alwaysRefused(name) {
+  if (isDeleteTool(name)) return { text: MSG.deleteRefused, blocked: 'delete' };
+  if (isTransportChangeTool(name)) return { text: MSG.transportChange, blocked: 'transport_change' };
+  if (isArbitraryExecTool(name)) return { text: MSG.arbitraryExec(name), blocked: 'arbitrary_exec' };
+  return null;
+}
+
+/** Child tools the relay shows: no rapia_* names, no universal SAP tool, no always-refused tools, no blocked tools. */
 export function visibleChildTools(tools, unblocked = []) {
   return (Array.isArray(tools) ? tools : []).filter((t) => t && typeof t.name === 'string'
-    && !lower(t.name).startsWith('rapia_') && !isUniversalTool(t.name) && !isDeleteTool(t.name)
+    && !lower(t.name).startsWith('rapia_') && !isUniversalTool(t.name) && !alwaysRefused(t.name)
     && !isBlockedTool(t.name, unblocked));
 }
 
@@ -72,7 +133,8 @@ export function validateCallParams(params) {
 export function refusalFor(name, unblocked = []) {
   if (isUniversalTool(name)) return { text: MSG.sapRefused, blocked: 'universal' };
   if (lower(name).startsWith('rapia_')) return { text: MSG.unknownRapia(name), blocked: 'unknown_rapia' };
-  if (isDeleteTool(name)) return { text: MSG.deleteRefused, blocked: 'delete' };
+  const always = alwaysRefused(name);
+  if (always) return always;
   if (isBlockedTool(name, unblocked)) return { text: MSG.blockedTool(name), blocked: 'no_transport_param' };
   return null;
 }
@@ -96,6 +158,9 @@ export function isSecondaryReadTool(name) {
  * @returns {{ text: string, blocked: string } | null}
  */
 export function secondaryRefusal(name) {
+  // The arbitrary-execution and transport-changing classes keep their own text here; delete keeps the secondary text.
+  if (isArbitraryExecTool(name)) return { text: MSG.arbitraryExec(name), blocked: 'arbitrary_exec' };
+  if (isTransportChangeTool(name)) return { text: MSG.transportChange, blocked: 'transport_change' };
   const n = lower(name);
   if (!isSecondaryReadTool(name) || isWriteTool(name) || isDeleteTool(name) || isUniversalTool(name) || n.startsWith('rapia_')
     || BLOCKED_TOOLS.some((b) => lower(b) === n)) {
@@ -110,20 +175,25 @@ export function findTool(tools, name) {
   return list.find((t) => t && t.name === name) || list.find((t) => t && typeof t.name === 'string' && lower(t.name) === lower(name));
 }
 
-/** A write tool whose schema (from the child's tools/list) has a transport property. */
+/** A tool outside the read allow-list whose schema (from the child's tools/list) has a transport property. */
 function takesTransport(tools, name) {
-  if (!isWriteTool(name)) return false;
+  if (isSecondaryReadTool(name)) return false;
   const props = findTool(tools, name)?.inputSchema?.properties;
   return isPlainObject(props) && Object.hasOwn(props, 'transport');
 }
 
 /**
- * The CTS rule: a write must never let vsp choose a transport. On a writable connection a write-named tool that
- * is not in the child's list fails closed (its schema is unknown, so the rule could not be checked).
+ * The CTS rule: a write must never let vsp choose a transport. Any tool outside the read allow-list whose schema
+ * has a transport property needs one, whatever its name. On a writable connection a write-named tool that is not
+ * in the child's list fails closed (its schema is unknown, so the rule could not be checked). On a read-only
+ * connection the relay itself refuses write tools (vsp's --read-only is the second layer).
  * @returns {{ args: object | undefined } | { text: string, blocked: string }}
  */
 export function applyTransportRule(name, args, { readOnly, tools }) {
-  if (readOnly) return { args };
+  if (readOnly) {
+    if (isWriteTool(name) || takesTransport(tools, name)) return { text: MSG.readOnlyWrite, blocked: 'read_only' };
+    return { args };
+  }
   if (isWriteTool(name) && !findTool(tools, name)) return { text: MSG.unknownWrite(name), blocked: 'unknown_tool' };
   if (!takesTransport(tools, name)) return { args };
   const transport = isPlainObject(args) ? args.transport : undefined;
