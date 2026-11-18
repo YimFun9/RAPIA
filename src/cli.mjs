@@ -23,7 +23,7 @@ export const USAGE = [
   '  rapia system list                              등록된 시스템 목록',
   '  rapia system add                               시스템 등록 또는 갱신(같은 이름이면 갱신)',
   '  rapia system set-password <이름|번호>           비밀번호 등록(가려진 입력)',
-  '  rapia system set-url <이름|번호> <https://...>  주소 변경(저장된 비번이 새 주소로 전송됨)',
+  '  rapia system set-url <이름|번호> <https://...>  주소 변경(같은 실행에서 비번 다시 입력)',
   '  rapia system readonly <이름|번호> on|off        읽기 전용 켜기/끄기',
   '  rapia system options <이름|번호> [-- <옵션...>]  vsp 추가 옵션 보기/저장(-- 뒤가 비면 비움)',
   '      쓸 수 있는 옵션: --allowed-packages <패키지>, --block-free-sql, --disallowed-ops <글자>',
@@ -54,7 +54,7 @@ export const USAGE = [
   '  rapia doctor                                    환경 점검',
 ].join('\n');
 
-const WARN_URL = '주소를 바꾸면 저장된 비번이 새 주소로 전송됩니다. 계속합니까? (yes 입력)';
+const WARN_URL = '주소를 바꾸면 비번을 다시 입력해 새 주소로 보내게 됩니다. 새 주소가 맞습니까? (yes 입력)';
 const WARN_UNBLOCK_TOOL = '이 도구는 CTS를 지정할 수 없는 쓰기 도구입니다. 정말 풉니까? (yes 입력)';
 const WARN_VSP_DOWNLOAD = 'vsp를 GitHub(oisee/vibing-steampunk)에서 내려받습니다. 계속합니까? (yes 입력)';
 const RECONNECT_NOTE = '이미 연결된 세션에는 다시 연결한 뒤에 적용됩니다.';

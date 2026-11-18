@@ -23,13 +23,27 @@ test('the README names only tools the relay defines', () => {
   for (const u of docs['README.md'].match(/(?<![a-z_])rapia_[a-z_]+/g) ?? []) assert.ok(defined.includes(u), u);
 });
 
+// I12: generic patterns only; the test itself must not name a real customer, host or system id.
+const REAL_LOOKING = [/my\d{5,}\.s4hana/i, /\.cloud\.sap\b/i, /\b[A-Z]{3}K9\d{5}\b/];
+
 test('the documents contain no customer host, system id or transport number', () => {
-  for (const [name, text] of Object.entries(docs)) {
-    for (const s of ['s4hana.cloud.sap']) assert.ok(!text.includes(s), `${name}: ${s}`);
-    assert.equal(/\b[A-Z]{3}K9\d{5}\b/.test(text), false, name);
+  const skills = Object.fromEntries(['connect', 'systems', 'doctor', 'cts'].map((n) => [`skills/${n}`, read(`skills/${n}/SKILL.md`)]));
+  for (const [name, text] of Object.entries({ ...docs, ...skills })) {
+    for (const re of REAL_LOOKING) assert.equal(re.test(text), false, `${name}: ${re}`);
   }
 });
 
 test('no Hanja and no emoji in the documents', () => {
   for (const [name, text] of Object.entries(docs)) assert.equal(/[一-鿿\u{1F300}-\u{1FAFF}]/u.test(text), false, name);
+});
+
+test('final review: the README states the limits, the protection table and the corrected behaviour (I13, I5, I9, M14)', () => {
+  const t = docs['README.md'];
+  for (const s of ['알려진 한계', '$TMP` 통로', '--read-only`와 `--disallowed-ops D`', '틀린 비밀번호의 실제 오류 문구', 'SAML 세션 만료의 실제 신호',
+    '`.env` 파일을 읽는지 확인하지 못했습니다', '공급망', 'DPAPI와 600 파일은', '데이터 파일을 고칠 수 있는 에이전트에게 남는 보호',
+    '부르는 즉시 내려받습니다', '응답 앞부분이 각각 2000자까지', '비번, 로그인 기록은 바꾸지 않습니다', 'rapia tools show-before-connect on|off',
+    '와일드카드', '터미널에서 직접 실행해야 합니다']) {
+    assert.ok(t.includes(s), s);
+  }
+  assert.equal(t.includes('내려받기 전에 동의를 묻습니다'), false);
 });

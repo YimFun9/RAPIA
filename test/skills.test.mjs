@@ -128,3 +128,13 @@ test('item 14: descriptions carry trigger words', () => {
     for (const w of words) assert.ok(desc(n).includes(w), `${n}: ${w}`);
   }
 });
+
+// --- Final review: I2, I5, M10, M14 in the skills ---
+
+test('final review: skills say terminal-only commands are refused outside a real terminal and show the new rules', () => {
+  has('systems', '실제 터미널이 아니면', 'rapia system options "<이름>" -- <옵션>', '--allowed-packages <패키지>', '--block-free-sql', '--disallowed-ops <글자>',
+    'rapia system export <파일>', 'rapia system import <파일>', '`sid`, `client`는 대화로 바꿀 수 없습니다', '항상 saml');
+  has('doctor', '실제 터미널이 아니면 거절');
+  has('cts', '아직 확인하지 못했습니다', '[RAPIA 경고]', 'CallRFC', 'Release로 시작', 'Remove, Drop, Undeploy, Purge');
+  has('connect', 'SAP가 로그인을 거부했습니다', '읽기 전용으로 등록돼 있습니다');
+});

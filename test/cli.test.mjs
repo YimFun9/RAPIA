@@ -81,7 +81,7 @@ test('system set-url asks for yes, shows both addresses and changes only the url
   const io = ttyIo(['yes', 'Pw-N', 'Pw-N']); // I1: the password is entered again
   assert.equal(await runCli(['system', 'set-url', '1', 'https://new.example.invalid/'], io), 0);
   assert.equal(findSystem('w').url, 'https://new.example.invalid'); assert.equal(findSystem('w').id, s.id);
-  assert.match(io.text(), /주소를 바꾸면 저장된 비번이 새 주소로 전송됩니다/);
+  assert.match(io.text(), /주소를 바꾸면 비번을 다시 입력해 새 주소로 보내게 됩니다/);
   assert.ok(io.text().includes('https://old.example.invalid') && io.text().includes('https://new.example.invalid'));
   const e = readEvents({}).find((x) => x.type === 'system_saved');
   assert.deepEqual(e.changed, ['url', 'password']);
