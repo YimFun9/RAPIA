@@ -35,7 +35,7 @@ function placeManaged(version = '2.62.1') {
 }
 
 /** Maps URLs to responses. opts: latest tag, checksum override, status overrides per substring. */
-function fakeFetch({ latest = 'v2.62.1', checksum, status = {}, noChecksumLine = false } = {}) {
+function fakeFetch({ latest = 'v2.62.1', checksum, status = {}, noChecksumLine = false, sums } = {}) {
   const log = [];
   const f = async (url, init) => {
     log.push({ url, init });
@@ -45,6 +45,7 @@ function fakeFetch({ latest = 'v2.62.1', checksum, status = {}, noChecksumLine =
     const tag = /download\/([^/]+)\//.exec(url)?.[1] ?? latest;
     const bin = binFor(tag.replace(/^v/, ''));
     if (url.endsWith('/checksums.txt')) {
+      if (sums) return res({ text: async () => sums(sha(bin), assetName()) });
       const line = noChecksumLine ? `${sha(bin)}  some-other-file` : `${checksum ?? sha(bin)}  ${assetName()}`;
       return res({ text: async () => `${sha(Buffer.from('x'))}  unrelated\n${line}\n` });
     }
@@ -119,9 +120,8 @@ test('installVsp verifies checksum and rejects a mismatch without leaving a file
   assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'vsp', 'state.json'), 'utf8')).version, '2.62.1');
 });
 
-test('installVsp: checksum compare is case-insensitive and tolerates a leading star', async () => {
-  const bin = binFor('2.62.1');
-  const f = fakeFetch({ checksum: sha(bin).toUpperCase() });
+test('installVsp: checksum compare is case-insensitive', async () => {
+  const f = fakeFetch({ checksum: sha(binFor('2.62.1')).toUpperCase() });
   assert.equal((await installVsp({ fetch: f, runVersion })).version, '2.62.1');
 });
 
@@ -202,4 +202,151 @@ test('updateVsp: no managed copy, already latest, bad checksum, unrunnable new b
 
 test('rollback without a kept version is a readable error', () => {
   assert.throws(() => rollbackVsp(), /보관된 이전 버전이 없습니다/);
+});
+
+const stateOf = () => JSON.parse(fs.readFileSync(path.join(dir, 'vsp', 'state.json'), 'utf8'));
+const stateRaw = () => fs.readFileSync(path.join(dir, 'vsp', 'state.json'), 'utf8');
+const content = (file) => fs.readFileSync(file, 'utf8');
+const prevPath = () => path.join(dir, 'vsp', process.platform === 'win32' ? 'vsp.prev.exe' : 'vsp.prev');
+const leftovers = () => fs.readdirSync(path.join(dir, 'vsp')).filter((n) => n.endsWith('.tmp'));
+/** Real fs with overrides, to inject failures. */
+const fsWith = (over) => ({ ...fs, ...over });
+const failStateWrite = fsWith({
+  writeFileSync(f, ...r) {
+    if (String(f).includes('state.json')) throw new Error('DISK-FULL');
+    return fs.writeFileSync(f, ...r);
+  },
+});
+const failDownloadRename = fsWith({
+  renameSync(a, b) {
+    if (String(a).includes('download.')) throw new Error('RENAME-FAIL');
+    return fs.renameSync(a, b);
+  },
+});
+async function installTwo() {
+  await installVsp({ fetch: fakeFetch({ latest: 'v2.61.0' }), runVersion });
+  await updateVsp({ fetch: fakeFetch({ latest: 'v2.62.0' }), runVersion });
+}
+
+test('two updates in a row replace vsp.prev; rollback returns to the middle version', async () => {
+  await installTwo();
+  assert.equal(content(prevPath()), 'FAKEBIN:2.61.0');
+  assert.deepEqual(await updateVsp({ fetch: fakeFetch({ latest: 'v2.63.0' }), runVersion }), { from: '2.62.0', to: '2.63.0' });
+  assert.equal(content(prevPath()), 'FAKEBIN:2.62.0');
+  assert.equal(stateOf().prevVersion, '2.62.0');
+  assert.deepEqual(rollbackVsp(), { from: '2.63.0', to: '2.62.0' });
+  assert.equal(content(managedVspPath()), 'FAKEBIN:2.62.0');
+  assert.equal(content(prevPath()), 'FAKEBIN:2.63.0');
+  assert.deepEqual(leftovers(), []);
+});
+
+test('rollback undoes completed steps when a later rename fails', async () => {
+  await installTwo();
+  const before = stateRaw();
+  let n = 0;
+  const bad = fsWith({ renameSync(a, b) { n += 1; if (n === 2) throw new Error('LOCKED-BY-AV'); return fs.renameSync(a, b); } });
+  assert.throws(() => rollbackVsp({ fs: bad }), (e) => e.message.includes('이전 버전으로 되돌리지 못했습니다: ') && e.message.includes('LOCKED-BY-AV'));
+  assert.equal(content(managedVspPath()), 'FAKEBIN:2.62.0');
+  assert.equal(content(prevPath()), 'FAKEBIN:2.61.0');
+  assert.equal(stateRaw(), before);
+  assert.deepEqual(leftovers(), []);
+});
+
+test('rollback with a failing state write restores the files', async () => {
+  await installTwo();
+  assert.throws(() => rollbackVsp({ fs: failStateWrite }), /DISK-FULL/);
+  assert.equal(content(managedVspPath()), 'FAKEBIN:2.62.0');
+  assert.equal(content(prevPath()), 'FAKEBIN:2.61.0');
+  assert.equal(stateOf().version, '2.62.0');
+  assert.deepEqual(leftovers(), []);
+});
+
+test('update with a failing rename into place changes nothing', async () => {
+  await installTwo();
+  const before = stateRaw();
+  await assert.rejects(
+    updateVsp({ fetch: fakeFetch({ latest: 'v2.63.0' }), runVersion, fs: failDownloadRename }),
+    (e) => e.message.includes('업데이트하지 못했습니다: ') && e.message.includes('RENAME-FAIL'),
+  );
+  assert.equal(content(managedVspPath()), 'FAKEBIN:2.62.0');
+  assert.equal(content(prevPath()), 'FAKEBIN:2.61.0');
+  assert.equal(stateRaw(), before);
+  assert.deepEqual(leftovers(), []);
+});
+
+test('update with a failing state write restores the previous arrangement', async () => {
+  await installTwo();
+  await assert.rejects(updateVsp({ fetch: fakeFetch({ latest: 'v2.63.0' }), runVersion, fs: failStateWrite }), /DISK-FULL/);
+  assert.equal(content(managedVspPath()), 'FAKEBIN:2.62.0');
+  assert.equal(content(prevPath()), 'FAKEBIN:2.61.0');
+  assert.equal(stateOf().version, '2.62.0');
+  assert.deepEqual(leftovers(), []);
+});
+
+test('update cleanup failure does not turn success into failure', async () => {
+  await installTwo();
+  const bad = fsWith({ rmSync(f, ...r) { if (String(f).endsWith('aside.tmp')) throw new Error('CLEANUP'); return fs.rmSync(f, ...r); } });
+  assert.deepEqual(await updateVsp({ fetch: fakeFetch({ latest: 'v2.63.0' }), runVersion, fs: bad }), { from: '2.62.0', to: '2.63.0' });
+  assert.equal(stateOf().version, '2.63.0');
+});
+
+test('install over an existing copy keeps it when the new binary is unusable or cannot be placed', async () => {
+  await installVsp({ fetch: fakeFetch({ latest: 'v2.61.0' }), runVersion });
+  const before = stateRaw();
+  const flaky = (file) => { if (fs.readFileSync(file, 'utf8').includes('2.62.0')) throw new Error('boom'); return runVersion(file); };
+  await assert.rejects(installVsp({ fetch: fakeFetch({ latest: 'v2.62.0' }), runVersion: flaky }), /설치하지 못했습니다: /);
+  assert.equal(content(managedVspPath()), 'FAKEBIN:2.61.0');
+  assert.equal(stateRaw(), before);
+  assert.deepEqual(leftovers(), []);
+  await assert.rejects(installVsp({ fetch: fakeFetch({ latest: 'v2.62.0' }), runVersion, fs: failDownloadRename }), /RENAME-FAIL/);
+  assert.equal(content(managedVspPath()), 'FAKEBIN:2.61.0');
+  assert.deepEqual(leftovers(), []);
+});
+
+test('checksum parser rejects near-miss names', async () => {
+  const makers = [(h, a) => `${h}  x${a}`, (h, a) => `${h}  ${a}.sig`, (h, a) => `${h}  dist/${a}`];
+  for (const mk of makers) {
+    await assert.rejects(installVsp({ fetch: fakeFetch({ sums: (h, a) => mk(h, a) + '\n' }), runVersion }), /체크섬/);
+    assert.equal(fs.existsSync(managedVspPath()), false);
+  }
+});
+
+test('checksum parser accepts a leading star and identical duplicates, rejects conflicting duplicates', async () => {
+  const star = fakeFetch({ sums: (h, a) => `${h.toUpperCase()} *${a}\n` });
+  assert.equal((await installVsp({ fetch: star, runVersion })).version, '2.62.1');
+  fs.rmSync(managedVspPath());
+  const dup = fakeFetch({ sums: (h, a) => `${h}  ${a}\n${h}  ${a}\n` });
+  assert.equal((await installVsp({ fetch: dup, runVersion })).version, '2.62.1');
+  fs.rmSync(managedVspPath());
+  const conflict = fakeFetch({ sums: (h, a) => `${h}  ${a}\n${'0'.repeat(64)}  ${a}\n` });
+  await assert.rejects(installVsp({ fetch: conflict, runVersion }), /체크섬/);
+  assert.equal(fs.existsSync(managedVspPath()), false);
+});
+
+test('a malformed release tag is a failure everywhere', async () => {
+  const bad = fakeFetch({ latest: 'v2.62.1/../evil' });
+  await assert.rejects(installVsp({ fetch: bad, runVersion }), /내려받기/);
+  assert.equal(bad.calls('download/'), 0);
+  await installVsp({ fetch: fakeFetch({ latest: 'v2.61.0' }), runVersion });
+  await assert.rejects(updateVsp({ fetch: fakeFetch({ latest: 'latest' }), runVersion }), /내려받기/);
+  assert.equal(await checkUpdate({ fetch: fakeFetch({ latest: '2.62.1?x' }), runVersion, now: () => 5, env: {} }), null);
+});
+
+test('updateVsp refuses a downgrade and changes nothing', async () => {
+  await installVsp({ fetch: fakeFetch({ latest: 'v2.63.0' }), runVersion });
+  const f = fakeFetch({ latest: 'v2.62.1' });
+  await assert.rejects(updateVsp({ fetch: f, runVersion }), /이미 최신 버전입니다\(v2\.63\.0\)\./);
+  assert.equal(f.calls('download/'), 0);
+  assert.equal(content(managedVspPath()), 'FAKEBIN:2.63.0');
+  assert.equal(fs.existsSync(prevPath()), false);
+});
+
+test('install and update remove leftovers of an interrupted run', async () => {
+  fs.mkdirSync(path.join(dir, 'vsp'), { recursive: true });
+  for (const n of ['download.123.abcd.tmp', 'aside.tmp', 'swap.tmp']) fs.writeFileSync(path.join(dir, 'vsp', n), 'x');
+  await installVsp({ fetch: fakeFetch({ latest: 'v2.61.0' }), runVersion });
+  assert.deepEqual(leftovers(), []);
+  fs.writeFileSync(path.join(dir, 'vsp', 'download.9.zz.tmp'), 'x');
+  await updateVsp({ fetch: fakeFetch({ latest: 'v2.62.0' }), runVersion });
+  assert.deepEqual(leftovers(), []);
 });
