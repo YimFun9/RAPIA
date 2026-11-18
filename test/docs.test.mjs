@@ -70,10 +70,10 @@ test('cts create: README and the cts skill describe the separate short login and
   assert.equal(t.includes('`rapia_cts_create`로 CTS를 만드는 동작과'), false);
 });
 
-test('cts target release: plugin.json and package.json carry the same version 0.2.3', () => {
+test('software component release: plugin.json and package.json carry the same version 0.2.4', () => {
   const pkg = JSON.parse(read('package.json'));
   const plugin = JSON.parse(read('.claude-plugin/plugin.json'));
-  assert.equal(pkg.version, '0.2.3'); assert.equal(plugin.version, pkg.version);
+  assert.equal(pkg.version, '0.2.4'); assert.equal(plugin.version, pkg.version);
 });
 
 test('cts target: README and the skills say the target is found from existing requests, asked otherwise, local only on request', () => {
@@ -102,4 +102,17 @@ test('cts owner: README and the skills describe the package lookup and sapUser',
     for (const s of ['`sapUser`', 'SAP 사용자 ID', '로그인에는 쓰지 않습니다', '스스로 찾아', '`rapia_system_save`']) assert.ok(text.includes(s), `${name}: ${s}`);
   }
   assert.ok(t.includes('SAP 사용자 ID (CTS 소유자, 모르면 비워 둠)'));
+});
+
+test('software component: README and the skills say RAPIA fills the remembered value, asks once when unknown, never invents it', () => {
+  const t = docs['README.md'];
+  const cts = read('skills/cts/SKILL.md');
+  const systems = read('skills/systems/SKILL.md');
+  for (const [name, text] of [['README.md', t], ['skills/cts', cts], ['skills/systems', systems]]) {
+    for (const s of ['소프트웨어 컴포넌트', '`softwareComponent`', '채워', '한 번만', '지어내지 않습니다']) assert.ok(text.includes(s), `${name}: ${s}`);
+  }
+  for (const [name, text] of [['README.md', t], ['skills/systems', systems]]) {
+    for (const s of ['`sapUser`', '`transportTarget`', '`softwareComponent`']) assert.ok(text.includes(s), `${name}: ${s}`);
+  }
+  assert.ok(t.includes('소프트웨어 컴포넌트 (패키지 생성용, 예: ZCUSTOM_DEVELOPMENT, 모르면 비워 둠)'));
 });

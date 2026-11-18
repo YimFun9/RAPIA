@@ -20,6 +20,7 @@ description: 시스템 등록, 비번 설정, 주소 변경, 읽기 전용 켜�
 - 새 시스템의 비번은 등록 뒤 터미널에서 설정합니다.
 - `sapUser`는 SAP 사용자 ID입니다. RAPIA가 만드는 CTS의 작업(task) 소유자로만 쓰고 로그인에는 쓰지 않습니다. SAML 로그인 아이디(이메일 주소)와 다른 값입니다(영문, 숫자, 밑줄 12자 이내). 보통은 RAPIA가 사용자의 기존 CTS에서 스스로 찾아 저장하므로 묻지 않습니다. `rapia_cts_create`가 "CTS 소유자로 쓸 SAP 사용자 ID를 알 수 없습니다"라고 답할 때만 사용자에게 SAP 사용자 ID(예: ADT의 Transport Organizer에 보이는 소유자)를 물어 `rapia_system_save`의 `sapUser`로 저장합니다. 지어내지 않습니다.
 - `transportTarget`은 CTS 대상(RAPIA가 만드는 CTS가 놓이는 이관 대상, 예: `/XXX_ATO/`, 30자 이내)입니다. `sapUser`처럼 보통은 RAPIA가 사용자의 기존 CTS에서 스스로 찾아 저장하므로 묻지 않습니다. `rapia_cts_create`가 "CTS 대상을 알 수 없습니다"라고 답할 때만 사용자에게 CTS 대상(ADT의 Transport Organizer에서 요청이 놓이는 폴더 이름)을 물어 `rapia_system_save`의 `transportTarget`으로 저장합니다. 빈 값을 넘기면 지웁니다. 지어내지 않습니다.
+- `softwareComponent`는 소프트웨어 컴포넌트(이관용 패키지를 만들 때 SAP가 요구하는 값, 예: `ZCUSTOM_DEVELOPMENT`, 영문, 숫자, 밑줄, 슬래시 30자 이내)입니다. `sapUser`, `transportTarget`과 같은 종류의 값입니다. 패키지를 만들 때 RAPIA가 기억한 값을 채워 보냅니다. `CreatePackage`가 "소프트웨어 컴포넌트를 모릅니다"라고 답할 때만 사용자에게 한 번만 물어(ADT에서 같은 상위 패키지 아래의 패키지를 열면 Transport Properties에 보입니다) `rapia_system_save`의 `softwareComponent`로 저장합니다. 빈 값을 넘기면 지웁니다. 지어내지 않습니다.
 
 ## 터미널에서만 하는 것
 
