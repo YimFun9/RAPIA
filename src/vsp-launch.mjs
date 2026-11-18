@@ -1,6 +1,6 @@
 // How the vsp child process is launched for a registered SAP system.
 import fs from 'node:fs';
-import { getSetting } from './store.mjs';
+import { callTimeoutSec } from './store.mjs';
 
 // Confirmed on the real system: --expect SID.client works with SAML and a wrong pin is refused before logon.
 export const EXPECT_ENABLED = true;
@@ -70,7 +70,7 @@ export function buildLaunch(system, opts) {
   if (system.sid && EXPECT_ENABLED) args.push('--expect', `${String(system.sid).toUpperCase()}.${system.client}`);
   if (system.language) args.push('--language', String(system.language).toUpperCase());
   if (KEEPALIVE) args.push('--keepalive', KEEPALIVE);
-  args.push('--call-timeout', String(getSetting('callTimeoutSec')));
+  args.push('--call-timeout', String(callTimeoutSec()));
   const { rest, value } = splitDisallowedOps(extra || []);
   args.push(OPT, value, ...rest);
 

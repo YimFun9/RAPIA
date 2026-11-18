@@ -21,7 +21,7 @@ export const OWN_TOOLS = [
   },
   {
     name: 'rapia_disconnect',
-    description: '현재 SAP 시스템 연결을 끊습니다.',
+    description: '현재 SAP 시스템 연결을 끊습니다. 보조 조회 연결도 끊습니다.',
     inputSchema: noInput,
   },
   {
@@ -71,6 +71,19 @@ export const OWN_TOOLS = [
         package: { type: 'string', description: '패키지 (선택)' },
       },
       required: ['description'],
+    },
+  },
+  {
+    name: 'rapia_read_other',
+    description: '현재 연결은 그대로 두고, 다른 등록 시스템(예: QA)에서 읽기 도구 하나를 읽기 전용 보조 연결로 부릅니다. 쓰기 도구는 부를 수 없습니다.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        system: { type: 'string', description: 'rapia_systems 목록의 번호 또는 시스템 이름 (현재 연결과 다른 시스템)' },
+        tool: { type: 'string', description: '부를 읽기 도구 이름 (예: GetSource)' },
+        arguments: { type: 'object', description: '그 도구에 넘길 인자' },
+      },
+      required: ['system', 'tool'],
     },
   },
 ];

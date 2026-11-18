@@ -499,8 +499,9 @@ test('if the failure counter cannot be written, the system is refused for the re
   };
   const h = await harness({ FAKE_VSP_MODE: 'probe-fail' }, { resolveVsp }); await h.init(); h.addSystem({ name: 's' }, 'pw');
   fs.mkdirSync(path.join(h.home, 'state'), { recursive: true }); corrupt = true;
-  assert.equal(text(await connect(h, 's')), BLOCK_MSG('s'));
+  const sessionBlock = '로그인 실패를 기록하지 못해 이번 세션에서는 이 시스템의 연결을 막았습니다. 원인을 해결한 뒤 새 세션에서 다시 연결하세요.';
+  assert.equal(text(await connect(h, 's')), sessionBlock);
   assert.ok(h.events().some((e) => e.type === 'relay_error'));
   fs.rmSync(dataPath('state', 'auth-fail.json')); corrupt = false;
-  assert.equal(text(await connect(h, 's')), BLOCK_MSG('s')); assert.equal(h.spawnCount, 1);
+  assert.equal(text(await connect(h, 's')), sessionBlock); assert.equal(h.spawnCount, 1);
 });

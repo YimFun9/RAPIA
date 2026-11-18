@@ -22,6 +22,11 @@ export const MSG = Object.freeze({
   ctsNoDescription: '새 CTS의 설명이 필요합니다. 사용자에게 설명을 받아 description으로 넘기세요.',
   ctsUnsupported: '이 vsp에는 CTS 생성 기능이 없습니다.',
   unknownWrite: (name) => `알 수 없는 쓰기 도구입니다: ${name}. 도구 목록을 다시 확인하세요.`,
+  authBlockedSession: '로그인 실패를 기록하지 못해 이번 세션에서는 이 시스템의 연결을 막았습니다. 원인을 해결한 뒤 새 세션에서 다시 연결하세요.',
+  unknownSystem: (ref) => `'${ref ?? ''}' 시스템을 찾을 수 없습니다. rapia_systems로 목록을 확인하세요.`,
+  secondaryWrite: '보조 조회로는 읽기 도구만 부를 수 있습니다.',
+  sameSystem: '이미 연결된 시스템입니다. 도구를 직접 부르세요.',
+  unknownTool: (name) => `알 수 없는 도구입니다: ${name}. 도구 목록을 확인하세요.`,
 });
 
 const lower = (s) => String(s).toLowerCase();
@@ -70,7 +75,22 @@ export function refusalFor(name, unblocked = []) {
   return null;
 }
 
-function findTool(tools, name) {
+/**
+ * What the read-only secondary connection may never call: write and delete tools, the universal SAP tool,
+ * rapia_ names and every default-blocked tool (the unblockedTools setting does not apply here).
+ * @returns {{ text: string, blocked: string } | null}
+ */
+export function secondaryRefusal(name) {
+  const n = lower(name);
+  if (isWriteTool(name) || isDeleteTool(name) || isUniversalTool(name) || n.startsWith('rapia_')
+    || BLOCKED_TOOLS.some((b) => lower(b) === n)) {
+    return { text: MSG.secondaryWrite, blocked: 'secondary_write' };
+  }
+  return null;
+}
+
+/** The child's tool with this name: exact match first, then ignoring case. */
+export function findTool(tools, name) {
   const list = Array.isArray(tools) ? tools : [];
   return list.find((t) => t && t.name === name) || list.find((t) => t && typeof t.name === 'string' && lower(t.name) === lower(name));
 }
@@ -115,18 +135,26 @@ export function targetLine(system) {
   return `[RAPIA] 대상 시스템: ${system.name} (${sidClient(system)})`;
 }
 
+export function secondaryLine(system) {
+  return `[RAPIA] 조회 시스템: ${system.name} (${sidClient(system)}) · 읽기 전용 보조 연결`;
+}
+
 /** Text of a result: its text items joined with newlines. */
 export function resultText(result) {
   return (result && Array.isArray(result.content) ? result.content : [])
     .filter((c) => c && typeof c.text === 'string').map((c) => c.text).join('\n');
 }
 
-/** Adds the hint line (errors only) and then the target system line (write calls only). Returns a new result. */
-export function decorateResult(result, { tool, system, write }) {
+/**
+ * Adds the hint line (errors only) and then the target system line (write calls only) or, on the secondary
+ * connection, the secondary line (always). Returns a new result.
+ */
+export function decorateResult(result, { tool, system, write, secondary = false }) {
   const extra = [];
   const hint = result && result.isError ? hintFor(tool, resultText(result)) : null;
   if (hint) extra.push({ type: 'text', text: `[RAPIA 안내] ${hint}` });
-  if (write) extra.push({ type: 'text', text: targetLine(system) });
+  if (secondary) extra.push({ type: 'text', text: secondaryLine(system) });
+  else if (write) extra.push({ type: 'text', text: targetLine(system) });
   if (!extra.length) return result;
   const content = result && Array.isArray(result.content) ? result.content : [];
   return { ...result, content: [...content, ...extra] };

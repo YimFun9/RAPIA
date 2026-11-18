@@ -1,18 +1,12 @@
 // One connection to a registered SAP system: a vsp child that passed the connect probe.
 import { getSecret } from './secrets.mjs';
-import { getSetting } from './store.mjs';
+import { callTimeoutSec } from './store.mjs';
 import { buildLaunch, PROBE } from './vsp-launch.mjs';
 import { resultText } from './guards.mjs';
 
-const LIST_TIMEOUT_MS = 30000;
-const DEFAULT_TIMEOUT_SEC = 600;
+export { callTimeoutSec };
 
-/** The callTimeoutSec setting as a positive number of seconds; anything else (or an unreadable file) is 600. */
-export function callTimeoutSec() {
-  let n;
-  try { n = getSetting('callTimeoutSec'); } catch { n = undefined; }
-  return typeof n === 'number' && Number.isFinite(n) && n > 0 ? n : DEFAULT_TIMEOUT_SEC;
-}
+const LIST_TIMEOUT_MS = 30000;
 
 async function listAllTools(child) {
   const tools = [];

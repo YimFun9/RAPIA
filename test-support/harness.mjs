@@ -46,6 +46,7 @@ export async function harness(childEnv = {}, opts = {}) {
     childEnv: { ...childEnv },
     notifications: [],
     spawnCount: 0,
+    spawnError: null, // when set, the next spawns reject with this error
     closed: false,
     unmatched: [], // responses without a waiting call (for example id null)
   };
@@ -66,6 +67,7 @@ export async function harness(childEnv = {}, opts = {}) {
 
   const spawnLaunch = (launch, childOpts) => {
     h.spawnCount++;
+    if (h.spawnError) return Promise.reject(h.spawnError); // a spawn that fails before any child output
     return startVspChild({
       command: process.execPath,
       args: [FAKE_VSP, ...launch.args],
@@ -109,6 +111,8 @@ export async function harness(childEnv = {}, opts = {}) {
     return system;
   };
   h.system = (name) => findSystem(name);
+  /** Runs the relay's periodic idle check once (with the injected clock) and waits for what it does. */
+  h.tick = () => relay.tick();
   h.rawLog = () => {
     const dir = path.join(home, 'logs');
     let files = [];

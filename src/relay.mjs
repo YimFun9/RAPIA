@@ -9,6 +9,7 @@ import { listSystems, upsertSystem, describeSystem, PROTECTED_FIELDS } from './s
 import { createLogger, readEvents, formatEvent, objectOf, isWriteTool } from './log.mjs';
 import { startVspChild, redactText } from './vsp-child.mjs';
 import { createConnectionManager, createLoginGuard } from './primary.mjs';
+import { createSecondary } from './secondary.mjs';
 import { OWN_TOOLS, OWN_NAMES, LOG_LIMIT_MAX } from './own-tools.mjs';
 import {
   MSG, refusalFor, applyTransportRule, validateCallParams, unblockedFrom, visibleChildTools,
@@ -36,7 +37,7 @@ function terminalCommand() {
  *   resolveVsp: () => Promise<{ path: string, version?: string } | { error: string }>,
  *   spawnLaunch?: typeof startVspChild, now?: () => number, switchWaitMs?: number,
  * }} deps
- * @returns {{ done: Promise<void> }}
+ * @returns {{ done: Promise<void>, tick: () => Promise<void> }} tick: runs the secondary idle check once
  */
 export function createRelay(deps) {
   const { input, output, resolveVsp, spawnLaunch = startVspChild, switchWaitMs = SWITCH_WAIT_MS } = deps;
@@ -98,17 +99,22 @@ export function createRelay(deps) {
   };
   const mgr = createConnectionManager({ ...managerDeps, notifyIfChanged, sendNotification: send });
 
-  function callFields(conn, tool, args) {
-    const fields = { system: conn ? conn.system.name : undefined, tool, object: objectOf(args, tool), write: isWriteTool(tool) };
+  function callFields(systemName, tool, args) {
+    const fields = { system: systemName, tool, object: objectOf(args, tool), write: isWriteTool(tool) };
     if (log.verbose) {
       try { fields.args = JSON.stringify(args ?? {}).slice(0, VERBOSE_ARGS_MAX); } catch { /* unserializable */ }
     }
     return fields;
   }
 
+  const sec = createSecondary({
+    manager: createConnectionManager({ ...managerDeps, secondary: true }),
+    primary: mgr, guard, log, now, isEnded: () => ended, callFields, toolResult,
+  });
+
   /** A call the relay answers itself without forwarding; logged once. */
   function refuse(conn, tool, args, refusal) {
-    log.event('tool_call', { ...callFields(conn, tool, args), ok: false, blocked: refusal.blocked });
+    log.event('tool_call', { ...callFields(conn ? conn.system.name : undefined, tool, args), ok: false, blocked: refusal.blocked });
     return toolResult(refusal.text, true);
   }
 
@@ -143,6 +149,8 @@ export function createRelay(deps) {
     } else {
       lines.push('현재 시스템: 연결 없음');
     }
+    const secondaryLine = sec.statusLine();
+    if (secondaryLine) lines.push(secondaryLine);
     lines.push(`vsp 버전: ${vspVersion}`);
     lines.push(`터미널 명령: ${terminalCommand()}`);
     return toolResult(lines.join('\n'));
@@ -211,11 +219,15 @@ export function createRelay(deps) {
     switch (name) {
       case 'rapia_systems': return systemsTool();
       case 'rapia_connect': return mgr.enqueue(() => mgr.connect(args.system));
-      case 'rapia_disconnect': return mgr.enqueue(mgr.disconnect);
+      case 'rapia_disconnect': {
+        const [r] = await Promise.all([mgr.enqueue(mgr.disconnect), sec.stop('user', { wait: true })]);
+        return r;
+      }
       case 'rapia_status': return statusTool();
       case 'rapia_system_save': return systemSaveTool(args);
       case 'rapia_log': return logTool(args);
       case 'rapia_cts_create': return ctsCreateTool(args);
+      case 'rapia_read_other': return sec.readOther(args);
       default: throw new Error(`unknown own tool ${name}`);
     }
   }
@@ -228,7 +240,7 @@ export function createRelay(deps) {
     const rule = applyTransportRule(tool, params.arguments, { readOnly: conn.readOnly, tools: conn.tools });
     if (rule.text) return refuse(conn, tool, params.arguments, rule);
     const forwarded = rule.args === params.arguments ? params : { ...params, arguments: rule.args };
-    return mgr.guardedCall(conn, { params: forwarded, fields: callFields(conn, tool, params.arguments), write: isWriteTool(tool) });
+    return mgr.guardedCall(conn, { params: forwarded, fields: callFields(conn.system.name, tool, params.arguments), write: isWriteTool(tool) });
   }
 
   /** params are validated: name is a non-empty string, arguments absent or a plain object. */
@@ -260,7 +272,8 @@ export function createRelay(deps) {
         return reply(msg.id, { tools });
       }
       case 'tools/call': {
-        const bad = validateCallParams(msg.params);
+        const bad = validateCallParams(msg.params)
+          || (msg.params.name === 'rapia_read_other' ? sec.validate(msg.params.arguments || {}) : null);
         if (bad) return replyError(msg.id, -32602, bad);
         return reply(msg.id, await onToolsCall(msg.params));
       }
@@ -296,7 +309,7 @@ export function createRelay(deps) {
     if (ended) return;
     ended = true;
     mgr.enqueue(async () => {
-      await mgr.stop('session_end');
+      await Promise.all([mgr.stop('session_end'), sec.stop('session_end')]);
       // Stopping the child settles pending vsp calls; let every answer go out before done.
       await Promise.allSettled([...inflight]);
       log.event('session_end', { rapiaVersion: RAPIA_VERSION });
@@ -306,7 +319,7 @@ export function createRelay(deps) {
   input.on('close', shutdown);
   input.on('error', shutdown);
 
-  return { done };
+  return { done, tick: sec.tick };
 }
 
 /** Temporary vsp lookup until the vsp manager exists: the file named by RAPIA_VSP_PATH. */

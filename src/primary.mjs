@@ -14,12 +14,14 @@ const NOT_LOGIN_FAILURE_RE = /identity pin refused|spawn\S* .*(ENOENT|EACCES|EPE
 
 /**
  * The text a start failure is classified on: the probe result when the probe failed, otherwise the last
- * non-empty stderr line (earlier debug lines must not turn a rejected logon into a network error).
+ * non-empty stderr line (earlier debug lines must not turn a rejected logon into a network error), and the error
+ * message when there is no stderr either (for example a spawn that failed before the child wrote anything).
  */
 export function failureText(e) {
   if (e && typeof e.probeText === 'string') return e.probeText;
   const lines = String((e && e.stderrTail) || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-  return lines.length ? lines[lines.length - 1] : '';
+  if (lines.length) return lines[lines.length - 1];
+  return e && typeof e.message === 'string' ? e.message : '';
 }
 
 /**
@@ -29,9 +31,9 @@ export function failureText(e) {
 export function createLoginGuard({ log, redact }) {
   const unrecorded = new Set(); // systems whose failure could not be recorded: refused for the rest of the session
 
-  /** The block text for a blocked system. */
+  /** The block text for a blocked system. The in-session block cannot be lifted with rapia system unblock. */
   function blockMessage(system) {
-    return MSG.authBlocked(system.name);
+    return unrecorded.has(system.id) ? MSG.authBlockedSession : MSG.authBlocked(system.name);
   }
 
   /** Block text when the system is blocked by login failures (and the auth_blocked event), else null. */
@@ -202,7 +204,7 @@ export function createConnectionManager(deps) {
     // Cheap checks first: when one fails, the current connection stays up.
     const keep = (textValue) => toolResult(current ? `${textValue}\n${MSG.keepConnection(current.system.name)}` : textValue, true);
     const system = findSystem(ref);
-    if (!system) return keep(`'${ref ?? ''}' 시스템을 찾을 수 없습니다. rapia_systems로 목록을 확인하세요.`);
+    if (!system) return keep(MSG.unknownSystem(ref));
     try {
       const blocked = guard.blockedText(system, extra);
       if (blocked) return keep(blocked);
@@ -303,7 +305,7 @@ export function createConnectionManager(deps) {
     let result = await attempt(conn, params, fields.tool);
     if (isExpired(result)) result = await afterExpired(conn, params, fields.tool, result);
     event('tool_call', { ...fields, ok: !(result && result.isError), ms: now() - started });
-    return decorateResult(redactAll(result), { tool: fields.tool, system: conn.system, write });
+    return decorateResult(redactAll(result), { tool: fields.tool, system: conn.system, write, secondary });
   }
 
   return {

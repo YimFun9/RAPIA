@@ -49,6 +49,26 @@ export function getSetting(key) {
   return Object.hasOwn(saved, key) ? saved[key] : DEFAULT_SETTINGS[key];
 }
 
+function positiveSetting(key) {
+  let n;
+  try { n = getSetting(key); } catch { n = undefined; }
+  return typeof n === 'number' && Number.isFinite(n) && n > 0 ? n : null;
+}
+
+/**
+ * The call timeout in whole seconds, 1..3600; anything that is not a positive number (or an unreadable file) is 600.
+ * Used for the relay's own timer and for vsp's --call-timeout, so both always agree.
+ */
+export function callTimeoutSec() {
+  const n = positiveSetting('callTimeoutSec');
+  return n === null ? DEFAULT_SETTINGS.callTimeoutSec : Math.min(3600, Math.max(1, Math.round(n)));
+}
+
+/** Minutes without use after which the secondary connection is stopped; anything but a positive number is 10. */
+export function secondaryIdleMin() {
+  return positiveSetting('secondaryIdleMin') ?? DEFAULT_SETTINGS.secondaryIdleMin;
+}
+
 export function setSetting(key, value) {
   const saved = readJson(settingsFile(), {});
   saved[key] = value;
