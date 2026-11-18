@@ -45,6 +45,7 @@ export const OWN_TOOLS = [
         user: { type: 'string', description: '로그인 아이디 (SAML이면 보통 이메일 주소)' },
         sapUser: { type: 'string', description: 'SAP 사용자 ID (CTS 작업 소유자, 영문/숫자/밑줄 12자 이내). 로그인 아이디와 다를 수 있으며 로그인에는 쓰지 않습니다' },
         transportTarget: { type: 'string', description: 'CTS 대상 (새 CTS가 놓이는 이관 대상, 예: /XXX_ATO/, 30자 이내). 빈 값이면 지웁니다' },
+        softwareComponent: { type: 'string', description: '소프트웨어 컴포넌트 (새 이관용 패키지에 넣는 값, 예: ZCUSTOM_DEVELOPMENT, 영문/숫자/밑줄/슬래시 30자 이내). 사용자에게 받은 값만 넣고 지어내지 마세요. 빈 값이면 지웁니다' },
       },
       required: ['name'],
     },

@@ -11,8 +11,11 @@ export const PROTECTED_FIELDS = ['url', 'readOnly', 'auth', 'cookieFile', 'extra
 /** Fields whose change by import is shown field by field and needs the user's yes. */
 export const IMPORT_CONFIRM_FIELDS = [...PROTECTED_FIELDS, 'user', 'env'];
 
-const STRING_FIELDS = ['customer', 'url', 'client', 'sid', 'language', 'user', 'cookieFile', 'sapUser', 'transportTarget'];
-const SYSTEM_KEYS = ['id', 'name', 'customer', 'env', 'url', 'client', 'sid', 'language', 'auth', 'user', 'sapUser', 'transportTarget', 'cookieFile', 'readOnly', 'extraArgs'];
+const STRING_FIELDS = ['customer', 'url', 'client', 'sid', 'language', 'user', 'cookieFile', 'sapUser', 'transportTarget', 'softwareComponent'];
+const SYSTEM_KEYS = [
+  'id', 'name', 'customer', 'env', 'url', 'client', 'sid', 'language', 'auth', 'user', 'sapUser', 'transportTarget',
+  'softwareComponent', 'cookieFile', 'readOnly', 'extraArgs',
+];
 
 /**
  * sapUser: the SAP user id that owns the tasks of transports RAPIA creates (vsp writes it as the task owner). It is
@@ -27,6 +30,13 @@ export const SAP_USER_ID_MESSAGE = 'SAP 사용자 ID는 비우거나 영문, 숫
  */
 export const TRANSPORT_TARGET_RE = /^[^\u0000-\u001f\u007f"'<>]{1,30}$/;
 export const TRANSPORT_TARGET_MESSAGE = 'CTS 대상은 비우거나 따옴표, 꺾쇠, 제어 문자 없이 30자 이내여야 합니다.';
+
+/**
+ * softwareComponent: the software component new transportable packages are created with. SAP does not take it from
+ * the parent package and vsp cannot read it, so it is remembered per system. Stored upper-case.
+ */
+export const SOFTWARE_COMPONENT_RE = /^[A-Za-z0-9_/]{1,30}$/;
+export const SOFTWARE_COMPONENT_MESSAGE = '소프트웨어 컴포넌트는 비우거나 영문, 숫자, 밑줄, 슬래시로 된 30자 이내여야 합니다.';
 const ENVS = ['dev', 'qa', 'prd'];
 const AUTHS = ['saml', 'basic', 'cookie'];
 
@@ -170,7 +180,7 @@ function normalizeField(key, value) {
   if (key === 'extraArgs') return Array.isArray(value) ? canonicalExtraArgs(value) : value;
   let text = String(value ?? '').trim();
   if (key === 'url') text = text.replace(/\/+$/, '');
-  if (key === 'sapUser') text = text.toUpperCase();
+  if (key === 'sapUser' || key === 'softwareComponent') text = text.toUpperCase();
   return text;
 }
 
@@ -213,6 +223,7 @@ function applyUpsert(systems, input, opts) {
       extraArgs: allowProtected && given.extraArgs !== undefined ? given.extraArgs : [],
       ...(given.sapUser ? { sapUser: given.sapUser } : {}),
       ...(given.transportTarget ? { transportTarget: given.transportTarget } : {}),
+      ...(given.softwareComponent ? { softwareComponent: given.softwareComponent } : {}),
     };
   } else {
     system = { ...systems[index] };
@@ -267,6 +278,10 @@ export function validateSystem(s) {
   if (s.transportTarget !== undefined && s.transportTarget !== ''
     && !(typeof s.transportTarget === 'string' && TRANSPORT_TARGET_RE.test(s.transportTarget))) {
     problems.push(TRANSPORT_TARGET_MESSAGE);
+  }
+  if (s.softwareComponent !== undefined && s.softwareComponent !== ''
+    && !(typeof s.softwareComponent === 'string' && SOFTWARE_COMPONENT_RE.test(s.softwareComponent))) {
+    problems.push(SOFTWARE_COMPONENT_MESSAGE);
   }
   if (typeof s.readOnly !== 'boolean') problems.push('읽기 전용은 true 또는 false여야 합니다');
   const args = s.extraArgs === undefined ? [] : s.extraArgs;

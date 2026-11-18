@@ -172,10 +172,13 @@ async function systemAdd(ctx) {
   const sapUser = (await field('SAP 사용자 ID (CTS 소유자, 모르면 비워 둠)', existing?.sapUser)).toUpperCase();
   // The transport target new transports are created for (stored as given). Empty keeps the current one.
   const transportTarget = await field('CTS 대상 (예: /XXX_ATO/, 모르면 비워 둠)', existing?.transportTarget);
+  // The software component new transportable packages get (stored upper-case). Empty keeps the current one.
+  const softwareComponent = (await field('소프트웨어 컴포넌트 (패키지 생성용, 예: ZCUSTOM_DEVELOPMENT, 모르면 비워 둠)', existing?.softwareComponent)).toUpperCase();
 
   // Validate before asking for the password, so a typo does not cost two password entries.
   const cand = {
     name, customer, env, url, client, sid, language, auth, user, cookieFile: cookieFile || 'pending', sapUser, transportTarget,
+    softwareComponent,
     readOnly: existing ? existing.readOnly || (existing.env === 'dev' && env !== 'dev') : env !== 'dev',
     extraArgs: existing ? existing.extraArgs : [],
   };
@@ -209,6 +212,7 @@ async function systemAdd(ctx) {
   if (auth === 'cookie') input.cookieFile = cookieFile || dataPath('cookies', 'pending.txt');
   if (sapUser) input.sapUser = sapUser;
   if (transportTarget) input.transportTarget = transportTarget;
+  if (softwareComponent) input.softwareComponent = softwareComponent;
   if (envLocked) input.readOnly = true;
   const r = upsertSystem(input, { allowProtected: true });
   let system = r.system;

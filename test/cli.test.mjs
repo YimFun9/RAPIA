@@ -36,7 +36,7 @@ const allLogs = () => {
 };
 
 test('system add stores the system and the password, and never echoes the password', async () => {
-  const io = ttyIo(['acme (dev)', 'acme', '', 'https://a.example.invalid', '080', 'abc', '', '', 'u@example.invalid', '', '', 'Pw-1!', 'Pw-1!']);
+  const io = ttyIo(['acme (dev)', 'acme', '', 'https://a.example.invalid', '080', 'abc', '', '', 'u@example.invalid', '', '', '', 'Pw-1!', 'Pw-1!']);
   assert.equal(await runCli(['system', 'add'], io), 0);
   const s = findSystem('acme (dev)');
   assert.equal(s.env, 'dev'); assert.equal(s.auth, 'saml'); assert.equal(s.language, 'KO'); assert.equal(getSecret(s.id), 'Pw-1!');
@@ -45,7 +45,7 @@ test('system add stores the system and the password, and never echoes the passwo
 });
 
 test('system add rejects mismatched passwords and stores nothing', async () => {
-  assert.equal(await runCli(['system', 'add'], ttyIo(['x', '', '', 'https://x.example.invalid', '100', '', '', '', 'u', '', '', 'a', 'b'])), 1);
+  assert.equal(await runCli(['system', 'add'], ttyIo(['x', '', '', 'https://x.example.invalid', '100', '', '', '', 'u', '', '', '', 'a', 'b'])), 1);
   assert.equal(findSystem('x'), null);
 });
 
@@ -57,9 +57,9 @@ test('system add with cookie auth creates the default cookie file and prints its
 });
 
 test('system add with an existing name updates it, empty answers keep values, empty passwords keep the password', async () => {
-  await runCli(['system', 'add'], ttyIo(['u1', 'cust', 'qa', 'https://u.example.invalid', '100', '', '', '', 'user1', '', '', 'Pw-A', 'Pw-A']));
+  await runCli(['system', 'add'], ttyIo(['u1', 'cust', 'qa', 'https://u.example.invalid', '100', '', '', '', 'user1', '', '', '', 'Pw-A', 'Pw-A']));
   const before = findSystem('u1');
-  const io = ttyIo(['u1', 'newcust', '', '', '', '', '', '', '', '', '', '', '']);
+  const io = ttyIo(['u1', 'newcust', '', '', '', '', '', '', '', '', '', '', '', '']);
   assert.equal(await runCli(['system', 'add'], io), 0);
   assert.match(io.text(), /갱신합니다/);
   const after = findSystem('u1');
@@ -357,7 +357,7 @@ const systemCount = () => JSON.parse(fs.readFileSync(dataPath('systems.json'), '
 
 test('system add with a numeric name is rejected, stores nothing and never reads it as a list number', async () => {
   seed('first'); seed('second');
-  const io = ttyIo(['2', '', '', 'https://x.example.invalid', '100', '', '', '', 'u', '', '', 'pw', 'pw']);
+  const io = ttyIo(['2', '', '', 'https://x.example.invalid', '100', '', '', '', 'u', '', '', '', 'pw', 'pw']);
   assert.equal(await runCli(['system', 'add'], io), 1);
   assert.match(io.text(), /이름을 숫자만으로 지을 수 없습니다/);
   assert.equal(io.text().includes('이미 있는 이름입니다'), false);
@@ -375,7 +375,7 @@ const CONFIRMS = [
   {
     name: 'system add changing the address',
     setup: () => { const s = seed('a'); setSecret(s.id, 'Pw-Old'); },
-    argv: ['system', 'add'], lines: ['a', '', '', NEWURL, '', '', '', '', '', '', ''], tail: ['Pw-N', 'Pw-N'], // I1: a new address needs the password again
+    argv: ['system', 'add'], lines: ['a', '', '', NEWURL, '', '', '', '', '', '', '', ''], tail: ['Pw-N', 'Pw-N'], // I1: a new address needs the password again
     unchanged: () => assert.equal(findSystemByName('a').url, 'https://old.example.invalid'),
     changed: () => assert.equal(findSystemByName('a').url, NEWURL),
   },
@@ -448,7 +448,7 @@ for (const c of CONFIRMS) {
 test('system add moving an existing system from dev to qa or prd turns read-only on and says so', async () => {
   for (const env of ['qa', 'prd']) {
     const s = seed('m-' + env, { env: 'dev', readOnly: false }); setSecret(s.id, 'Pw');
-    const io = ttyIo(['m-' + env, '', env, '', '', '', '', '', '', '', '', '', '']);
+    const io = ttyIo(['m-' + env, '', env, '', '', '', '', '', '', '', '', '', '', '']);
     assert.equal(await runCli(['system', 'add'], io), 0);
     assert.equal(findSystemByName('m-' + env).env, env); assert.equal(findSystemByName('m-' + env).readOnly, true);
     assert.ok(io.text().includes(`환경이 ${env}로 바뀌어 읽기 전용으로 설정했습니다. 쓰기를 허용하려면 rapia system readonly "m-${env}" off를 실행하세요.`));
@@ -468,7 +468,7 @@ test('updating a system rolls the registry back when the password cannot be stor
   const s = seed('rb', { customer: 'old' }); setSecret(s.id, 'Pw-Keep');
   fs.rmSync(dataPath('secrets'), { recursive: true, force: true });
   fs.writeFileSync(dataPath('secrets'), 'a file where the folder should be');
-  const io = ttyIo(['rb', 'changed', '', '', '', '', '', '', '', '', '', 'Pw-New', 'Pw-New']);
+  const io = ttyIo(['rb', 'changed', '', '', '', '', '', '', '', '', '', '', 'Pw-New', 'Pw-New']);
   assert.equal(await runCli(['system', 'add'], io), 1);
   assert.equal(findSystemByName('rb').customer, 'old');
 });
@@ -534,11 +534,11 @@ test('I1: set-url asks for the password again in the same run and binds it to th
 
 test('I1: system add that changes the address or the user needs a new password', async () => {
   const s = seed('a2'); setSecret(s.id, 'Pw-Old', { url: s.url, user: s.user });
-  const empty = ttyIo(['a2', '', '', '', '', '', '', '', 'other-user', '', '', '', '']);
+  const empty = ttyIo(['a2', '', '', '', '', '', '', '', 'other-user', '', '', '', '', '']);
   assert.equal(await runCli(['system', 'add'], empty), 1);
   assert.match(empty.text(), /주소나 아이디가 바뀌어 비번을 다시 입력해야 합니다/);
   assert.equal(findSystemByName('a2').user, 'u');
-  assert.equal(await runCli(['system', 'add'], ttyIo(['a2', '', '', '', '', '', '', '', 'other-user', '', '', 'Pw-N', 'Pw-N'])), 0);
+  assert.equal(await runCli(['system', 'add'], ttyIo(['a2', '', '', '', '', '', '', '', 'other-user', '', '', '', 'Pw-N', 'Pw-N'])), 0);
   assert.deepEqual(await recordOf(s.id), { password: 'Pw-N', url: s.url, user: 'other-user' });
 });
 
@@ -639,7 +639,7 @@ test('I8: system options accepts only the allow-listed options and names the all
 
 test('M9: suggested commands quote the system name', async () => {
   const s = seed('m 9', { env: 'dev', readOnly: false }); setSecret(s.id, 'Pw', { url: s.url, user: s.user });
-  const io = ttyIo(['m 9', '', 'qa', '', '', '', '', '', '', '', '', '', '']);
+  const io = ttyIo(['m 9', '', 'qa', '', '', '', '', '', '', '', '', '', '', '']);
   assert.equal(await runCli(['system', 'add'], io), 0);
   assert.ok(io.text().includes('rapia system readonly "m 9" off'));
 });
@@ -720,14 +720,14 @@ test('J: system import shows an env change of an existing system and needs a typ
 });
 
 test('cts owner: system add asks for the SAP user id after the login id and stores it upper-case; empty keeps it', async () => {
-  const io = ttyIo(['own', '', '', 'https://o.example.invalid', '100', '', '', '', 'u@example.invalid', 'cb0000000001', '', 'Pw-1', 'Pw-1']);
+  const io = ttyIo(['own', '', '', 'https://o.example.invalid', '100', '', '', '', 'u@example.invalid', 'cb0000000001', '', '', 'Pw-1', 'Pw-1']);
   assert.equal(await runCli(['system', 'add'], io), 0);
   assert.ok(io.text().includes('SAP 사용자 ID (CTS 소유자, 모르면 비워 둠): '));
   assert.ok(io.text().indexOf('아이디') < io.text().indexOf('SAP 사용자 ID'));
   assert.equal(findSystem('own').sapUser, 'CB0000000001'); assert.equal(findSystem('own').user, 'u@example.invalid');
-  assert.equal(await runCli(['system', 'add'], ttyIo(['own', '', '', '', '', '', '', '', '', '', '', '', ''])), 0);
+  assert.equal(await runCli(['system', 'add'], ttyIo(['own', '', '', '', '', '', '', '', '', '', '', '', '', ''])), 0);
   assert.equal(findSystem('own').sapUser, 'CB0000000001');
-  const none = ttyIo(['own2', '', '', 'https://o.example.invalid', '100', '', '', '', 'u@example.invalid', '', '', 'Pw-1', 'Pw-1']);
+  const none = ttyIo(['own2', '', '', 'https://o.example.invalid', '100', '', '', '', 'u@example.invalid', '', '', '', 'Pw-1', 'Pw-1']);
   assert.equal(await runCli(['system', 'add'], none), 0);
   assert.equal('sapUser' in findSystem('own2'), false);
   const bad = ttyIo(['own3', '', '', 'https://o.example.invalid', '100', '', '', '', 'u@example.invalid', 'u@example.invalid']);
@@ -742,14 +742,14 @@ test('cts owner: system add asks a cookie system for the SAP user id too', async
 });
 
 test('cts target: system add asks for the CTS target after the SAP user id, stores it as given; empty keeps it', async () => {
-  const io = ttyIo(['tg', '', '', 'https://t.example.invalid', '100', '', '', '', 'u@example.invalid', '', ' /XXX_ATO/ ', 'Pw-1', 'Pw-1']);
+  const io = ttyIo(['tg', '', '', 'https://t.example.invalid', '100', '', '', '', 'u@example.invalid', '', ' /XXX_ATO/ ', '', 'Pw-1', 'Pw-1']);
   assert.equal(await runCli(['system', 'add'], io), 0);
   assert.ok(io.text().includes('CTS 대상 (예: /XXX_ATO/, 모르면 비워 둠): '));
   assert.ok(io.text().indexOf('SAP 사용자 ID') < io.text().indexOf('CTS 대상'));
   assert.equal(findSystem('tg').transportTarget, '/XXX_ATO/');
-  assert.equal(await runCli(['system', 'add'], ttyIo(['tg', '', '', '', '', '', '', '', '', '', '', '', ''])), 0);
+  assert.equal(await runCli(['system', 'add'], ttyIo(['tg', '', '', '', '', '', '', '', '', '', '', '', '', ''])), 0);
   assert.equal(findSystem('tg').transportTarget, '/XXX_ATO/');
-  const none = ttyIo(['tg2', '', '', 'https://t.example.invalid', '100', '', '', '', 'u@example.invalid', '', '', 'Pw-1', 'Pw-1']);
+  const none = ttyIo(['tg2', '', '', 'https://t.example.invalid', '100', '', '', '', 'u@example.invalid', '', '', '', 'Pw-1', 'Pw-1']);
   assert.equal(await runCli(['system', 'add'], none), 0);
   assert.equal('transportTarget' in findSystem('tg2'), false);
   const bad = ttyIo(['tg3', '', '', 'https://t.example.invalid', '100', '', '', '', 'u@example.invalid', '', '<x>']);
@@ -758,4 +758,23 @@ test('cts target: system add asks for the CTS target after the SAP user id, stor
   const ck = ttyIo(['tgc', '', '', 'https://c.example.invalid', '100', '', '', 'cookie', '', '', '/YYY_ATO/']);
   assert.equal(await runCli(['system', 'add'], ck), 0);
   assert.equal(findSystem('tgc').transportTarget, '/YYY_ATO/');
+});
+
+test('software component: system add asks for it after the CTS target, stores it upper-case; empty keeps it', async () => {
+  const io = ttyIo(['sc', '', '', 'https://s.example.invalid', '100', '', '', '', 'u@example.invalid', '', '', ' zcustom_development ', 'Pw-1', 'Pw-1']);
+  assert.equal(await runCli(['system', 'add'], io), 0);
+  assert.ok(io.text().includes('소프트웨어 컴포넌트 (패키지 생성용, 예: ZCUSTOM_DEVELOPMENT, 모르면 비워 둠): '));
+  assert.ok(io.text().indexOf('CTS 대상') < io.text().indexOf('소프트웨어 컴포넌트'));
+  assert.equal(findSystem('sc').softwareComponent, 'ZCUSTOM_DEVELOPMENT');
+  assert.equal(await runCli(['system', 'add'], ttyIo(['sc', '', '', '', '', '', '', '', '', '', '', '', '', ''])), 0);
+  assert.equal(findSystem('sc').softwareComponent, 'ZCUSTOM_DEVELOPMENT');
+  const none = ttyIo(['sc2', '', '', 'https://s.example.invalid', '100', '', '', '', 'u@example.invalid', '', '', '', 'Pw-1', 'Pw-1']);
+  assert.equal(await runCli(['system', 'add'], none), 0);
+  assert.equal('softwareComponent' in findSystem('sc2'), false);
+  const bad = ttyIo(['sc3', '', '', 'https://s.example.invalid', '100', '', '', '', 'u@example.invalid', '', '', 'a-b']);
+  assert.equal(await runCli(['system', 'add'], bad), 1);
+  assert.match(bad.text(), /소프트웨어 컴포넌트는 비우거나/); assert.equal(findSystem('sc3'), null); assert.equal(bad.text().includes('비밀번호:'), false);
+  const ck = ttyIo(['scc', '', '', 'https://c.example.invalid', '100', '', '', 'cookie', '', '', '', 'home']);
+  assert.equal(await runCli(['system', 'add'], ck), 0);
+  assert.equal(findSystem('scc').softwareComponent, 'HOME');
 });

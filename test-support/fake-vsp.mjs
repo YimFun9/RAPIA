@@ -108,6 +108,25 @@ function handleList(args, send) {
   return send({ content: [{ type: 'text', text: JSON.stringify({ source: 'params', count: requests.length, requests }) }] });
 }
 
+// SAP's answer to a transportable package without a software component (it is not taken from the parent package).
+const NO_SOFTWARE_COMPONENT_TEXT = 'CreatePackage failed: ADT API error: status 400 at /sap/bc/adt/packages: '
+  + '소프트웨어 컴포넌트를 입력하십시오(입력 도움말 사용).';
+
+/**
+ * CreatePackage (any case): a package whose name does not start with $ needs a non-empty software_component, like
+ * the real system. FAKE_VSP_PACKAGE_MODE=error fails every creation with FAKE_VSP_PACKAGE_TEXT.
+ */
+function handlePackage(name, args, send) {
+  const a = args || {};
+  if (process.env.FAKE_VSP_PACKAGE_MODE === 'error') {
+    return send({ content: [{ type: 'text', text: process.env.FAKE_VSP_PACKAGE_TEXT || 'CreatePackage failed' }], isError: true });
+  }
+  const local = typeof a.name === 'string' && a.name.startsWith('$');
+  const sc = typeof a.software_component === 'string' ? a.software_component.trim() : '';
+  if (!local && !sc) return send({ content: [{ type: 'text', text: NO_SOFTWARE_COMPONENT_TEXT }], isError: true });
+  return send({ content: [{ type: 'text', text: `${name} ok ${JSON.stringify(a)}` }] });
+}
+
 function handleCall(msg) {
   callCount++;
   const { name, arguments: args } = msg.params || {};
@@ -117,6 +136,7 @@ function handleCall(msg) {
 
   if (isCreateTransport(name, args)) return handleCreate(args, send);
   if (name === 'ListTransports') return handleList(args, send);
+  if (typeof name === 'string' && name.toLowerCase() === 'createpackage' && callCount > 1) return handlePackage(name, args, send);
   if (mode === 'probe-fail' || callCount === 1) {
     // The relay's connect probe is always normal except in probe-fail mode; its answer can be held back.
     // FAKE_VSP_PROBE_TEXT replaces the HTML text of probe-fail (for example a 401 answer).

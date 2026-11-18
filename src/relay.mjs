@@ -8,7 +8,7 @@ import { dataPath } from './paths.mjs';
 import { readJson, getSetting, callTimeoutSec } from './store.mjs';
 import {
   listSystems, upsertSystem, describeSystem, PROTECTED_FIELDS, SYSTEMS_UNREADABLE, SAP_USER_ID_RE, TRANSPORT_TARGET_RE,
-  TRANSPORT_TARGET_MESSAGE,
+  TRANSPORT_TARGET_MESSAGE, SOFTWARE_COMPONENT_RE,
 } from './systems.mjs';
 import { createLogger, readEvents, formatEvent, objectOf } from './log.mjs';
 import { startVspChild, redactText } from './vsp-child.mjs';
@@ -22,7 +22,8 @@ import { OWN_TOOLS, OWN_NAMES, LOG_LIMIT_MAX } from './own-tools.mjs';
 import { vspFunctions, createVspTool, VSP_CHECK_MS } from './vsp-tool.mjs';
 import {
   MSG, refusalFor, applyTransportRule, validateCallParams, unblockedFrom, visibleChildTools,
-  universalToolName, redactDeep, sidClient, isWriteTool, decorateResult, resultText,
+  universalToolName, redactDeep, sidClient, isWriteTool, decorateResult, resultText, needsSoftwareComponent,
+  givenSoftwareComponent,
 } from './guards.mjs';
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
@@ -190,6 +191,7 @@ export function createRelay(deps) {
       const record = freshRecord(s);
       if (record.sapUser) lines.push(`SAP 사용자 ID: ${record.sapUser}`);
       if (record.transportTarget) lines.push(`CTS 대상: ${record.transportTarget}`);
+      if (record.softwareComponent) lines.push(`소프트웨어 컴포넌트: ${record.softwareComponent}`);
     } else {
       lines.push('현재 시스템: 연결 없음');
     }
@@ -203,7 +205,7 @@ export function createRelay(deps) {
   function systemSaveTool(args) {
     const input = {};
     // auth is never taken from the conversation: a system created here is always saml.
-    for (const k of ['name', 'customer', 'env', 'url', 'client', 'sid', 'language', 'user', 'sapUser', 'transportTarget', ...PROTECTED_FIELDS]) {
+    for (const k of ['name', 'customer', 'env', 'url', 'client', 'sid', 'language', 'user', 'sapUser', 'transportTarget', 'softwareComponent', ...PROTECTED_FIELDS]) {
       if (k !== 'auth' && args[k] !== undefined) input[k] = args[k];
     }
     const authGiven = Object.hasOwn(args, 'auth');
@@ -377,7 +379,40 @@ export function createRelay(deps) {
     const rule = applyTransportRule(tool, params.arguments, { readOnly: conn.readOnly, tools: conn.tools });
     if (rule.text) return refuse(conn, tool, params.arguments, rule);
     const forwarded = rule.args === params.arguments ? params : { ...params, arguments: rule.args };
-    return mgr.guardedCall(conn, { params: forwarded, fields: callFields(conn.system.name, tool, params.arguments), write: isWriteTool(tool), tmp: rule.tmp === true });
+    const fields = callFields(conn.system.name, tool, params.arguments);
+    const call = { fields, write: isWriteTool(tool), tmp: rule.tmp === true };
+    if (needsSoftwareComponent(tool, forwarded.arguments)) return createPackageCall(conn, forwarded, call);
+    return mgr.guardedCall(conn, { params: forwarded, ...call });
+  }
+
+  /**
+   * CreatePackage for a transportable package, after every other rule passed. SAP needs a software component and
+   * does not take it from the parent package; vsp cannot read it, so the system record remembers it.
+   * Given in the call: forwarded unchanged, and learned on success when the record has none.
+   * Not given, remembered: filled in, and the answer says so. Not given, not remembered: refused, nothing forwarded.
+   */
+  async function createPackageCall(conn, params, call) {
+    const record = freshRecord(conn.system);
+    const given = givenSoftwareComponent(params.arguments);
+    if (given) {
+      const result = await mgr.guardedCall(conn, { params, ...call });
+      if (!(result && result.isError) && !record.softwareComponent && record !== conn.system) {
+        let saved = false;
+        try {
+          upsertSystem({ name: record.name, softwareComponent: given });
+          saved = true;
+        } catch { /* not a valid value: nothing is remembered */ }
+        log.event('software_component_saved', { system: conn.system.name, saved });
+      }
+      return result;
+    }
+    const remembered = typeof record.softwareComponent === 'string' && SOFTWARE_COMPONENT_RE.test(record.softwareComponent)
+      ? record.softwareComponent : '';
+    if (!remembered) return refuse(conn, params.name, params.arguments, { text: MSG.softwareComponentUnknown, blocked: 'software_component' });
+    const filled = { ...params, arguments: { ...params.arguments, software_component: remembered } };
+    const result = await mgr.guardedCall(conn, { params: filled, ...call });
+    const content = result && Array.isArray(result.content) ? result.content : [];
+    return { ...result, content: [...content, { type: 'text', text: MSG.softwareComponentFilled(remembered) }] };
   }
 
   /** params are validated: name is a non-empty string, arguments absent or a plain object. */

@@ -82,7 +82,25 @@ export const MSG = Object.freeze({
   transportChange: 'CTS를 바꾸는 도구는 RAPIA에서 막혀 있습니다. CTS 릴리즈와 정리는 사용자가 직접 합니다.',
   readOnlyWrite: '이 시스템은 읽기 전용으로 등록돼 있습니다. 쓰기는 개발 시스템에서 하세요.',
   authRejected: 'SAP가 로그인을 거부했습니다. 비번이 바뀌었는지 확인하세요.',
+  softwareComponentUnknown: '소프트웨어 컴포넌트를 모릅니다. 사용자에게 한 번만 물어(ADT에서 같은 상위 패키지 아래의 패키지를 열면 Transport Properties에 보입니다) rapia_system_save의 softwareComponent로 저장한 뒤 다시 시도하세요. 값을 지어내지 마세요.',
+  softwareComponentFilled: (value) => `[RAPIA] 소프트웨어 컴포넌트 ${value}을(를) 채워서 보냈습니다.`,
 });
+
+/**
+ * A CreatePackage call (any case) for a transportable package: its name does not start with $ (a missing name
+ * counts as transportable, the safe side). SAP needs a software component for it and does not take the parent's.
+ */
+export function needsSoftwareComponent(name, args) {
+  if (typeof name !== 'string' || name.toLowerCase() !== 'createpackage') return false;
+  const pkg = isPlainObject(args) && typeof args.name === 'string' ? args.name.trim() : '';
+  return !pkg.startsWith('$');
+}
+
+/** The software_component a call gives: a non-empty string (trimmed), else ''. */
+export function givenSoftwareComponent(args) {
+  const v = isPlainObject(args) ? args.software_component : undefined;
+  return typeof v === 'string' ? v.trim() : '';
+}
 
 const lower = (s) => String(s).toLowerCase();
 const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);

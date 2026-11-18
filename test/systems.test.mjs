@@ -224,3 +224,30 @@ test('cts target: export and import carry transportTarget', () => {
   importSystems(JSON.parse(JSON.stringify(data)));
   assert.equal(findSystem('o').transportTarget, '/XXX_ATO/');
 });
+
+const SC_MESSAGE = '소프트웨어 컴포넌트는 비우거나 영문, 숫자, 밑줄, 슬래시로 된 30자 이내여야 합니다.';
+test('software component: softwareComponent is optional, stored upper-case, not protected and validated in shape', () => {
+  const a = upsertSystem(sysBase).system;
+  assert.equal('softwareComponent' in a, false); assert.deepEqual(validateSystem(a), []);
+  const b = upsertSystem({ name: 'o', softwareComponent: ' zcustom_development ' });
+  assert.deepEqual(b.changed, ['softwareComponent']); assert.equal(b.system.softwareComponent, 'ZCUSTOM_DEVELOPMENT');
+  assert.equal(findSystem('o').softwareComponent, 'ZCUSTOM_DEVELOPMENT');
+  assert.equal(PROTECTED_FIELDS.includes('softwareComponent'), false);
+  assert.equal(upsertSystem({ ...sysBase, name: 'o2', softwareComponent: '/abc/sc_1' }).system.softwareComponent, '/ABC/SC_1');
+  for (const bad of ['x'.repeat(31), 'a b', 'a-b', 'a.b', 'a"b', 'a\nb', 5]) {
+    assert.ok(validateSystem({ ...a, softwareComponent: bad }).includes(SC_MESSAGE), JSON.stringify(bad));
+  }
+  assert.throws(() => upsertSystem({ name: 'o', softwareComponent: 'not valid!' }), /소프트웨어 컴포넌트는/);
+  assert.equal(findSystem('o').softwareComponent, 'ZCUSTOM_DEVELOPMENT');
+  for (const ok of ['', 'A', 'x'.repeat(30), 'HOME', '/ABC/X_1']) assert.deepEqual(validateSystem({ ...a, softwareComponent: ok }), [], ok);
+  // An empty value clears it.
+  assert.equal(upsertSystem({ name: 'o', softwareComponent: '' }).system.softwareComponent, '');
+});
+test('software component: export and import carry softwareComponent', () => {
+  upsertSystem({ ...sysBase, softwareComponent: 'ZCUSTOM_DEVELOPMENT' });
+  const data = exportSystems();
+  assert.equal(data.systems[0].softwareComponent, 'ZCUSTOM_DEVELOPMENT');
+  fs.rmSync(dataPath('systems.json'));
+  importSystems(JSON.parse(JSON.stringify(data)));
+  assert.equal(findSystem('o').softwareComponent, 'ZCUSTOM_DEVELOPMENT');
+});
