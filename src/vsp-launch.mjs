@@ -48,12 +48,16 @@ function splitDisallowedOps(extraArgs) {
 
 /**
  * @param {object} system registered system (read only)
- * @param {{ vspPath: string, secret: string | null, baseEnv?: object, forceReadOnly?: boolean }} opts
+ * @param {{ vspPath: string, secret: string | null, baseEnv?: object, forceReadOnly?: boolean, transportsForCreate?: boolean }} opts
+ *   transportsForCreate: the launch of the short-lived child of rapia_cts_create (src/cts-create.mjs is its only
+ *   caller): adds --enable-transports and leaves SAP_ENABLE_TRANSPORTS unset. Writable systems only. Every other
+ *   launch (main and secondary connections) never has the flag and sets SAP_ENABLE_TRANSPORTS=false.
  * @returns {{ command: string, args: string[], env: object }}
  */
 export function buildLaunch(system, opts) {
-  const { vspPath, secret, baseEnv = process.env, forceReadOnly = false } = opts;
+  const { vspPath, secret, baseEnv = process.env, forceReadOnly = false, transportsForCreate = false } = opts;
   const readOnly = system.readOnly !== false || forceReadOnly; // writable only when the record says exactly false
+  if (transportsForCreate && readOnly) throw new Error('읽기 전용 시스템에서는 CTS를 만들 수 없습니다');
 
   if (!['saml', 'basic', 'cookie'].includes(system.auth)) throw new Error('인증 방식이 올바르지 않습니다');
   const extra = system.extraArgs;
@@ -79,6 +83,7 @@ export function buildLaunch(system, opts) {
   if (system.language) args.push('--language', String(system.language).toUpperCase());
   if (KEEPALIVE) args.push('--keepalive', KEEPALIVE);
   args.push('--call-timeout', String(callTimeoutSec()));
+  if (transportsForCreate) args.push('--enable-transports');
   // Passed in canonical spelling whatever the record says (vsp may not accept --BLOCK_FREE_SQL).
   const { rest, value } = splitDisallowedOps(canonicalExtraArgs(extra || []));
   args.push(OPT, value, ...rest);
@@ -86,7 +91,7 @@ export function buildLaunch(system, opts) {
   const env = vspEnv(baseEnv);
   // Set explicitly: an environment variable wins over a .env file vsp might read from its working folder.
   env.SAP_INSECURE = 'false';
-  env.SAP_ENABLE_TRANSPORTS = 'false';
+  if (!transportsForCreate) env.SAP_ENABLE_TRANSPORTS = 'false';
   env.SAP_URL = system.url;
   env.SAP_CLIENT = system.client;
   if (system.auth === 'saml') {

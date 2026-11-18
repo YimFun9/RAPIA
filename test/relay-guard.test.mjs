@@ -242,51 +242,7 @@ test('write tools without a transport parameter are blocked and hidden until unb
   assert.equal((await callTool(h, 'SetTextElements')).result.isError, true);
 });
 
-// --- E: rapia_cts_create ---
-
-const SAP_ENV = { FAKE_VSP_TOOLS: 'SearchObject,GetSource,EditSource,SAP' };
-
-test('rapia_cts_create calls the hidden SAP tool with create_transport only, and is logged as a write', async () => {
-  const h = await harness(SAP_ENV); await h.init(); h.addSystem({ name: 's', sid: 'abc' }, 'pw');
-  await connect(h, 's');
-  const r = await callTool(h, 'rapia_cts_create', { description: '  New feature X  ', package: 'ZPKG' });
-  assert.equal(r.result.isError, undefined);
-  const echoed = r.result.content[0].text;
-  assert.ok(echoed.startsWith('SAP ok '));
-  assert.deepEqual(JSON.parse(echoed.slice('SAP ok '.length)), { action: 'system', params: { type: 'create_transport', description: 'New feature X', package: 'ZPKG' } });
-  assert.equal(r.result.content.at(-1).text, '[RAPIA] 대상 시스템: s (ABC/100)');
-  const r2 = await callTool(h, 'rapia_cts_create', { description: 'Y' });
-  assert.deepEqual(JSON.parse(r2.result.content[0].text.slice('SAP ok '.length)), { action: 'system', params: { type: 'create_transport', description: 'Y' } });
-  const e = toolCalls(h);
-  assert.equal(e.length, 2); assert.equal(e[0].tool, 'rapia_cts_create'); assert.equal(e[0].write, true); assert.equal(e[0].object, 'New feature X'); assert.equal(e[0].ok, true);
-  assert.equal((await callTool(h, 'SAP', { action: 'system' })).result.isError, true);
-});
-
-test('rapia_cts_create refuses: not connected, read-only, missing description, vsp without SAP', async () => {
-  const h = await harness(SAP_ENV); await h.init(); h.addSystem({ name: 's' }, 'pw'); h.addSystem({ name: 'p', env: 'prd' }, 'pw');
-  assert.equal(text(await callTool(h, 'rapia_cts_create', { description: 'x' })), '연결된 시스템이 없습니다. 먼저 rapia_connect로 연결하세요.');
-  await connect(h, 'p');
-  assert.equal(text(await callTool(h, 'rapia_cts_create', { description: 'x' })), '이 시스템은 읽기 전용이라 CTS를 만들 수 없습니다.');
-  await connect(h, 's');
-  for (const args of [{}, { description: '   ' }, { description: 5 }]) {
-    const r = await callTool(h, 'rapia_cts_create', args);
-    assert.equal(r.result.isError, true); assert.equal(text(r), '새 CTS의 설명이 필요합니다. 사용자에게 설명을 받아 description으로 넘기세요.');
-  }
-  h.childEnv.FAKE_VSP_TOOLS = 'SearchObject,GetSource';
-  await connect(h, 's');
-  assert.equal(text(await callTool(h, 'rapia_cts_create', { description: 'x' })), '이 vsp에는 CTS 생성 기능이 없습니다.');
-  const e = toolCalls(h);
-  assert.deepEqual(e.map((x) => x.blocked), ['not_connected', 'read_only', 'no_description', 'no_description', 'no_description', 'no_cts_tool']);
-  assert.ok(e.every((x) => x.tool === 'rapia_cts_create' && x.write === true && x.ok === false));
-  assert.equal(e[0].system, undefined); assert.equal(e[1].system, 'p'); assert.equal(e[5].system, 's');
-});
-
-test('rapia_cts_create shows the disabled-transports hint when vsp refuses', async () => {
-  const h = await harness({ ...SAP_ENV, FAKE_VSP_MODE: 'error', FAKE_VSP_ERROR_TEXT: 'transport management requires --enable-transports' }); await h.init(); h.addSystem({ name: 's' }, 'pw');
-  await connect(h, 's');
-  const c = (await callTool(h, 'rapia_cts_create', { description: 'x' })).result.content;
-  assert.equal(c.at(-2).text, '[RAPIA 안내] CTS 생성이 vsp 설정에서 꺼져 있습니다. 사용자에게 알리세요.'); assert.match(c.at(-1).text, /^\[RAPIA\] 대상 시스템: s/);
-});
+// --- E: rapia_cts_create is tested in relay-cts.test.mjs ---
 
 // --- m1: switch and disconnect wait for calls in flight ---
 

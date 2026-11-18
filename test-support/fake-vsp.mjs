@@ -5,10 +5,29 @@ import { createLineReader, writeMessage } from '../src/jsonrpc.mjs';
 const mode = process.env.FAKE_VSP_MODE || '';
 const HTML_TEXT = 'search failed: expected element type <objectReferences> but have <html>';
 
+// Real vsp v2.62.x ties creating, releasing and deleting transports to this one flag.
+const transportsEnabled = process.argv.includes('--enable-transports');
+const CREATE_REFUSED_TEXT = "transport write operation 'CreateTransport' requires --enable-transports flag (--allow-transportable-edits only enables read operations)";
+// The made-up request number a successful creation returns (tests repeat it; this file is never imported).
+const FAKE_TRANSPORT_NO = 'TSTK900042';
+
 if (process.env.FAKE_VSP_LOG) {
   const env = {};
   for (const [k, v] of Object.entries(process.env)) if (/^(SAP_|VSP_)/i.test(k)) env[k] = v;
-  fs.appendFileSync(process.env.FAKE_VSP_LOG, JSON.stringify({ argv: process.argv.slice(2), env }) + '\n');
+  fs.appendFileSync(process.env.FAKE_VSP_LOG, JSON.stringify({ pid: process.pid, argv: process.argv.slice(2), env }) + '\n');
+}
+
+// FAKE_VSP_LIFE: one line when the process starts and one when it exits normally (a killed process writes none).
+if (process.env.FAKE_VSP_LIFE) {
+  const life = (ev) => fs.appendFileSync(process.env.FAKE_VSP_LIFE, JSON.stringify({ pid: process.pid, ev, t: Date.now(), transportsEnabled }) + '\n');
+  life('start');
+  process.on('exit', () => life('exit'));
+}
+
+// FAKE_VSP_CREATE_START=exit: a child started with --enable-transports ends at start with FAKE_VSP_CREATE_STDERR.
+if (transportsEnabled && process.env.FAKE_VSP_CREATE_START === 'exit') {
+  process.stderr.write(process.env.FAKE_VSP_CREATE_STDERR || '');
+  process.exit(1);
 }
 
 if (mode === 'exit-at-start') {
@@ -27,13 +46,45 @@ let closing = false;
 
 const htmlResult = () => ({ content: [{ type: 'text', text: HTML_TEXT }], isError: true });
 
+const isCreateTransport = (name, args) => typeof name === 'string' && name.toLowerCase() === 'sap'
+  && args && args.action === 'system' && args.params && args.params.type === 'create_transport';
+
+/**
+ * The universal tool's create_transport. Refused like the real vsp unless started with --enable-transports.
+ * FAKE_VSP_CREATE_MODE: '' (success), 'login-rejected', 'error' (FAKE_VSP_CREATE_TEXT), 'hang', 'exit' (with
+ * FAKE_VSP_CREATE_STDERR). FAKE_VSP_CREATE_DELAY_MS holds the answer back.
+ */
+function handleCreate(args, send) {
+  if (!transportsEnabled) return send({ content: [{ type: 'text', text: CREATE_REFUSED_TEXT }], isError: true });
+  const createMode = process.env.FAKE_VSP_CREATE_MODE || '';
+  if (createMode === 'hang') return undefined;
+  if (createMode === 'exit') {
+    process.stderr.write(process.env.FAKE_VSP_CREATE_STDERR || '');
+    return process.exit(1);
+  }
+  const result = createMode === 'login-rejected'
+    ? { content: [{ type: 'text', text: 'create transport failed: 401 Unauthorized' }], isError: true }
+    : createMode === 'error'
+      ? { content: [{ type: 'text', text: process.env.FAKE_VSP_CREATE_TEXT || 'create transport failed' }], isError: true }
+      : { content: [{ type: 'text', text: `Transport request ${FAKE_TRANSPORT_NO} created ${JSON.stringify(args.params)}` }] };
+  const delay = Number(process.env.FAKE_VSP_CREATE_DELAY_MS) || 0;
+  if (!delay) return send(result);
+  held++;
+  return setTimeout(() => {
+    send(result);
+    held--;
+    if (closing && held === 0) process.exit(0);
+  }, delay);
+}
+
 function handleCall(msg) {
   callCount++;
   const { name, arguments: args } = msg.params || {};
   const ok = () => ({ content: [{ type: 'text', text: `${name} ok ${JSON.stringify(args)}` }] });
-  if (process.env.FAKE_VSP_CALLS) fs.appendFileSync(process.env.FAKE_VSP_CALLS, JSON.stringify({ name, args }) + '\n');
+  if (process.env.FAKE_VSP_CALLS) fs.appendFileSync(process.env.FAKE_VSP_CALLS, JSON.stringify({ name, args, pid: process.pid }) + '\n');
   const send = (result) => writeMessage(process.stdout, { jsonrpc: '2.0', id: msg.id, result });
 
+  if (isCreateTransport(name, args)) return handleCreate(args, send);
   if (mode === 'probe-fail' || callCount === 1) {
     // The relay's connect probe is always normal except in probe-fail mode; its answer can be held back.
     // FAKE_VSP_PROBE_TEXT replaces the HTML text of probe-fail (for example a 401 answer).

@@ -11,11 +11,12 @@ import { createLogger, readEvents, formatEvent, objectOf } from './log.mjs';
 import { startVspChild, redactText } from './vsp-child.mjs';
 import { createConnectionManager, createLoginGuard, VERBOSE_MAX } from './primary.mjs';
 import { createSecondary } from './secondary.mjs';
+import { createCtsCreator, CTS_TOOL } from './cts-create.mjs';
 import { OWN_TOOLS, OWN_NAMES, LOG_LIMIT_MAX } from './own-tools.mjs';
 import { vspFunctions, createVspTool, VSP_CHECK_MS } from './vsp-tool.mjs';
 import {
   MSG, refusalFor, applyTransportRule, validateCallParams, unblockedFrom, visibleChildTools,
-  universalToolName, redactDeep, sidClient, isWriteTool,
+  universalToolName, redactDeep, sidClient, isWriteTool, decorateResult,
 } from './guards.mjs';
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
@@ -118,6 +119,8 @@ export function createRelay(deps) {
     manager: createConnectionManager({ ...managerDeps, secondary: true }),
     primary: mgr, guard, log, now, isEnded: () => ended, callFields, toolResult, switchWaitMs,
   });
+
+  const cts = createCtsCreator({ log, env, resolveVsp, spawnLaunch, secrets, redact, guard, isEnded: () => ended });
 
   const vspTool = createVspTool({
     fns: vspFns, env, log, checkMs: deps.vspCheckMs ?? VSP_CHECK_MS, primary: mgr, secondary: sec, notifyIfChanged,
@@ -223,12 +226,15 @@ export function createRelay(deps) {
     return toolResult(events.length ? events.map(formatEvent).join('\n') : '해당하는 로그가 없습니다.');
   }
 
-  /** The only path to the child's hidden SAP tool: create a transport request, nothing else. */
+  /**
+   * The only path to vsp's hidden SAP tool: create a transport request, nothing else. The call goes to a short-lived
+   * child started for it alone (src/cts-create.mjs), never to the main connection's child.
+   */
   async function ctsCreateTool(args) {
     await mgr.idle();
     const conn = mgr.current;
     const description = typeof args.description === 'string' ? args.description.trim() : '';
-    const fields = { system: conn ? conn.system.name : undefined, tool: 'rapia_cts_create', object: description.slice(0, 200), write: true };
+    const fields = { system: conn ? conn.system.name : undefined, tool: CTS_TOOL, object: description.slice(0, 200), write: true };
     const no = (textValue, blocked) => {
       log.event('tool_call', { ...fields, ok: false, blocked });
       return toolResult(textValue, true);
@@ -240,7 +246,17 @@ export function createRelay(deps) {
     if (!sap) return no(MSG.ctsUnsupported, 'no_cts_tool');
     const pkg = typeof args.package === 'string' ? args.package.trim() : '';
     const params = { name: sap, arguments: { action: 'system', params: { type: 'create_transport', description, ...(pkg ? { package: pkg } : {}) } } };
-    return mgr.guardedCall(conn, { params, fields, write: true });
+    const started = now();
+    const r = await cts.create(conn.system, params);
+    const result = r.result ? redactAll(r.result) : toolResult(r.text, true);
+    const done = { ...fields, ok: !(result && result.isError), ms: now() - started };
+    if (r.blocked) done.blocked = r.blocked;
+    try { done.bytes = Buffer.byteLength(JSON.stringify(result ?? null)); } catch { /* unserializable */ }
+    if (log.verbose) {
+      try { done.result = JSON.stringify(result ?? null).slice(0, VERBOSE_MAX); } catch { /* unserializable */ }
+    }
+    log.event('tool_call', done);
+    return decorateResult(result, { tool: CTS_TOOL, system: conn.system, write: true });
   }
 
   async function callOwnTool(name, args) {
@@ -346,7 +362,7 @@ export function createRelay(deps) {
     ended = true;
     vspTool.abort(); // a download in progress stops; a file replacement already under way finishes
     mgr.enqueue(async () => {
-      await Promise.all([mgr.stop('session_end'), sec.stop('session_end')]);
+      await Promise.all([mgr.stop('session_end'), sec.stop('session_end'), cts.stopAll()]);
       // Stopping the child settles pending vsp calls; let every answer go out before done.
       await Promise.allSettled([...inflight]);
       log.event('session_end', { rapiaVersion: RAPIA_VERSION });

@@ -1,0 +1,237 @@
+// rapia_cts_create: the creation goes through a short-lived, separate vsp child started with --enable-transports.
+import test, { afterEach, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { setSetting, readJson } from '../src/store.mjs';
+import { dataPath } from '../src/paths.mjs';
+import { recordAuthFailure } from '../src/authguard.mjs';
+import { OWN_TOOLS } from '../src/own-tools.mjs';
+import { harness, cleanupHarnesses, tempDir, text } from '../test-support/harness.mjs';
+
+let dir; let logFile; let callsFile; let lifeFile; let cookieFile;
+beforeEach(() => {
+  dir = tempDir('rapia-cts-');
+  logFile = path.join(dir, 'vsp.log'); callsFile = path.join(dir, 'calls.log'); lifeFile = path.join(dir, 'life.log');
+  cookieFile = path.join(dir, 'cookies.txt');
+  fs.writeFileSync(cookieFile, 'SAP_SESSIONID_X=made-up\n');
+});
+afterEach(cleanupHarnesses);
+
+const NO = 'TSTK900042'; // the fake's made-up request number
+const REFUSED = "transport write operation 'CreateTransport' requires --enable-transports flag (--allow-transportable-edits only enables read operations)";
+const UNSUPPORTED = '[RAPIA 안내] CTS 생성이 이 vsp 버전에서 지원되지 않습니다. ADT에서 직접 만든 뒤 번호를 알려 달라고 사용자에게 요청하세요.';
+const BLOCK_MSG = (name) => `로그인이 2번 연속 실패해 이 시스템의 연결을 막았습니다(SAP 계정 잠금 방지). 터미널에서 rapia system set-password "${name}"으로 비번을 다시 등록하거나, 비번이 맞다면 rapia system unblock "${name}"을 실행한 뒤 다시 연결하세요.`;
+const AUTH_REJECTED = 'SAP가 로그인을 거부했습니다. 비번이 바뀌었는지 확인하세요.';
+const SAP_TOOLS = 'SearchObject,GetSource,EditSource,SAP';
+
+const lines = (f) => (fs.existsSync(f) ? fs.readFileSync(f, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
+const launches = () => lines(logFile);
+const enabled = (l) => l.argv.includes('--enable-transports');
+const toolCalls = (h) => h.events().filter((e) => e.type === 'tool_call');
+const connect = (h, system) => h.call('tools/call', { name: 'rapia_connect', arguments: { system } });
+const create = (h, args) => h.call('tools/call', { name: 'rapia_cts_create', arguments: args });
+const failCount = (h, name) => (readJson(dataPath('state', 'auth-fail.json'), {})[h.system(name).id] || { count: 0 }).count;
+function alive(pid) {
+  try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; }
+}
+async function until(cond, ms = 10000) {
+  const end = Date.now() + ms;
+  while (!cond()) {
+    if (Date.now() > end) throw new Error('condition not met in time');
+    await new Promise((r) => setTimeout(r, 20));
+  }
+}
+const env = (extra = {}) => ({ FAKE_VSP_TOOLS: SAP_TOOLS, FAKE_VSP_LOG: logFile, FAKE_VSP_CALLS: callsFile, FAKE_VSP_LIFE: lifeFile, ...extra });
+
+test('success: a separate child with --enable-transports gets exactly one creation call, returns the number and is stopped', async () => {
+  const h = await harness(env()); await h.init(); h.addSystem({ name: 's', sid: 'abc' }, 'pw');
+  await connect(h, 's');
+  const r = await create(h, { description: '  New feature X  ', package: 'ZPKG' });
+  assert.equal(r.result.isError, undefined);
+  assert.match(r.result.content[0].text, new RegExp(`^Transport request ${NO} created `));
+  assert.deepEqual(JSON.parse(r.result.content[0].text.replace(/^Transport request \S+ created /, '')), { type: 'create_transport', description: 'New feature X', package: 'ZPKG' });
+  assert.equal(r.result.content.at(-1).text, '[RAPIA] 대상 시스템: s (ABC/100)');
+
+  const [main, short] = launches();
+  assert.equal(launches().length, 2); assert.equal(h.spawnCount, 2);
+  // The main child never had the flag and has the env set to false; the short-lived one has the flag and no env.
+  assert.equal(enabled(main), false); assert.equal(main.env.SAP_ENABLE_TRANSPORTS, 'false');
+  assert.equal(enabled(short), true); assert.equal('SAP_ENABLE_TRANSPORTS' in short.env, false);
+  // Same launch preparation otherwise: focused mode, identity pin, forced D, password only in env.
+  assert.deepEqual(short.argv.filter((x) => x !== '--enable-transports'), main.argv);
+  assert.equal(short.env.SAP_SAML_PASSWORD, 'pw'); assert.equal(short.argv.join(' ').includes('pw'), false);
+  // Exactly one tools/call reached the short-lived child: the creation; nothing else was forwarded to it.
+  const shortCalls = lines(callsFile).filter((c) => c.pid === short.pid);
+  assert.deepEqual(shortCalls.map((c) => c.name), ['SAP']);
+  assert.deepEqual(shortCalls[0].args, { action: 'system', params: { type: 'create_transport', description: 'New feature X', package: 'ZPKG' } });
+  await until(() => !alive(short.pid));
+  assert.ok(lines(lifeFile).some((l) => l.pid === short.pid && l.ev === 'exit'));
+
+  // The main connection is the same child and is still up; ordinary calls never reach a child with the flag.
+  assert.match(text(await h.call('tools/call', { name: 'GetSource', arguments: { name: 'ZCL_A' } })), /^GetSource ok/);
+  assert.equal(h.spawnCount, 2); assert.ok(alive(main.pid));
+  assert.equal(lines(callsFile).filter((c) => c.pid === short.pid).length, 1);
+  const r2 = await create(h, { description: 'Y' });
+  assert.match(text(r2), new RegExp(NO)); assert.equal(launches().filter(enabled).length, 2); assert.equal(enabled(launches().at(-1)), true);
+  assert.deepEqual(lines(callsFile).filter((c) => c.pid === launches().at(-1).pid)[0].args, { action: 'system', params: { type: 'create_transport', description: 'Y' } });
+
+  const e = toolCalls(h).filter((x) => x.tool === 'rapia_cts_create');
+  assert.equal(e.length, 2); assert.equal(e[0].write, true); assert.equal(e[0].object, 'New feature X'); assert.equal(e[0].ok, true);
+  assert.equal(typeof e[0].ms, 'number');
+  assert.equal(failCount(h, 's'), 0);
+  // The universal tool itself stays refused.
+  assert.equal((await h.call('tools/call', { name: 'SAP', arguments: { action: 'system' } })).result.isError, true);
+});
+
+test('cookie systems go through the same short-lived launch, without login accounting', async () => {
+  const h = await harness(env()); await h.init(); h.addSystem({ name: 'c', auth: 'cookie', cookieFile, readOnly: false }, null);
+  await connect(h, 'c');
+  const r = await create(h, { description: 'x' });
+  assert.equal(r.result.isError, undefined, text(r)); assert.match(text(r), new RegExp(NO));
+  const short = launches().at(-1);
+  assert.equal(enabled(short), true); assert.equal(short.env.SAP_COOKIE_FILE, cookieFile);
+  assert.equal(fs.existsSync(dataPath('state', 'auth-fail.json')) && Object.keys(readJson(dataPath('state', 'auth-fail.json'), {})).length > 0, false);
+});
+
+test('refusals: no connection, read-only connection, missing description, vsp without SAP; nothing is spawned for them', async () => {
+  const h = await harness(env()); await h.init(); h.addSystem({ name: 's' }, 'pw'); h.addSystem({ name: 'p', env: 'prd' }, 'pw');
+  assert.equal(text(await create(h, { description: 'x' })), '연결된 시스템이 없습니다. 먼저 rapia_connect로 연결하세요.');
+  assert.equal(h.spawnCount, 0);
+  await connect(h, 'p');
+  assert.equal(text(await create(h, { description: 'x' })), '이 시스템은 읽기 전용이라 CTS를 만들 수 없습니다.');
+  assert.equal(h.spawnCount, 1);
+  await connect(h, 's');
+  for (const args of [{}, { description: '   ' }, { description: 5 }]) {
+    const r = await create(h, args);
+    assert.equal(r.result.isError, true); assert.equal(text(r), '새 CTS의 설명이 필요합니다. 사용자에게 설명을 받아 description으로 넘기세요.');
+  }
+  h.childEnv.FAKE_VSP_TOOLS = 'SearchObject,GetSource';
+  await connect(h, 's');
+  assert.equal(text(await create(h, { description: 'x' })), '이 vsp에는 CTS 생성 기능이 없습니다.');
+  assert.equal(h.spawnCount, 3); assert.equal(launches().some(enabled), false);
+  const e = toolCalls(h);
+  assert.deepEqual(e.map((x) => x.blocked), ['not_connected', 'read_only', 'no_description', 'no_description', 'no_description', 'no_cts_tool']);
+  assert.ok(e.every((x) => x.tool === 'rapia_cts_create' && x.write === true && x.ok === false));
+});
+
+test('a blocked system is refused with the block message and nothing is started', async () => {
+  const h = await harness(env()); await h.init(); h.addSystem({ name: 's' }, 'pw');
+  await connect(h, 's');
+  recordAuthFailure(h.system('s').id); recordAuthFailure(h.system('s').id);
+  const r = await create(h, { description: 'x' });
+  assert.equal(r.result.isError, true); assert.equal(text(r).split('\n')[0], BLOCK_MSG('s'));
+  assert.equal(h.spawnCount, 1); assert.equal(launches().some(enabled), false);
+  assert.equal(toolCalls(h).pop().blocked, 'auth_blocked');
+  assert.equal(failCount(h, 's'), 2);
+});
+
+test('a login rejection in the short-lived child stays counted; a second one blocks the system', async () => {
+  const h = await harness(env({ FAKE_VSP_CREATE_MODE: 'login-rejected' })); await h.init(); h.addSystem({ name: 's' }, 'pw');
+  await connect(h, 's');
+  const r = await create(h, { description: 'x' });
+  assert.equal(r.result.isError, true);
+  assert.match(text(r), /401 Unauthorized/); assert.ok(text(r).includes(AUTH_REJECTED));
+  assert.equal(failCount(h, 's'), 1);
+  const r2 = await create(h, { description: 'x' });
+  assert.ok(text(r2).includes(BLOCK_MSG('s')), text(r2)); assert.equal(failCount(h, 's'), 2);
+  const spawned = h.spawnCount;
+  const r3 = await create(h, { description: 'x' });
+  assert.ok(text(r3).startsWith(BLOCK_MSG('s'))); assert.equal(h.spawnCount, spawned);
+});
+
+test('a short-lived child that ends at start with a rejected login is counted; any other start failure is given back', async () => {
+  const h = await harness(env({ FAKE_VSP_CREATE_START: 'exit', FAKE_VSP_CREATE_STDERR: 'Error: logon failed: 401 Unauthorized\n' })); await h.init(); h.addSystem({ name: 's' }, 'pw');
+  await connect(h, 's');
+  const r = await create(h, { description: 'x' });
+  assert.equal(r.result.isError, true); assert.equal(failCount(h, 's'), 1);
+  assert.ok(h.events().some((e) => e.type === 'connect_failed' && e.cts === true && e.authFailure === true));
+  h.childEnv.FAKE_VSP_CREATE_STDERR = 'Error: unknown flag: --frobnicate\n';
+  const r2 = await create(h, { description: 'x' });
+  assert.equal(r2.result.isError, true); assert.match(text(r2), /unknown flag/); assert.equal(failCount(h, 's'), 1);
+});
+
+test('a creation error that is not a login rejection gives the attempt back and keeps the child text', async () => {
+  const h = await harness(env({ FAKE_VSP_CREATE_MODE: 'error', FAKE_VSP_CREATE_TEXT: 'create transport failed: package ZNOPE does not exist' })); await h.init(); h.addSystem({ name: 's' }, 'pw');
+  await connect(h, 's');
+  const r = await create(h, { description: 'x', package: 'ZNOPE' });
+  assert.equal(r.result.isError, true); assert.equal(r.result.content[0].text, 'create transport failed: package ZNOPE does not exist');
+  assert.equal(failCount(h, 's'), 0);
+  assert.equal(toolCalls(h).pop().ok, false);
+});
+
+test('a vsp that still says the flag is required gets the Korean guidance line', async () => {
+  const h = await harness(env({ FAKE_VSP_CREATE_MODE: 'error', FAKE_VSP_CREATE_TEXT: REFUSED })); await h.init(); h.addSystem({ name: 's' }, 'pw');
+  await connect(h, 's');
+  const c = (await create(h, { description: 'x' })).result.content;
+  assert.equal(c[0].text, REFUSED); assert.equal(c.at(-2).text, UNSUPPORTED); assert.match(c.at(-1).text, /^\[RAPIA\] 대상 시스템: s/);
+  assert.equal(failCount(h, 's'), 0);
+  assert.equal(h.rawLog().includes('꺼져 있습니다'), false);
+});
+
+test('the short-lived child is stopped on timeout and the attempt is given back', async () => {
+  const h = await harness(env({ FAKE_VSP_CREATE_MODE: 'hang' })); setSetting('callTimeoutSec', 1); await h.init(); h.addSystem({ name: 's' }, 'pw');
+  await connect(h, 's');
+  const r = await create(h, { description: 'x' });
+  assert.equal(r.result.isError, true);
+  assert.match(text(r), /^rapia_cts_create가 1초 안에 끝나지 않았습니다/); assert.match(text(r), /다시 만들지 말고/);
+  const short = launches().find(enabled);
+  await until(() => !alive(short.pid));
+  assert.equal(failCount(h, 's'), 0);
+  assert.ok(h.events().some((e) => e.type === 'timeout' && e.tool === 'rapia_cts_create'));
+  assert.match(text(await h.call('tools/call', { name: 'GetSource', arguments: {} })), /^GetSource ok/);
+});
+
+test('a session that ends during a creation stops the short-lived child at once', async () => {
+  const h = await harness(env({ FAKE_VSP_CREATE_MODE: 'hang' })); await h.init(); h.addSystem({ name: 's' }, 'pw');
+  await connect(h, 's');
+  const pending = create(h, { description: 'x' });
+  await until(() => lines(callsFile).some((c) => c.name === 'SAP'));
+  const short = launches().find(enabled);
+  const started = Date.now();
+  await h.close();
+  assert.equal((await pending).result.isError, true);
+  assert.ok(Date.now() - started < 8000);
+  await until(() => !alive(short.pid));
+  assert.equal(failCount(h, 's'), 0);
+});
+
+test('two parallel creates for the same system run one after the other', async () => {
+  const h = await harness(env({ FAKE_VSP_CREATE_DELAY_MS: '300' })); await h.init(); h.addSystem({ name: 's' }, 'pw');
+  await connect(h, 's');
+  const [a, b] = await Promise.all([create(h, { description: 'a' }), create(h, { description: 'b' })]);
+  assert.match(text(a), new RegExp(NO)); assert.match(text(b), new RegExp(NO));
+  const life = lines(lifeFile).filter((l) => l.transportsEnabled);
+  const pids = [...new Set(life.map((l) => l.pid))];
+  assert.equal(pids.length, 2);
+  const span = (pid) => ({ start: life.find((l) => l.pid === pid && l.ev === 'start').t, exit: life.find((l) => l.pid === pid && l.ev === 'exit').t });
+  const [x, y] = pids.map(span).sort((p, q) => p.start - q.start);
+  assert.ok(y.start >= x.exit, `second started ${y.start} before first exited ${x.exit}`);
+});
+
+test('a record whose extra options name --enable-transports is never launched, for the main child or the creation', async () => {
+  const h = await harness(env()); await h.init(); h.addSystem({ name: 's' }, 'pw');
+  await connect(h, 's');
+  // Hand-edited systems.json: the record gains the flag after the connect.
+  const file = dataPath('systems.json');
+  const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const list = Array.isArray(data) ? data : data.systems;
+  list[0].extraArgs = ['--enable-transports'];
+  fs.writeFileSync(file, JSON.stringify(data));
+  const r = await connect(h, 's');
+  assert.equal(r.result.isError, true); assert.match(text(r), /허용되지 않는 추가 옵션입니다: --enable-transports/);
+  assert.equal(launches().some(enabled), false); assert.equal(h.spawnCount, 1);
+  // A new session (fresh connect) with that record cannot create either: the record never validates.
+  await h.close();
+  const h2 = await harness(env()); await h2.init();
+  fs.writeFileSync(dataPath('systems.json'), JSON.stringify(data));
+  assert.match(text(await connect(h2, 's')), /허용되지 않는 추가 옵션입니다/);
+  assert.equal(text(await create(h2, { description: 'x' })), '연결된 시스템이 없습니다. 먼저 rapia_connect로 연결하세요.');
+  assert.equal(launches().some(enabled), false);
+});
+
+test('the tool description still says: only after the user has no CTS and gave the description; never invent it', () => {
+  const d = OWN_TOOLS.find((t) => t.name === 'rapia_cts_create').description;
+  assert.ok(d.includes('사용할 CTS가 없다')); assert.ok(d.includes('설명을 알려준 뒤에만')); assert.ok(d.includes('설명을 지어내지 마세요'));
+  assert.ok(d.includes('릴리즈는 사용자가 직접'));
+});

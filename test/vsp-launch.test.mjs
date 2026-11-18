@@ -155,3 +155,38 @@ test('C: extra options are passed to vsp in canonical spelling; values keep thei
   assert.deepEqual(a.slice(a.indexOf('--disallowed-ops')), ['--disallowed-ops', 'DU', '--block-free-sql', '--allowed-packages=Z_Mixed*', '--allowed-packages', 'ZAbc']);
   assert.equal(a.some((x) => x.startsWith('--') && /[A-Z_]/.test(x.split('=')[0])), false);
 });
+
+// --- rapia_cts_create: the short-lived creation child is the only launch with --enable-transports ---
+
+const hasEnable = (a) => a.some((x) => /enable[-_]transports/i.test(x));
+test('cts create: the normal launch never has --enable-transports and always sets SAP_ENABLE_TRANSPORTS=false', () => {
+  const parent = { SAP_ENABLE_TRANSPORTS: 'true', VSP_ENABLE_TRANSPORTS: 'true', PATH: '/bin' };
+  for (const sys of [base, { ...base, readOnly: true }, { ...base, auth: 'basic' }]) {
+    for (const forceReadOnly of [false, true]) {
+      const l = buildLaunch(sys, { vspPath: 'v', secret: 'p', baseEnv: parent, forceReadOnly });
+      assert.equal(hasEnable(l.args), false); assert.equal(l.env.SAP_ENABLE_TRANSPORTS, 'false');
+      assert.equal('VSP_ENABLE_TRANSPORTS' in l.env, false);
+    }
+  }
+});
+test('cts create: transportsForCreate adds --enable-transports once and leaves SAP_ENABLE_TRANSPORTS unset', () => {
+  const l = buildLaunch(base, { vspPath: 'v', secret: 'p', baseEnv: { SAP_ENABLE_TRANSPORTS: 'false', PATH: '/bin' }, transportsForCreate: true });
+  assert.equal(l.args.filter((x) => x === '--enable-transports').length, 1);
+  assert.equal('SAP_ENABLE_TRANSPORTS' in l.env, false);
+  // Everything else of the launch is the ordinary writable one.
+  const normal = buildLaunch(base, { vspPath: 'v', secret: 'p', baseEnv: { PATH: '/bin' } });
+  assert.deepEqual(l.args.filter((x) => x !== '--enable-transports'), normal.args);
+  assert.equal(l.args[l.args.indexOf('--disallowed-ops') + 1], 'D'); assert.equal(l.args[l.args.indexOf('--expect') + 1], 'ABC.080');
+  assert.deepEqual(l.args.slice(0, 2), ['--mode', 'focused']);
+});
+test('cts create: transportsForCreate is refused for a read-only system or a forced read-only launch', () => {
+  assert.throws(() => buildLaunch({ ...base, readOnly: true }, { vspPath: 'v', secret: 'p', baseEnv: {}, transportsForCreate: true }), /읽기 전용/);
+  assert.throws(() => buildLaunch(base, { vspPath: 'v', secret: 'p', baseEnv: {}, forceReadOnly: true, transportsForCreate: true }), /읽기 전용/);
+});
+test('cts create: a record cannot bring --enable-transports in through its extra options, in any spelling', () => {
+  for (const extra of [['--enable-transports'], ['--ENABLE_TRANSPORTS'], ['--enable-transports=true'], ['--block-free-sql', '--Enable-Transports']]) {
+    for (const transportsForCreate of [false, true]) {
+      assert.throws(() => buildLaunch({ ...base, extraArgs: extra }, { vspPath: 'v', secret: 'p', baseEnv: {}, transportsForCreate }), /허용되지 않는 추가 옵션입니다/, extra.join(' '));
+    }
+  }
+});
