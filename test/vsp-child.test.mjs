@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { startVspChild } from '../src/vsp-child.mjs';
 import { FAKE_VSP } from '../test-support/harness.mjs';
 
@@ -40,4 +43,33 @@ test('a child that exits at start is rejected with its redacted stderr tail', as
       return true;
     },
   );
+});
+
+test('a child that exits while a grandchild keeps its pipes open still ends pending requests, once', async () => {
+  // The grandchild inherits stdout and stderr, so 'close' does not come until it ends; 'exit' must be enough.
+  const script = String.raw`
+    const { spawn } = require('node:child_process');
+    spawn(process.execPath, ['-e', 'setTimeout(() => {}, 1500)'], { stdio: ['ignore', 'inherit', 'inherit'] });
+    let buf = '';
+    process.stdin.on('data', (d) => {
+      buf += d;
+      let i;
+      while ((i = buf.indexOf('\n')) >= 0) {
+        const msg = JSON.parse(buf.slice(0, i)); buf = buf.slice(i + 1);
+        if (msg.method === 'initialize') process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: {} }) + '\n');
+        if (msg.method === 'tools/call') process.exit(3);
+      }
+    });`;
+  const exits = [];
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'rapia-gc-')), 'child.cjs');
+  fs.writeFileSync(file, script);
+  const c = await startVspChild({ command: process.execPath, args: [file], env: process.env }, { onExit: (code) => exits.push(code) });
+  const started = Date.now();
+  let rejections = 0;
+  await c.request('tools/call', { name: 'x', arguments: {} }).catch((e) => { rejections++; assert.equal(e.code, 'exit'); });
+  assert.ok(Date.now() - started < 1200, `took ${Date.now() - started} ms`);
+  assert.equal(rejections, 1); assert.equal(c.alive, false); assert.deepEqual(exits, [3]);
+  await assert.rejects(c.request('tools/call', {}), (e) => e.code === 'exit');
+  await c.stop();
+  assert.deepEqual(exits, [3]);
 });

@@ -1,0 +1,139 @@
+// Decisions the relay makes about a tools/call before and after it reaches vsp. Pure functions, no state.
+import { isWriteTool, isDeleteTool } from './log.mjs';
+import { hintFor } from './hints.mjs';
+
+/** Write tools that take no transport, so the CTS rule cannot protect them. Blocked until verified (any case). */
+export const BLOCKED_TOOLS = Object.freeze(['SetTextElements', 'CloneObject', 'MoveObject', 'DeployZip', 'InstallZADTVSP']);
+
+export const MSG = Object.freeze({
+  sapRefused: '범용 SAP 도구는 RAPIA에서 사용할 수 없습니다. 개별 도구를 사용하세요.',
+  unknownRapia: (name) => `알 수 없는 RAPIA 도구입니다: ${name}`,
+  deleteRefused: '오브젝트 삭제는 RAPIA에서 막혀 있습니다. 삭제가 필요하면 사용자가 ADT에서 직접 해야 합니다. 다른 방법으로 삭제를 시도하지 마세요.',
+  blockedTool: (name) => `${name}는 CTS를 지정할 수 없는 쓰기 도구라 RAPIA에서 막아 두었습니다. 필요하면 사용자에게 알리세요.`,
+  noTransport: 'CTS 번호가 없습니다. 임의로 고르지 말고 사용자에게 "사용할 CTS가 있습니까?"라고 물으세요. 있으면 번호를 받아 transport 인자로 넘기고, 없으면 새 CTS의 설명을 받아 rapia_cts_create로 만든 뒤 그 번호를 넘기세요. 로컬($TMP) 오브젝트라면 transport에 "$TMP"를 넘기세요.',
+  timeout: (tool, sec) => `${tool}가 ${sec}초 안에 끝나지 않았습니다. 대상 범위를 줄여 다시 시도하세요.`,
+  childGone: 'vsp가 종료됐습니다. 다시 연결하세요.',
+  cookieExpired: (file) => `쿠키가 만료됐습니다. 이 파일을 갱신한 뒤 다시 연결하세요: ${file}`,
+  reloginFailed: '세션이 만료됐고 다시 로그인하지 못했습니다. 비번이 바뀌었는지 확인한 뒤 다시 연결하세요.',
+  authBlocked: (name) => `로그인이 2번 연속 실패해 이 시스템의 연결을 막았습니다(SAP 계정 잠금 방지). 터미널에서 rapia system set-password ${name}으로 비번을 다시 등록하거나, 비번이 맞다면 rapia system unblock ${name}을 실행한 뒤 다시 연결하세요.`,
+  keepConnection: (name) => `기존 연결(${name})은 그대로입니다.`,
+  ctsNotConnected: '연결된 시스템이 없습니다. 먼저 rapia_connect로 연결하세요.',
+  ctsReadOnly: '이 시스템은 읽기 전용이라 CTS를 만들 수 없습니다.',
+  ctsNoDescription: '새 CTS의 설명이 필요합니다. 사용자에게 설명을 받아 description으로 넘기세요.',
+  ctsUnsupported: '이 vsp에는 CTS 생성 기능이 없습니다.',
+});
+
+const lower = (s) => String(s).toLowerCase();
+const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+
+/** True for the universal vsp tool named SAP (any case). */
+export function isUniversalTool(name) {
+  return typeof name === 'string' && lower(name) === 'sap';
+}
+
+/** The unblockedTools setting as a list of names; anything else counts as empty. */
+export function unblockedFrom(value) {
+  return Array.isArray(value) && value.every((x) => typeof x === 'string') ? value : [];
+}
+
+function isBlockedTool(name, unblocked) {
+  const n = lower(name);
+  return BLOCKED_TOOLS.some((b) => lower(b) === n) && !unblocked.some((u) => lower(u) === n);
+}
+
+/** Child tools the relay shows: no rapia_* names, no universal SAP tool, no delete tools, no blocked tools. */
+export function visibleChildTools(tools, unblocked = []) {
+  return (Array.isArray(tools) ? tools : []).filter((t) => t && typeof t.name === 'string'
+    && !lower(t.name).startsWith('rapia_') && !isUniversalTool(t.name) && !isDeleteTool(t.name)
+    && !isBlockedTool(t.name, unblocked));
+}
+
+/** @returns {string | null} the -32602 message for bad tools/call params */
+export function validateCallParams(params) {
+  if (!isPlainObject(params) || typeof params.name !== 'string' || params.name === '') return '도구 이름이 필요합니다';
+  if (params.arguments !== undefined && !isPlainObject(params.arguments)) return 'arguments는 객체여야 합니다';
+  return null;
+}
+
+/**
+ * Refusals that do not depend on the connection. Own rapia_ tools are handled before this.
+ * @returns {{ text: string, blocked: string } | null}
+ */
+export function refusalFor(name, unblocked = []) {
+  if (isUniversalTool(name)) return { text: MSG.sapRefused, blocked: 'universal' };
+  if (lower(name).startsWith('rapia_')) return { text: MSG.unknownRapia(name), blocked: 'unknown_rapia' };
+  if (isDeleteTool(name)) return { text: MSG.deleteRefused, blocked: 'delete' };
+  if (isBlockedTool(name, unblocked)) return { text: MSG.blockedTool(name), blocked: 'no_transport_param' };
+  return null;
+}
+
+function findTool(tools, name) {
+  const list = Array.isArray(tools) ? tools : [];
+  return list.find((t) => t && t.name === name) || list.find((t) => t && typeof t.name === 'string' && lower(t.name) === lower(name));
+}
+
+/** A write tool whose schema (from the child's tools/list) has a transport property. */
+function takesTransport(tools, name) {
+  if (!isWriteTool(name)) return false;
+  const props = findTool(tools, name)?.inputSchema?.properties;
+  return isPlainObject(props) && Object.hasOwn(props, 'transport');
+}
+
+/**
+ * The CTS rule: a write must never let vsp choose a transport.
+ * @returns {{ args: object | undefined } | { text: string, blocked: string }}
+ */
+export function applyTransportRule(name, args, { readOnly, tools }) {
+  if (readOnly || !takesTransport(tools, name)) return { args };
+  const transport = isPlainObject(args) ? args.transport : undefined;
+  if (typeof transport !== 'string' || transport.trim() === '') return { text: MSG.noTransport, blocked: 'no_transport' };
+  if (transport.trim().toUpperCase() === '$TMP') {
+    const { transport: _dropped, ...rest } = args;
+    return { args: rest };
+  }
+  return { args };
+}
+
+/** Name of the child's universal SAP tool, or null when the child has none. */
+export function universalToolName(tools) {
+  const t = (Array.isArray(tools) ? tools : []).find((x) => x && isUniversalTool(x.name));
+  return t ? t.name : null;
+}
+
+export function sidClient(s) {
+  const sid = String(s.sid || '').toUpperCase();
+  return sid ? `${sid}/${s.client}` : String(s.client);
+}
+
+export function targetLine(system) {
+  return `[RAPIA] 대상 시스템: ${system.name} (${sidClient(system)})`;
+}
+
+/** Text of a result: its text items joined with newlines. */
+export function resultText(result) {
+  return (result && Array.isArray(result.content) ? result.content : [])
+    .filter((c) => c && typeof c.text === 'string').map((c) => c.text).join('\n');
+}
+
+/** Adds the hint line (errors only) and then the target system line (write calls only). Returns a new result. */
+export function decorateResult(result, { tool, system, write }) {
+  const extra = [];
+  const hint = result && result.isError ? hintFor(tool, resultText(result)) : null;
+  if (hint) extra.push({ type: 'text', text: `[RAPIA 안내] ${hint}` });
+  if (write) extra.push({ type: 'text', text: targetLine(system) });
+  if (!extra.length) return result;
+  const content = result && Array.isArray(result.content) ? result.content : [];
+  return { ...result, content: [...content, ...extra] };
+}
+
+/** Applies fn to every string inside value (arrays and plain objects, recursively). */
+export function redactDeep(value, fn) {
+  if (typeof value === 'string') return fn(value);
+  if (Array.isArray(value)) return value.map((v) => redactDeep(v, fn));
+  if (isPlainObject(value)) {
+    const out = {};
+    for (const [k, v] of Object.entries(value)) out[k] = redactDeep(v, fn);
+    return out;
+  }
+  return value;
+}

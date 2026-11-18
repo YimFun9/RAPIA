@@ -1,0 +1,387 @@
+import test, { afterEach, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { setSetting, readJson } from '../src/store.mjs';
+import { dataPath } from '../src/paths.mjs';
+import { clearAuthFailures, isAuthBlocked, recordAuthFailure } from '../src/authguard.mjs';
+import { isDeleteTool } from '../src/log.mjs';
+import { harness, cleanupHarnesses, tempDir, text } from '../test-support/harness.mjs';
+
+let dir; let logFile; let stateFile; let cookieFile;
+beforeEach(() => {
+  dir = tempDir('rapia-guard-');
+  logFile = path.join(dir, 'vsp.log'); stateFile = path.join(dir, 'state'); cookieFile = path.join(dir, 'cookies.txt');
+  fs.writeFileSync(cookieFile, 'SAP_SESSIONID_X=made-up\n');
+});
+afterEach(cleanupHarnesses);
+
+const NO_CTS = 'CTS 번호가 없습니다. 임의로 고르지 말고 사용자에게 "사용할 CTS가 있습니까?"라고 물으세요. 있으면 번호를 받아 transport 인자로 넘기고, 없으면 새 CTS의 설명을 받아 rapia_cts_create로 만든 뒤 그 번호를 넘기세요. 로컬($TMP) 오브젝트라면 transport에 "$TMP"를 넘기세요.';
+const BLOCK_MSG = (name) => `로그인이 2번 연속 실패해 이 시스템의 연결을 막았습니다(SAP 계정 잠금 방지). 터미널에서 rapia system set-password ${name}으로 비번을 다시 등록하거나, 비번이 맞다면 rapia system unblock ${name}을 실행한 뒤 다시 연결하세요.`;
+const toolCalls = (h) => h.events().filter((e) => e.type === 'tool_call');
+const connect = (h, system) => h.call('tools/call', { name: 'rapia_connect', arguments: { system } });
+const callTool = (h, name, args = {}) => h.call('tools/call', { name, arguments: args });
+const vspCalls = () => (fs.existsSync(logFile) ? fs.readFileSync(logFile, 'utf8').trim().split('\n').length : 0);
+
+// --- Rule 1: expiry and retry ---
+
+test('expired once: relay restarts the child and retries the call once', async () => {
+  const h = await harness({ FAKE_VSP_MODE: 'expired-once', FAKE_VSP_STATE: stateFile }); await h.init(); h.addSystem({ name: 's' }, 'pw');
+  await connect(h, 's');
+  const r = await callTool(h, 'GetSource');
+  assert.equal(r.result.isError, undefined); assert.match(text(r), /GetSource ok/); assert.equal(h.spawnCount, 2);
+  assert.ok(h.events().some((e) => e.type === 'expired' && e.retried === true && e.recovered === true));
+  assert.equal(toolCalls(h).length, 1); assert.equal(toolCalls(h)[0].ok, true);
+  assert.match(text(await callTool(h, 'rapia_systems')), /현재: s/);
+});
+
+test('expired again after re-login: disconnects, counts one failure, never loops', async () => {
+  const h = await harness({ FAKE_VSP_MODE: 'expired-after-probe' }); await h.init(); h.addSystem({ name: 's' }, 'pw');
+  await connect(h, 's');
+  const r = await callTool(h, 'GetSource');
+  assert.equal(r.result.isError, true);
+  assert.equal(text(r), '세션이 만료됐고 다시 로그인하지 못했습니다. 비번이 바뀌었는지 확인한 뒤 다시 연결하세요.'); assert.equal(h.spawnCount, 2);
+  assert.match(text(await callTool(h, 'GetSource')), /연결된 시스템이 없습니다/); assert.equal(h.spawnCount, 2);
+  assert.equal(readJson(dataPath('state', 'auth-fail.json'), {})[h.system('s').id].count, 1);
+  assert.ok(h.events().some((e) => e.type === 'expired' && e.retried === true && e.recovered === false));
+});
+
+test('expired while the system is already blocked: no re-login, block message, disconnected', async () => {
+  const h = await harness({ FAKE_VSP_MODE: 'expired-after-probe' }); await h.init(); const s = h.addSystem({ name: 's' }, 'pw');
+  await connect(h, 's');
+  recordAuthFailure(s.id); recordAuthFailure(s.id);
+  const r = await callTool(h, 'GetSource');
+  assert.equal(r.result.isError, true); assert.equal(text(r), BLOCK_MSG('s')); assert.equal(h.spawnCount, 1);
+  assert.ok(h.events().some((e) => e.type === 'auth_blocked' && e.failures === 2));
+  assert.match(text(await callTool(h, 'rapia_systems')), /현재: 연결 없음/);
+});
+
+test('cookie system: expiry returns guidance with the file path, disconnects and does not retry', async () => {
+  const h = await harness({ FAKE_VSP_MODE: 'expired-after-probe' }); await h.init(); h.addSystem({ name: 'c', auth: 'cookie', cookieFile }, null);
+  await connect(h, 'c');
+  const before = h.count('notifications/tools/list_changed');
+  const r = await callTool(h, 'GetSource');
+  assert.equal(r.result.isError, true);
+  assert.equal(text(r), `쿠키가 만료됐습니다. 이 파일을 갱신한 뒤 다시 연결하세요: ${cookieFile}`); assert.equal(h.spawnCount, 1);
+  assert.equal(h.count('notifications/tools/list_changed'), before + 1);
+  assert.ok(h.events().some((e) => e.type === 'expired' && e.retried === false));
+  assert.match(text(await callTool(h, 'GetSource')), /연결된 시스템이 없습니다/);
+});
+
+// --- Rules 2 and 3: login failures and the block ---
+
+test('two consecutive login failures block the system, even in a new session, until unblocked', async () => {
+  const h = await harness({ FAKE_VSP_MODE: 'probe-fail' }); await h.init(); h.addSystem({ name: 's' }, 'pw');
+  await connect(h, 's');
+  const second = await connect(h, 's');
+  assert.equal(second.result.isError, true); assert.equal(text(second), BLOCK_MSG('s')); assert.equal(h.spawnCount, 2);
+  assert.match(text(await connect(h, 's')), /연결을 막았습니다/); assert.equal(h.spawnCount, 2);
+  assert.ok(h.events().some((e) => e.type === 'auth_blocked' && e.failures === 2));
+  assert.ok(h.events().some((e) => e.type === 'connect_failed' && e.authFailure === true));
+  const h2 = await harness({}, { home: h.home }); await h2.init();
+  assert.match(text(await connect(h2, 's')), /rapia system unblock/); assert.equal(h2.spawnCount, 0);
+  clearAuthFailures(h.system('s').id);
+  assert.match(text(await connect(h2, 's')), /연결됨/);
+});
+
+test('network errors and missing passwords are not counted as login failures', async () => {
+  const h = await harness({ FAKE_VSP_MODE: 'exit-at-start', FAKE_VSP_STDERR: 'dial tcp: lookup s.example.invalid: no such host' }); await h.init();
+  h.addSystem({ name: 's' }, 'pw'); h.addSystem({ name: 'nopw' }, null);
+  for (let i = 0; i < 3; i++) await connect(h, 's');
+  for (let i = 0; i < 3; i++) await connect(h, 'nopw');
+  assert.equal(isAuthBlocked(h.system('s').id), false); assert.equal(isAuthBlocked(h.system('nopw').id), false);
+});
+
+test('an identity pin refusal and a missing vsp are not login failures; cookie systems are never counted', async () => {
+  const h = await harness({ FAKE_VSP_MODE: 'exit-at-start', FAKE_VSP_STDERR: 'Error: identity pin refused: configured for client 100, expected ABC.999; no logon was attempted' }); await h.init();
+  h.addSystem({ name: 's' }, 'pw'); h.addSystem({ name: 'c', auth: 'cookie', cookieFile }, null);
+  for (let i = 0; i < 3; i++) assert.match(text(await connect(h, 's')), /identity pin refused/);
+  assert.equal(isAuthBlocked(h.system('s').id), false);
+  h.childEnv.FAKE_VSP_MODE = 'probe-fail';
+  for (let i = 0; i < 3; i++) await connect(h, 'c');
+  assert.equal(isAuthBlocked(h.system('c').id), false); assert.equal(h.spawnCount, 6);
+  const h2 = await harness({}, { home: h.home, resolveVsp: async () => ({ error: 'vsp가 설치돼 있지 않습니다.' }) }); await h2.init();
+  for (let i = 0; i < 3; i++) await connect(h2, 's');
+  assert.equal(isAuthBlocked(h.system('s').id), false);
+});
+
+test('a successful connect clears earlier failures', async () => {
+  const h = await harness({ FAKE_VSP_MODE: 'probe-fail' }); await h.init(); h.addSystem({ name: 's' }, 'pw');
+  await connect(h, 's'); h.childEnv.FAKE_VSP_MODE = '';
+  assert.equal(readJson(dataPath('state', 'auth-fail.json'), {})[h.system('s').id].count, 1);
+  await connect(h, 's');
+  assert.equal(readJson(dataPath('state', 'auth-fail.json'), {})[h.system('s').id]?.count ?? 0, 0);
+});
+
+// --- Rule 4 and m9: the child ends without notice ---
+
+test('child crash mid-call: one error answer, child_exit, list_changed, then not connected; reconnect works', async () => {
+  const h = await harness({ FAKE_VSP_MODE: 'crash-on-call' }); await h.init(); h.addSystem({ name: 's' }, 'pw');
+  await connect(h, 's');
+  const before = h.count('notifications/tools/list_changed');
+  const r = await callTool(h, 'GetSource');
+  assert.equal(r.result.isError, true); assert.equal(text(r), 'vsp가 종료됐습니다. 다시 연결하세요.');
+  await h.waitForNotification('notifications/tools/list_changed', before + 1);
+  assert.match(text(await callTool(h, 'rapia_systems')), /현재: 연결 없음/); assert.equal(h.events().filter((e) => e.type === 'child_exit').length, 1);
+  assert.match(text(await callTool(h, 'GetSource')), /연결된 시스템이 없습니다/);
+  assert.equal(h.unmatched.length, 0);
+  h.childEnv.FAKE_VSP_MODE = ''; assert.match(text(await connect(h, 's')), /연결됨/);
+});
+
+// --- Rule 5: timeout ---
+
+test('a call that never returns times out and the session keeps working', async () => {
+  const h = await harness({ FAKE_VSP_MODE: 'hang' }); setSetting('callTimeoutSec', 1); await h.init(); h.addSystem({ name: 's' }, 'pw');
+  await connect(h, 's');
+  const r = await callTool(h, 'GetSource');
+  assert.equal(r.result.isError, true); assert.equal(text(r), 'GetSource가 1초 안에 끝나지 않았습니다. 대상 범위를 줄여 다시 시도하세요.');
+  assert.match(text(await callTool(h, 'rapia_status')), /현재 시스템: s/); assert.ok(h.events().some((e) => e.type === 'timeout' && e.tool === 'GetSource' && e.sec === 1));
+  assert.equal(toolCalls(h).pop().ok, false);
+});
+
+// --- Rules 6 and 7: target system line and hints ---
+
+test('write tool results end with the target system; read results do not', async () => {
+  const h = await harness(); await h.init(); h.addSystem({ name: 'acme (dev)', sid: 'abc', client: '080' }, 'pw');
+  await connect(h, '1');
+  const w = await callTool(h, 'EditSource', { name: 'ZCL_B' });
+  assert.equal(w.result.content.at(-1).text, '[RAPIA] 대상 시스템: acme (dev) (ABC/080)');
+  assert.equal((await callTool(h, 'GetSource')).result.content.length, 1);
+});
+
+test('known SAP errors get a hint line; on write tools the system line stays last', async () => {
+  const h = await harness({ FAKE_VSP_MODE: 'error', FAKE_VSP_ERROR_TEXT: 'Parameter corrNr could not be found' }); await h.init(); h.addSystem({ name: 's' }, 'pw');
+  await connect(h, 's');
+  const c = (await callTool(h, 'EditSource')).result.content;
+  assert.match(c.at(-2).text, /^\[RAPIA 안내\] CTS 번호가 필요합니다/); assert.match(c.at(-1).text, /^\[RAPIA\] 대상 시스템: s/);
+  const g = (await callTool(h, 'GetSource')).result.content;
+  assert.equal(g.length, 2); assert.match(g[1].text, /^\[RAPIA 안내\] CTS 번호가 필요합니다/);
+});
+
+// --- Rule 8: delete block ---
+
+test('delete tools are never forwarded, are hidden from the list, and the refusal is logged', async () => {
+  const h = await harness({ FAKE_VSP_TOOLS: 'SearchObject,GetSource,EditSource,DeleteObject,DeleteBreakpoint', FAKE_VSP_LOG: logFile }); await h.init(); h.addSystem({ name: 's' }, 'pw');
+  assert.match(text(await callTool(h, 'DeleteObject', { name: 'ZCL_X' })), /오브젝트 삭제는 RAPIA에서 막혀 있습니다/);
+  await connect(h, 's');
+  const names = (await h.call('tools/list', {})).result.tools.map((t) => t.name);
+  assert.equal(names.includes('DeleteObject'), false); assert.ok(names.includes('DeleteBreakpoint'));
+  const r = await callTool(h, 'DeleteObject', { name: 'ZCL_X' });
+  assert.equal(r.result.isError, true);
+  assert.equal(text(r), '오브젝트 삭제는 RAPIA에서 막혀 있습니다. 삭제가 필요하면 사용자가 ADT에서 직접 해야 합니다. 다른 방법으로 삭제를 시도하지 마세요.');
+  const e = toolCalls(h).pop(); assert.equal(e.tool, 'DeleteObject'); assert.equal(e.ok, false); assert.equal(e.blocked, 'delete');
+  assert.equal(toolCalls(h).length, 2);
+  assert.match(text(await callTool(h, 'DeleteBreakpoint')), /DeleteBreakpoint ok/);
+});
+
+test('isDeleteTool', () => {
+  assert.equal(isDeleteTool('DeleteObject'), true); assert.equal(isDeleteTool('DeleteBreakpoint'), false);
+  assert.equal(isDeleteTool('EditSource'), false); assert.equal(isDeleteTool('GetSource'), false);
+});
+
+// --- C: transport (CTS) rule ---
+
+const CTS_ENV = { FAKE_VSP_TOOLS: 'SearchObject,GetSource,EditSource,GetTransport', FAKE_VSP_TRANSPORT_TOOLS: 'EditSource,GetTransport' };
+
+test('a write tool with a transport parameter is refused without a transport and the child is not called', async () => {
+  const h = await harness(CTS_ENV); await h.init(); h.addSystem({ name: 's' }, 'pw');
+  await connect(h, 's');
+  for (const args of [{ name: 'ZCL_A' }, { name: 'ZCL_A', transport: '  ' }, { name: 'ZCL_A', transport: 7 }]) {
+    const r = await callTool(h, 'EditSource', args);
+    assert.equal(r.result.isError, true); assert.equal(text(r), NO_CTS);
+  }
+  const calls = toolCalls(h);
+  assert.equal(calls.length, 3); assert.ok(calls.every((e) => e.ok === false && e.blocked === 'no_transport' && e.tool === 'EditSource' && e.system === 's'));
+});
+
+test('a transport is forwarded unchanged, $TMP is removed, read tools with a transport parameter are untouched', async () => {
+  const h = await harness(CTS_ENV); await h.init(); h.addSystem({ name: 's' }, 'pw');
+  await connect(h, 's');
+  const r = await callTool(h, 'EditSource', { name: 'ZCL_A', transport: 'ABCK900001' });
+  assert.equal(r.result.content[0].text, 'EditSource ok {"name":"ZCL_A","transport":"ABCK900001"}');
+  assert.equal((await callTool(h, 'EditSource', { name: 'ZCL_A', transport: ' $tmp ' })).result.content[0].text, 'EditSource ok {"name":"ZCL_A"}');
+  assert.equal(text(await callTool(h, 'GetTransport', { user: 'X' })), 'GetTransport ok {"user":"X"}');
+  assert.ok(toolCalls(h).every((e) => e.ok === true));
+});
+
+test('on a read-only system the transport rule is skipped', async () => {
+  const h = await harness(CTS_ENV); await h.init(); h.addSystem({ name: 'p', env: 'prd' }, 'pw');
+  assert.match(text(await connect(h, 'p')), /읽기 전용/);
+  assert.equal(text(await callTool(h, 'EditSource', { name: 'ZCL_A' })), 'EditSource ok {"name":"ZCL_A"}\n[RAPIA] 대상 시스템: p (100)');
+});
+
+// --- D: default-blocked write tools ---
+
+test('write tools without a transport parameter are blocked and hidden until unblocked in settings', async () => {
+  const h = await harness({ FAKE_VSP_TOOLS: 'GetSource,SearchObject,SetTextElements,CloneObject', FAKE_VSP_LOG: logFile }); await h.init(); h.addSystem({ name: 's' }, 'pw');
+  const offline = await callTool(h, 'SetTextElements');
+  assert.equal(text(offline), 'SetTextElements는 CTS를 지정할 수 없는 쓰기 도구라 RAPIA에서 막아 두었습니다. 필요하면 사용자에게 알리세요.');
+  await connect(h, 's');
+  const names = () => h.call('tools/list', {}).then((r) => r.result.tools.map((t) => t.name));
+  assert.equal((await names()).some((n) => n === 'SetTextElements' || n === 'CloneObject'), false);
+  const vspBefore = vspCalls();
+  const r = await callTool(h, 'cloneobject', { name: 'ZCL_A' });
+  assert.equal(r.result.isError, true); assert.match(text(r), /^cloneobject는 CTS를 지정할 수 없는/);
+  assert.equal(toolCalls(h).pop().blocked, 'no_transport_param'); assert.equal(vspCalls(), vspBefore);
+  setSetting('unblockedTools', ['settextelements']);
+  assert.ok((await names()).includes('SetTextElements')); assert.equal((await names()).includes('CloneObject'), false);
+  assert.match(text(await callTool(h, 'SetTextElements', { name: 'ZCL_A' })), /^SetTextElements ok/);
+  setSetting('unblockedTools', 'SetTextElements');
+  assert.equal((await callTool(h, 'SetTextElements')).result.isError, true);
+});
+
+// --- E: rapia_cts_create ---
+
+const SAP_ENV = { FAKE_VSP_TOOLS: 'SearchObject,GetSource,EditSource,SAP' };
+
+test('rapia_cts_create calls the hidden SAP tool with create_transport only, and is logged as a write', async () => {
+  const h = await harness(SAP_ENV); await h.init(); h.addSystem({ name: 's', sid: 'abc' }, 'pw');
+  await connect(h, 's');
+  const r = await callTool(h, 'rapia_cts_create', { description: '  New feature X  ', package: 'ZPKG' });
+  assert.equal(r.result.isError, undefined);
+  const echoed = r.result.content[0].text;
+  assert.ok(echoed.startsWith('SAP ok '));
+  assert.deepEqual(JSON.parse(echoed.slice('SAP ok '.length)), { action: 'system', params: { type: 'create_transport', description: 'New feature X', package: 'ZPKG' } });
+  assert.equal(r.result.content.at(-1).text, '[RAPIA] 대상 시스템: s (ABC/100)');
+  const r2 = await callTool(h, 'rapia_cts_create', { description: 'Y' });
+  assert.deepEqual(JSON.parse(r2.result.content[0].text.slice('SAP ok '.length)), { action: 'system', params: { type: 'create_transport', description: 'Y' } });
+  const e = toolCalls(h);
+  assert.equal(e.length, 2); assert.equal(e[0].tool, 'rapia_cts_create'); assert.equal(e[0].write, true); assert.equal(e[0].object, 'New feature X'); assert.equal(e[0].ok, true);
+  assert.equal((await callTool(h, 'SAP', { action: 'system' })).result.isError, true);
+});
+
+test('rapia_cts_create refuses: not connected, read-only, missing description, vsp without SAP', async () => {
+  const h = await harness(SAP_ENV); await h.init(); h.addSystem({ name: 's' }, 'pw'); h.addSystem({ name: 'p', env: 'prd' }, 'pw');
+  assert.equal(text(await callTool(h, 'rapia_cts_create', { description: 'x' })), '연결된 시스템이 없습니다. 먼저 rapia_connect로 연결하세요.');
+  await connect(h, 'p');
+  assert.equal(text(await callTool(h, 'rapia_cts_create', { description: 'x' })), '이 시스템은 읽기 전용이라 CTS를 만들 수 없습니다.');
+  await connect(h, 's');
+  for (const args of [{}, { description: '   ' }, { description: 5 }]) {
+    const r = await callTool(h, 'rapia_cts_create', args);
+    assert.equal(r.result.isError, true); assert.equal(text(r), '새 CTS의 설명이 필요합니다. 사용자에게 설명을 받아 description으로 넘기세요.');
+  }
+  h.childEnv.FAKE_VSP_TOOLS = 'SearchObject,GetSource';
+  await connect(h, 's');
+  assert.equal(text(await callTool(h, 'rapia_cts_create', { description: 'x' })), '이 vsp에는 CTS 생성 기능이 없습니다.');
+  assert.equal(toolCalls(h).length, 0);
+});
+
+test('rapia_cts_create shows the disabled-transports hint when vsp refuses', async () => {
+  const h = await harness({ ...SAP_ENV, FAKE_VSP_MODE: 'error', FAKE_VSP_ERROR_TEXT: 'transport management requires --enable-transports' }); await h.init(); h.addSystem({ name: 's' }, 'pw');
+  await connect(h, 's');
+  const c = (await callTool(h, 'rapia_cts_create', { description: 'x' })).result.content;
+  assert.equal(c.at(-2).text, '[RAPIA 안내] CTS 생성이 vsp 설정에서 꺼져 있습니다. 사용자에게 알리세요.'); assert.match(c.at(-1).text, /^\[RAPIA\] 대상 시스템: s/);
+});
+
+// --- m1: switch and disconnect wait for calls in flight ---
+
+test('a switch waits for a call already in flight on the old child', async () => {
+  const h = await harness({ FAKE_VSP_MODE: 'slow', FAKE_VSP_DELAY_MS: '400' }); await h.init(); h.addSystem({ name: 'a' }, 'pa'); h.addSystem({ name: 'b' }, 'pb');
+  await connect(h, 'a');
+  const inflight = callTool(h, 'GetSource', { name: 'ZCL_W' });
+  const switching = connect(h, 'b');
+  assert.equal(text(await inflight), 'GetSource ok {"name":"ZCL_W"}');
+  assert.match(text(await switching), /b 연결됨/);
+});
+
+test('a disconnect stops waiting after the limit and the pending call gets an error', async () => {
+  const h = await harness({ FAKE_VSP_MODE: 'hang' }, { switchWaitMs: 100 }); await h.init(); h.addSystem({ name: 's' }, 'pw');
+  await connect(h, 's');
+  const inflight = callTool(h, 'GetSource');
+  const disc = h.call('tools/call', { name: 'rapia_disconnect', arguments: {} });
+  assert.equal(text(await disc), '연결을 끊었습니다');
+  const r = await inflight;
+  assert.equal(r.result.isError, true); assert.match(text(r), /vsp가 종료됐습니다/);
+});
+
+// --- m4, m5: redaction of results and notifications, list_changed from the child ---
+
+test('passwords are redacted in structuredContent, resource text and forwarded notifications', async () => {
+  const h = await harness({ FAKE_VSP_MODE: 'leak' }); await h.init(); h.addSystem({ name: 's' }, 'Sup3r-Secret!');
+  await connect(h, 's');
+  const r = await callTool(h, 'GetSource');
+  assert.equal(r.result.content[0].text, 'text ***'); assert.equal(r.result.content[1].resource.text, 'resource ***');
+  assert.deepEqual(r.result.structuredContent, { a: { b: ['deep ***', 1] } });
+  const n = h.notifications.find((x) => x.method === 'notifications/message');
+  assert.deepEqual(n.params, { level: 'info', data: { note: 'notice ***', list: ['***'] } });
+  assert.equal(h.everything().includes('Sup3r-Secret!'), false);
+});
+
+test('a tools/list_changed from the child refreshes the list instead of being forwarded raw', async () => {
+  const h = await harness({ FAKE_VSP_MODE: 'list-change' }); await h.init(); h.addSystem({ name: 's' }, 'pw');
+  await connect(h, 's');
+  const before = h.count('notifications/tools/list_changed');
+  await callTool(h, 'GetSource');
+  assert.equal(h.count('notifications/tools/list_changed'), before);
+  await h.waitForNotification('notifications/tools/list_changed', before + 1);
+  assert.ok((await h.call('tools/list', {})).result.tools.some((t) => t.name === 'NewTool'));
+  assert.equal(h.count('notifications/tools/list_changed'), before + 1);
+});
+
+// --- m6, m7, G: refusals before forwarding ---
+
+test('unknown rapia_ names and the SAP tool are refused without forwarding and logged once', async () => {
+  const h = await harness({ FAKE_VSP_TOOLS: 'SearchObject,GetSource,rapia_x', FAKE_VSP_LOG: logFile }); await h.init(); h.addSystem({ name: 's' }, 'pw');
+  await connect(h, 's');
+  const before = vspCalls();
+  const r = await callTool(h, 'RAPIA_x');
+  assert.equal(r.result.isError, true); assert.equal(text(r), '알 수 없는 RAPIA 도구입니다: RAPIA_x');
+  assert.equal(toolCalls(h).pop().blocked, 'unknown_rapia');
+  assert.equal(toolCalls(h).length, 1); assert.equal(vspCalls(), before);
+});
+
+test('tools/call needs a name and object arguments (-32602) and is not forwarded', async () => {
+  const h = await harness(); await h.init(); h.addSystem({ name: 's' }, 'pw');
+  await connect(h, 's');
+  for (const p of [{}, { name: '' }, { name: 3 }]) {
+    const r = await h.call('tools/call', p);
+    assert.equal(r.error.code, -32602); assert.equal(r.error.message, '도구 이름이 필요합니다');
+  }
+  for (const a of [null, [], 'x']) {
+    const r = await h.call('tools/call', { name: 'GetSource', arguments: a });
+    assert.equal(r.error.code, -32602); assert.equal(r.error.message, 'arguments는 객체여야 합니다');
+  }
+  assert.equal(toolCalls(h).length, 0);
+});
+
+// --- m9: protocol errors ---
+
+test('a malformed line gets -32700, a request without id gets no answer', async () => {
+  const h = await harness(); await h.init();
+  h.raw('{not json');
+  h.notify('ping', {});
+  assert.deepEqual((await h.call('ping', {})).result, {});
+  assert.equal(h.unmatched.length, 1); assert.equal(h.unmatched[0].id, null); assert.equal(h.unmatched[0].error.code, -32700);
+});
+
+test('an internal error is answered with -32603 and logged as relay_error', async () => {
+  const h = await harness(); await h.init();
+  fs.writeFileSync(path.join(h.home, 'systems.json'), '{broken');
+  const r = await h.call('tools/call', { name: 'rapia_systems', arguments: {} });
+  assert.equal(r.error.code, -32603); assert.ok(h.events().some((e) => e.type === 'relay_error' && e.method === 'tools/call'));
+});
+
+// --- m11: cheap checks before the current connection is stopped ---
+
+test('a connect that fails its pre-checks keeps the current connection', async () => {
+  const h = await harness(); await h.init(); h.addSystem({ name: 'a' }, 'pa'); h.addSystem({ name: 'nopw' }, null);
+  const blocked = h.addSystem({ name: 'blk' }, 'pb'); recordAuthFailure(blocked.id); recordAuthFailure(blocked.id);
+  h.addSystem({ name: 'c', auth: 'cookie', cookieFile: path.join(dir, 'missing.txt') }, null);
+  await connect(h, 'a');
+  const keep = '기존 연결(a)은 그대로입니다.';
+  for (const ref of ['zz', 'nopw', 'blk', 'c']) {
+    const r = await connect(h, ref);
+    assert.equal(r.result.isError, true); assert.ok(text(r).endsWith(keep), text(r));
+  }
+  assert.equal(h.spawnCount, 1);
+  assert.equal(text(await callTool(h, 'GetSource', { name: 'Z' })), 'GetSource ok {"name":"Z"}');
+});
+
+test('a connect that fails at spawn after the pre-checks leaves no connection', async () => {
+  const h = await harness(); await h.init(); h.addSystem({ name: 'a' }, 'pa'); h.addSystem({ name: 'b' }, 'pb');
+  await connect(h, 'a');
+  h.childEnv.FAKE_VSP_MODE = 'exit-at-start'; h.childEnv.FAKE_VSP_STDERR = 'dial tcp: no such host';
+  const r = await connect(h, 'b');
+  assert.equal(r.result.isError, true); assert.equal(text(r).includes('그대로입니다'), false);
+  assert.match(text(await callTool(h, 'rapia_systems')), /현재: 연결 없음/);
+});

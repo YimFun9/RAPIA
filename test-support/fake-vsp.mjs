@@ -17,6 +17,8 @@ if (mode === 'exit-at-start') {
 }
 
 const tools = (process.env.FAKE_VSP_TOOLS ? process.env.FAKE_VSP_TOOLS.split(',') : ['SearchObject', 'GetSource', 'EditSource']);
+const transportTools = new Set(process.env.FAKE_VSP_TRANSPORT_TOOLS ? process.env.FAKE_VSP_TRANSPORT_TOOLS.split(',') : []);
+const notify = (method, params) => writeMessage(process.stdout, { jsonrpc: '2.0', method, params });
 let callCount = 0;
 
 const htmlResult = () => ({ content: [{ type: 'text', text: HTML_TEXT }], isError: true });
@@ -43,6 +45,20 @@ function handleCall(msg) {
     case 'hang': return undefined;
     case 'big': return reply({ content: [{ type: 'text', text: 'x'.repeat(3 * 1024 * 1024) }] });
     case 'error': return reply({ content: [{ type: 'text', text: process.env.FAKE_VSP_ERROR_TEXT || '' }], isError: true });
+    case 'slow': return setTimeout(() => reply(ok()), Number(process.env.FAKE_VSP_DELAY_MS) || 300);
+    case 'leak': {
+      // Echoes the password the relay passed in the environment, in every place a result or notification can carry text.
+      const pw = process.env.SAP_SAML_PASSWORD || process.env.SAP_PASSWORD || '';
+      notify('notifications/message', { level: 'info', data: { note: `notice ${pw}`, list: [pw] } });
+      return reply({
+        content: [{ type: 'text', text: `text ${pw}` }, { type: 'resource', resource: { uri: 'x:/r', text: `resource ${pw}` } }],
+        structuredContent: { a: { b: [`deep ${pw}`, 1] } },
+      });
+    }
+    case 'list-change':
+      tools.push('NewTool');
+      notify('notifications/tools/list_changed');
+      return reply(ok());
     default: return reply(ok());
   }
 }
@@ -54,7 +70,11 @@ function onMessage(msg) {
     case 'initialize':
       return reply({ protocolVersion: msg.params && msg.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'fake-vsp', version: '0' } });
     case 'tools/list':
-      return reply({ tools: tools.map((name) => ({ name, description: name, inputSchema: { type: 'object', properties: {} } })) });
+      return reply({ tools: tools.map((name) => ({
+        name,
+        description: name,
+        inputSchema: { type: 'object', properties: transportTools.has(name) ? { transport: { type: 'string' } } : {} },
+      })) });
     case 'tools/call':
       return handleCall(msg);
     default:

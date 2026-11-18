@@ -1,0 +1,78 @@
+// Definitions of the relay's own rapia_* tools (names, Korean descriptions, input schemas).
+
+export const LOG_LIMIT_MAX = 200;
+
+const noInput = { type: 'object', properties: {}, additionalProperties: false };
+
+export const OWN_TOOLS = [
+  {
+    name: 'rapia_systems',
+    description: '등록된 SAP 시스템 목록과 현재 연결된 시스템을 보여줍니다.',
+    inputSchema: noInput,
+  },
+  {
+    name: 'rapia_connect',
+    description: 'SAP 시스템에 연결합니다. 이미 연결된 시스템이 있으면 끊고 새 시스템으로 바꿉니다.',
+    inputSchema: {
+      type: 'object',
+      properties: { system: { type: 'string', description: 'rapia_systems 목록의 번호 또는 시스템 이름' } },
+      required: ['system'],
+    },
+  },
+  {
+    name: 'rapia_disconnect',
+    description: '현재 SAP 시스템 연결을 끊습니다.',
+    inputSchema: noInput,
+  },
+  {
+    name: 'rapia_status',
+    description: '현재 연결 상태(시스템, 읽기 전용 여부, 인증 방식, vsp 버전, 터미널 명령 위치)를 보여줍니다.',
+    inputSchema: noInput,
+  },
+  {
+    name: 'rapia_system_save',
+    description: 'SAP 시스템을 등록하거나 정보를 고칩니다. 비번은 받지 않으며 터미널에서 등록해야 합니다. 주소와 인증 방식 등 보호 항목은 기존 시스템에서 바꿀 수 없습니다.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', description: '시스템 이름' },
+        customer: { type: 'string', description: '고객사' },
+        env: { type: 'string', enum: ['dev', 'qa', 'prd'], description: '환경' },
+        url: { type: 'string', description: 'https:// 로 시작하는 주소 (새 시스템에만 적용)' },
+        client: { type: 'string', description: '클라이언트 (숫자 3자리)' },
+        sid: { type: 'string', description: 'SID (영숫자 3자)' },
+        language: { type: 'string', description: '로그인 언어 (영문 2자)' },
+        user: { type: 'string', description: '사용자' },
+      },
+      required: ['name'],
+    },
+  },
+  {
+    name: 'rapia_log',
+    description: 'RAPIA 사건 로그를 보여줍니다. 기본은 이번 세션의 로그입니다.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        scope: { type: 'string', enum: ['session', 'today', 'all'], description: '범위 (기본 session)' },
+        system: { type: 'string', description: '시스템 이름으로 거르기' },
+        errorsOnly: { type: 'boolean', description: '오류만' },
+        writesOnly: { type: 'boolean', description: '쓰기 도구 호출만' },
+        limit: { type: 'integer', minimum: 1, maximum: LOG_LIMIT_MAX, description: '최대 줄 수 (기본 50)' },
+      },
+    },
+  },
+  {
+    name: 'rapia_cts_create',
+    description: '연결된 시스템에 새 CTS(트랜스포트 요청)를 만듭니다. 사용자가 "사용할 CTS가 없다"고 답하고 새 CTS의 설명을 알려준 뒤에만 호출하세요. 설명을 지어내지 마세요. CTS 릴리즈는 사용자가 직접 하며 어떤 도구로도 하지 않습니다.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        description: { type: 'string', description: '사용자가 알려준 새 CTS의 설명' },
+        package: { type: 'string', description: '패키지 (선택)' },
+      },
+      required: ['description'],
+    },
+  },
+];
+export const OWN_NAMES = new Set(OWN_TOOLS.map((t) => t.name));
+

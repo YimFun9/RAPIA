@@ -5,6 +5,7 @@ import { createLineReader, writeMessage } from './jsonrpc.mjs';
 const STDERR_KEEP = 2000;
 const INIT_TIMEOUT_MS = 30000;
 const STOP_WAIT_MS = 2000;
+const EXIT_GRACE_MS = 200;
 const PROTOCOL_VERSION = '2025-06-18';
 
 /** Replace every non-empty string of `redact` with ***. */
@@ -102,13 +103,24 @@ export function startVspChild(launch, opts = {}) {
     try { if (opts.onExit) opts.onExit(code, tail()); } catch { /* never throw from the exit path */ }
   }
   proc.on('close', (code) => onGone(code ?? -1));
+  // 'close' can be held back by a grandchild that keeps the pipes open. 'exit' marks the child dead at once;
+  // the requests are ended at 'close' or after a short grace that lets an answer already in the pipe arrive.
+  proc.on('exit', (code) => {
+    child.alive = false;
+    const timer = setTimeout(() => {
+      onGone(code ?? -1);
+      for (const s of [proc.stdout, proc.stderr, proc.stdin]) { try { s.destroy(); } catch { /* ignore */ } }
+    }, EXIT_GRACE_MS);
+    timer.unref();
+    closed.then(() => clearTimeout(timer));
+  });
   proc.on('error', (e) => {
     stderr = (stderr + `\n${e.message}`).slice(-STDERR_KEEP);
     onGone(-1);
   });
 
   function request(method, params, timeoutMs) {
-    if (exited) return Promise.reject(failure(`vsp가 종료되었습니다.${tail() ? '\n' + tail() : ''}`, 'exit'));
+    if (exited || !child.alive) return Promise.reject(failure(`vsp가 종료되었습니다.${tail() ? '\n' + tail() : ''}`, 'exit'));
     const id = nextId++;
     return new Promise((resolve, reject) => {
       const entry = { resolve, reject, timer: null };

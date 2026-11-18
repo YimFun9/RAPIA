@@ -2,14 +2,9 @@
 import { getSecret } from './secrets.mjs';
 import { getSetting } from './store.mjs';
 import { buildLaunch, PROBE } from './vsp-launch.mjs';
+import { resultText } from './guards.mjs';
 
 const LIST_TIMEOUT_MS = 30000;
-
-function resultText(result) {
-  const parts = (result && Array.isArray(result.content) ? result.content : [])
-    .filter((c) => c && typeof c.text === 'string').map((c) => c.text);
-  return parts.join('\n');
-}
 
 async function listAllTools(child) {
   const tools = [];
@@ -24,19 +19,17 @@ async function listAllTools(child) {
 }
 
 /**
- * Starts vsp for `system`, lists its tools and runs the probe. Throws an Error with a Korean message on failure;
- * the child is stopped before throwing.
+ * The cheap checks that need no child: vsp is found and the launch can be built (secret, cookie file, extraArgs).
+ * Throws an Error with a Korean message on failure.
  * @param {{
- *   system: object, forceReadOnly?: boolean,
+ *   system: object, forceReadOnly?: boolean, baseEnv?: object,
  *   resolveVsp: () => Promise<{ path: string, version?: string } | { error: string }>,
- *   spawnLaunch: Function, baseEnv?: object,
  *   onSecret?: (secret: string) => void,
- *   onNotification?: (msg: object) => void,
- *   onExit?: (code: number, stderrTail: string) => void,
  * }} opts
+ * @returns {Promise<{ system: object, readOnly: boolean, launch: object, secret: string | null, vspVersion: string }>}
  */
-export async function openConnection(opts) {
-  const { system, forceReadOnly = false, resolveVsp, spawnLaunch, baseEnv = process.env } = opts;
+export async function prepareConnection(opts) {
+  const { system, forceReadOnly = false, resolveVsp, baseEnv = process.env } = opts;
 
   const vsp = await resolveVsp();
   if (!vsp || vsp.error) throw new Error(vsp && vsp.error ? vsp.error : 'vsp를 찾을 수 없습니다.');
@@ -53,28 +46,67 @@ export async function openConnection(opts) {
     }
     throw e;
   }
+  return { system, readOnly: Boolean(system.readOnly || forceReadOnly), launch, secret, vspVersion: vsp.version || '' };
+}
 
-  const child = await spawnLaunch(launch, {
+/**
+ * Starts vsp from a prepared launch, lists its tools and runs the probe. Throws an Error with a Korean message on
+ * failure; the child is stopped before throwing.
+ * @param {Awaited<ReturnType<typeof prepareConnection>>} prepared
+ * @param {{
+ *   spawnLaunch: Function,
+ *   onNotification?: (msg: object) => void,
+ *   onExit?: (code: number, stderrTail: string) => void,
+ * }} opts
+ */
+export async function startConnection(prepared, opts) {
+  const { system, launch, secret } = prepared;
+  const child = await opts.spawnLaunch(launch, {
     onNotification: opts.onNotification,
     onExit: opts.onExit,
     redact: secret ? [secret] : [],
   });
 
+  const inflight = new Set(); // forwarded tools/call requests not yet answered
+
   const conn = {
     system,
-    readOnly: Boolean(system.readOnly || forceReadOnly),
-    vspVersion: vsp.version || '',
+    readOnly: prepared.readOnly,
+    vspVersion: prepared.vspVersion,
     tools: [],
     stopping: false,
     get alive() { return child.alive && !conn.stopping; },
     stderrTail: () => child.stderrTail(),
     forwardCall,
+    refreshTools,
+    drain,
     stop,
   };
 
   /** Forward one tools/call to the child and return its JSON-RPC result. */
   function forwardCall(params, timeoutMs) {
-    return child.request('tools/call', params, timeoutMs);
+    const p = child.request('tools/call', params, timeoutMs);
+    inflight.add(p);
+    const forget = () => inflight.delete(p);
+    p.then(forget, forget);
+    return p;
+  }
+
+  /** List the child's tools again (after it announced a change). */
+  async function refreshTools() {
+    conn.tools = await listAllTools(child);
+    return conn.tools;
+  }
+
+  /** Wait until the forwarded calls in flight are answered, at most limitMs. */
+  async function drain(limitMs) {
+    if (inflight.size === 0) return;
+    let timer;
+    await Promise.race([
+      Promise.allSettled([...inflight]),
+      new Promise((r) => { timer = setTimeout(r, limitMs); }),
+    ]);
+    clearTimeout(timer);
   }
 
   async function stop() {
@@ -93,4 +125,9 @@ export async function openConnection(opts) {
     throw e;
   }
   return conn;
+}
+
+/** prepareConnection followed by startConnection. */
+export async function openConnection(opts) {
+  return startConnection(await prepareConnection(opts), opts);
 }

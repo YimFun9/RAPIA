@@ -6,9 +6,16 @@ import { createLineReader, writeMessage } from './jsonrpc.mjs';
 import { dataPath } from './paths.mjs';
 import { readJson, writeJsonAtomic, getSetting } from './store.mjs';
 import { listSystems, findSystem, upsertSystem, describeSystem, PROTECTED_FIELDS } from './systems.mjs';
-import { createLogger, readEvents, formatEvent, objectOf, isWriteTool, isDeleteTool } from './log.mjs';
+import { createLogger, readEvents, formatEvent, objectOf, isWriteTool } from './log.mjs';
 import { startVspChild, redactText } from './vsp-child.mjs';
-import { openConnection } from './connection.mjs';
+import { prepareConnection, startConnection } from './connection.mjs';
+import { recordAuthFailure, clearAuthFailures, isAuthBlocked, isNetworkError, MAX_AUTH_FAILURES } from './authguard.mjs';
+import { isExpired } from './expiry.mjs';
+import { OWN_TOOLS, OWN_NAMES, LOG_LIMIT_MAX } from './own-tools.mjs';
+import {
+  MSG, refusalFor, applyTransportRule, validateCallParams, unblockedFrom, visibleChildTools,
+  universalToolName, decorateResult, redactDeep, sidClient,
+} from './guards.mjs';
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const RAPIA_VERSION = (() => {
@@ -16,104 +23,28 @@ const RAPIA_VERSION = (() => {
 })();
 
 const NOT_CONNECTED = '연결된 시스템이 없습니다. 먼저 rapia_systems로 목록을 보고 rapia_connect로 연결하세요.';
-const SAP_REFUSED = '범용 SAP 도구는 RAPIA에서 사용할 수 없습니다. 개별 도구를 사용하세요.';
 const PROTECTED_NOTE = '주소, 인증 방식, 쿠키 파일, 읽기 전용, 추가 옵션은 터미널에서만 바꿀 수 있습니다.';
 const VERBOSE_ARGS_MAX = 500;
 const LOG_LIMIT_DEFAULT = 50;
-const LOG_LIMIT_MAX = 200;
-
-const noInput = { type: 'object', properties: {}, additionalProperties: false };
-
-const OWN_TOOLS = [
-  {
-    name: 'rapia_systems',
-    description: '등록된 SAP 시스템 목록과 현재 연결된 시스템을 보여줍니다.',
-    inputSchema: noInput,
-  },
-  {
-    name: 'rapia_connect',
-    description: 'SAP 시스템에 연결합니다. 이미 연결된 시스템이 있으면 끊고 새 시스템으로 바꿉니다.',
-    inputSchema: {
-      type: 'object',
-      properties: { system: { type: 'string', description: 'rapia_systems 목록의 번호 또는 시스템 이름' } },
-      required: ['system'],
-    },
-  },
-  {
-    name: 'rapia_disconnect',
-    description: '현재 SAP 시스템 연결을 끊습니다.',
-    inputSchema: noInput,
-  },
-  {
-    name: 'rapia_status',
-    description: '현재 연결 상태(시스템, 읽기 전용 여부, 인증 방식, vsp 버전, 터미널 명령 위치)를 보여줍니다.',
-    inputSchema: noInput,
-  },
-  {
-    name: 'rapia_system_save',
-    description: 'SAP 시스템을 등록하거나 정보를 고칩니다. 비번은 받지 않으며 터미널에서 등록해야 합니다. 주소와 인증 방식 등 보호 항목은 기존 시스템에서 바꿀 수 없습니다.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        name: { type: 'string', description: '시스템 이름' },
-        customer: { type: 'string', description: '고객사' },
-        env: { type: 'string', enum: ['dev', 'qa', 'prd'], description: '환경' },
-        url: { type: 'string', description: 'https:// 로 시작하는 주소 (새 시스템에만 적용)' },
-        client: { type: 'string', description: '클라이언트 (숫자 3자리)' },
-        sid: { type: 'string', description: 'SID (영숫자 3자)' },
-        language: { type: 'string', description: '로그인 언어 (영문 2자)' },
-        user: { type: 'string', description: '사용자' },
-      },
-      required: ['name'],
-    },
-  },
-  {
-    name: 'rapia_log',
-    description: 'RAPIA 사건 로그를 보여줍니다. 기본은 이번 세션의 로그입니다.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        scope: { type: 'string', enum: ['session', 'today', 'all'], description: '범위 (기본 session)' },
-        system: { type: 'string', description: '시스템 이름으로 거르기' },
-        errorsOnly: { type: 'boolean', description: '오류만' },
-        writesOnly: { type: 'boolean', description: '쓰기 도구 호출만' },
-        limit: { type: 'integer', minimum: 1, maximum: LOG_LIMIT_MAX, description: '최대 줄 수 (기본 50)' },
-      },
-    },
-  },
-];
-const OWN_NAMES = new Set(OWN_TOOLS.map((t) => t.name));
-
-/** True for the universal vsp tool named SAP (any case). */
-function isUniversalTool(name) {
-  return typeof name === 'string' && name.toLowerCase() === 'sap';
-}
-
-/** Child tools the relay passes on: no rapia_* names, no universal SAP tool, no delete tools. */
-function visibleChildTools(tools) {
-  return (Array.isArray(tools) ? tools : []).filter((t) => t && typeof t.name === 'string'
-    && !t.name.toLowerCase().startsWith('rapia_') && !isUniversalTool(t.name) && !isDeleteTool(t.name));
-}
+const SWITCH_WAIT_MS = 10000;
+const DEFAULT_TIMEOUT_SEC = 600;
+// Failures that are not a rejected logon: a wrong system pin (vsp stops before logon) or a vsp that cannot run.
+const NOT_LOGIN_FAILURE_RE = /identity pin refused|spawn\S* .*(ENOENT|EACCES|EPERM)/i;
 
 function terminalCommand() {
   return path.join(ROOT, 'bin', process.platform === 'win32' ? 'rapia.cmd' : 'rapia');
-}
-
-function sidClient(s) {
-  const sid = String(s.sid || '').toUpperCase();
-  return sid ? `${sid}/${s.client}` : String(s.client);
 }
 
 /**
  * @param {{
  *   input: import('node:stream').Readable, output: import('node:stream').Writable, env?: object,
  *   resolveVsp: () => Promise<{ path: string, version?: string } | { error: string }>,
- *   spawnLaunch?: typeof startVspChild, now?: () => number,
+ *   spawnLaunch?: typeof startVspChild, now?: () => number, switchWaitMs?: number,
  * }} deps
  * @returns {{ done: Promise<void> }}
  */
 export function createRelay(deps) {
-  const { input, output, resolveVsp, spawnLaunch = startVspChild } = deps;
+  const { input, output, resolveVsp, spawnLaunch = startVspChild, switchWaitMs = SWITCH_WAIT_MS } = deps;
   const env = deps.env || process.env;
   const now = deps.now || (() => Date.now());
   const secrets = new Set(); // passwords of systems tried in this session
@@ -145,12 +76,17 @@ export function createRelay(deps) {
     return r;
   }
 
-  function redactResult(result) {
-    if (secrets.size === 0 || !result || !Array.isArray(result.content)) return result;
-    return {
-      ...result,
-      content: result.content.map((c) => (c && typeof c.text === 'string' ? { ...c, text: redact(c.text) } : c)),
-    };
+  /** Every string of a result or notification (text, resource text, structuredContent) without session secrets. */
+  const redactAll = (value) => (secrets.size === 0 ? value : redactDeep(value, redact));
+
+  function unblocked() {
+    try { return unblockedFrom(getSetting('unblockedTools')); } catch { return []; }
+  }
+
+  function timeoutSec() {
+    let n;
+    try { n = Number(getSetting('callTimeoutSec')); } catch { n = NaN; }
+    return Number.isFinite(n) && n > 0 ? n : DEFAULT_TIMEOUT_SEC;
   }
 
   function cachedTools() {
@@ -163,7 +99,7 @@ export function createRelay(deps) {
 
   function currentTools() {
     const child = primary ? primary.tools : cachedTools();
-    return [...OWN_TOOLS, ...visibleChildTools(child)];
+    return [...OWN_TOOLS, ...visibleChildTools(child, unblocked())];
   }
 
   const namesKey = (tools) => tools.map((t) => t.name).sort().join('\n');
@@ -176,9 +112,12 @@ export function createRelay(deps) {
     }
   }
 
-  async function stopPrimary(reason) {
+  /** Stop the main connection. With wait, forwarded calls in flight get up to switchWaitMs to finish first. */
+  async function stopPrimary(reason, { wait = false } = {}) {
     const conn = primary;
     if (!conn) return;
+    if (wait) await conn.drain(switchWaitMs);
+    if (primary !== conn) return; // the child ended by itself meanwhile
     primary = null;
     await conn.stop();
     log.event('disconnect', { system: conn.system.name, reason });
@@ -191,46 +130,198 @@ export function createRelay(deps) {
     notifyIfChanged();
   }
 
-  async function connect(ref) {
-    const system = findSystem(ref);
-    if (!system) return toolResult(`'${ref ?? ''}' 시스템을 찾을 수 없습니다. rapia_systems로 목록을 확인하세요.`, true);
-    await stopPrimary('switch');
+  function writeCache(conn) {
+    try { writeJsonAtomic(dataPath('cache', 'vsp-tools.json'), { vspVersion: conn.vspVersion, tools: conn.tools }); } catch { /* cache is optional */ }
+  }
+
+  function onChildNotification(conn, msg) {
+    if (!conn || conn !== primary) return;
+    if (msg.method === 'notifications/tools/list_changed') {
+      // The relay owns the client's tool list: re-list the child and announce only a visible change.
+      conn.refreshTools().then(() => {
+        if (conn !== primary) return;
+        writeCache(conn);
+        notifyIfChanged();
+      }, () => {});
+      return;
+    }
+    send(redactAll(msg));
+  }
+
+  /** Block text when the system is blocked by login failures (and the auth_blocked event), else null. */
+  function blockedText(system) {
+    if (!isAuthBlocked(system.id)) return null;
+    log.event('auth_blocked', { system: system.name, failures: MAX_AUTH_FAILURES });
+    return MSG.authBlocked(system.name);
+  }
+
+  /** Count a failed logon for saml and basic systems. Returns { failures, blocked } or null when not counted. */
+  function countLoginFailure(system, reason) {
+    if (system.auth !== 'saml' && system.auth !== 'basic') return null;
+    if (isNetworkError(reason) || NOT_LOGIN_FAILURE_RE.test(reason)) return null;
+    let failures;
+    try { failures = recordAuthFailure(system.id); } catch { return null; }
+    const blocked = failures >= MAX_AUTH_FAILURES;
+    if (blocked) log.event('auth_blocked', { system: system.name, failures });
+    return { failures, blocked };
+  }
+
+  /** Start the child for a prepared connection and make it the main connection. Throws on spawn or probe failure. */
+  async function startPrimary(prepared) {
     const started = now();
     let conn;
+    conn = await startConnection(prepared, {
+      spawnLaunch,
+      onNotification: (msg) => onChildNotification(conn, msg),
+      onExit: (code) => onChildExit(conn, code),
+    });
+    if (!conn.alive) {
+      await conn.stop();
+      throw new Error(`vsp가 종료되었습니다.\n${conn.stderrTail()}`);
+    }
+    primary = conn;
+    writeCache(conn);
+    try { clearAuthFailures(prepared.system.id); } catch { /* state file problem; the next failure reports it */ }
+    log.event('connect', { system: prepared.system.name, auth: prepared.system.auth, readOnly: conn.readOnly, vspVersion: conn.vspVersion, ms: now() - started });
+    notifyIfChanged();
+    return conn;
+  }
+
+  /** Log a failed spawn or probe, count it when it is a rejected logon. */
+  function startFailed(system, e) {
+    const reason = redact(e && e.message ? e.message : String(e));
+    const counted = countLoginFailure(system, reason);
+    log.event('connect_failed', { system: system.name, auth: system.auth, reason: reason.slice(0, 500), authFailure: Boolean(counted) });
+    notifyIfChanged();
+    return { reason, blocked: Boolean(counted && counted.blocked) };
+  }
+
+  const prepare = (system) => prepareConnection({ system, resolveVsp, baseEnv: env, onSecret: (s) => secrets.add(s) });
+
+  async function connect(ref) {
+    // Cheap checks first: when one fails, the current connection stays up.
+    const keep = (textValue) => toolResult(primary ? `${textValue}\n${MSG.keepConnection(primary.system.name)}` : textValue, true);
+    const system = findSystem(ref);
+    if (!system) return keep(`'${ref ?? ''}' 시스템을 찾을 수 없습니다. rapia_systems로 목록을 확인하세요.`);
+    let prepared;
     try {
-      conn = await openConnection({
-        system,
-        resolveVsp,
-        spawnLaunch,
-        baseEnv: env,
-        onSecret: (s) => secrets.add(s),
-        onNotification: (msg) => { if (conn && conn === primary) send(msg); },
-        onExit: (code) => onChildExit(conn, code),
-      });
+      const blocked = blockedText(system);
+      if (blocked) return keep(blocked);
+      prepared = await prepare(system);
     } catch (e) {
       const reason = redact(e && e.message ? e.message : String(e));
       log.event('connect_failed', { system: system.name, auth: system.auth, reason: reason.slice(0, 500) });
-      notifyIfChanged();
-      return toolResult(reason, true);
+      return keep(reason);
     }
-    if (!conn.alive) {
-      log.event('connect_failed', { system: system.name, auth: system.auth, reason: 'vsp가 종료되었습니다.' });
-      notifyIfChanged();
-      return toolResult(`vsp가 종료되었습니다.\n${conn.stderrTail()}`, true);
+    await stopPrimary('switch', { wait: true });
+    let conn;
+    try {
+      conn = await startPrimary(prepared);
+    } catch (e) {
+      const f = startFailed(system, e);
+      return toolResult(f.blocked ? MSG.authBlocked(system.name) : f.reason, true);
     }
-    primary = conn;
-    try { writeJsonAtomic(dataPath('cache', 'vsp-tools.json'), { vspVersion: conn.vspVersion, tools: conn.tools }); } catch { /* cache is optional */ }
-    log.event('connect', { system: system.name, auth: system.auth, readOnly: conn.readOnly, vspVersion: conn.vspVersion, ms: now() - started });
-    notifyIfChanged();
     let msg = `${system.name} 연결됨 · ${sidClient(system)} · ${conn.readOnly ? '읽기 전용' : '쓰기 가능'}`;
     if (log.verbose) msg += '\n자세한 로그가 켜져 있습니다.';
     return toolResult(msg);
   }
 
   async function disconnect() {
-    await stopPrimary('user');
+    await stopPrimary('user', { wait: true });
     notifyIfChanged();
     return toolResult('연결을 끊었습니다');
+  }
+
+  /**
+   * Runs in the queue after a saml or basic call came back expired on conn.
+   * @returns {Promise<{ conn: object } | { text: string | null, retried: boolean }>} text null: conn was switched away
+   */
+  async function relogin(conn) {
+    if (primary !== conn) {
+      if (primary && primary.system.id === conn.system.id) return { conn: primary }; // another call re-logged already
+      return { text: null, retried: false };
+    }
+    const system = conn.system;
+    await stopPrimary('expired');
+    let prepared;
+    try {
+      const blocked = blockedText(system);
+      if (blocked) { notifyIfChanged(); return { text: blocked, retried: false }; }
+      prepared = await prepare(system);
+    } catch (e) {
+      log.event('connect_failed', { system: system.name, auth: system.auth, reason: redact(String(e && e.message)).slice(0, 500) });
+      notifyIfChanged();
+      return { text: MSG.reloginFailed, retried: true };
+    }
+    try {
+      return { conn: await startPrimary(prepared) };
+    } catch (e) {
+      const f = startFailed(system, e);
+      return { text: f.blocked ? MSG.authBlocked(system.name) : MSG.reloginFailed, retried: true };
+    }
+  }
+
+  /** One forwarded call with the timeout; timeouts and a gone child become error results. */
+  async function attempt(conn, params, toolName) {
+    const sec = timeoutSec();
+    try {
+      return await conn.forwardCall(params, sec * 1000);
+    } catch (e) {
+      if (e.code === 'timeout') {
+        log.event('timeout', { system: conn.system.name, tool: toolName, sec });
+        return toolResult(MSG.timeout(toolName, sec), true);
+      }
+      if (e.code === 'exit') return toolResult(MSG.childGone, true);
+      return toolResult(e.message, true);
+    }
+  }
+
+  /** Rule 1: cookie systems disconnect; saml and basic re-login once and retry the call once. */
+  async function afterExpired(conn, params, toolName, expiredResult) {
+    const system = conn.system;
+    const expired = (f) => log.event('expired', { system: system.name, tool: toolName, ...f });
+    if (system.auth === 'cookie') {
+      expired({ retried: false });
+      await enqueue(async () => { if (primary === conn) { await stopPrimary('expired'); notifyIfChanged(); } });
+      return toolResult(MSG.cookieExpired(system.cookieFile), true);
+    }
+    const r = await enqueue(() => relogin(conn));
+    if (!r.conn) {
+      expired({ retried: r.retried, recovered: false });
+      return r.text === null ? expiredResult : toolResult(r.text, true);
+    }
+    const again = await attempt(r.conn, params, toolName);
+    if (!isExpired(again)) {
+      expired({ retried: true, recovered: true });
+      return again;
+    }
+    expired({ retried: true, recovered: false });
+    const counted = countLoginFailure(system, '');
+    await enqueue(async () => { if (primary === r.conn) { await stopPrimary('expired'); notifyIfChanged(); } });
+    return toolResult(counted && counted.blocked ? MSG.authBlocked(system.name) : MSG.reloginFailed, true);
+  }
+
+  /** Forward a call with timeout, expiry handling, redaction, hint and target system line; one tool_call event. */
+  async function guardedCall(conn, { params, fields, write }) {
+    const started = now();
+    let result = await attempt(conn, params, fields.tool);
+    if (isExpired(result)) result = await afterExpired(conn, params, fields.tool, result);
+    log.event('tool_call', { ...fields, ok: !(result && result.isError), ms: now() - started });
+    return decorateResult(redactAll(result), { tool: fields.tool, system: conn.system, write });
+  }
+
+  function callFields(conn, tool, args) {
+    const fields = { system: conn ? conn.system.name : undefined, tool, object: objectOf(args, tool), write: isWriteTool(tool) };
+    if (log.verbose) {
+      try { fields.args = JSON.stringify(args ?? {}).slice(0, VERBOSE_ARGS_MAX); } catch { /* unserializable */ }
+    }
+    return fields;
+  }
+
+  /** A call the relay answers itself without forwarding; logged once. */
+  function refuse(conn, tool, args, refusal) {
+    log.event('tool_call', { ...callFields(conn, tool, args), ok: false, blocked: refusal.blocked });
+    return toolResult(refusal.text, true);
   }
 
   function systemsTool() {
@@ -307,6 +398,22 @@ export function createRelay(deps) {
     return toolResult(events.length ? events.map(formatEvent).join('\n') : '해당하는 로그가 없습니다.');
   }
 
+  /** The only path to the child's hidden SAP tool: create a transport request, nothing else. */
+  async function ctsCreateTool(args) {
+    await queue;
+    const conn = primary;
+    if (!conn) return toolResult(MSG.ctsNotConnected, true);
+    if (conn.readOnly) return toolResult(MSG.ctsReadOnly, true);
+    const description = typeof args.description === 'string' ? args.description.trim() : '';
+    if (!description) return toolResult(MSG.ctsNoDescription, true);
+    const sap = universalToolName(conn.tools);
+    if (!sap) return toolResult(MSG.ctsUnsupported, true);
+    const pkg = typeof args.package === 'string' ? args.package.trim() : '';
+    const params = { name: sap, arguments: { action: 'system', params: { type: 'create_transport', description, ...(pkg ? { package: pkg } : {}) } } };
+    const fields = { system: conn.system.name, tool: 'rapia_cts_create', object: description.slice(0, 200), write: true };
+    return guardedCall(conn, { params, fields, write: true });
+  }
+
   async function callOwnTool(name, args) {
     switch (name) {
       case 'rapia_systems': return systemsTool();
@@ -315,6 +422,7 @@ export function createRelay(deps) {
       case 'rapia_status': return statusTool();
       case 'rapia_system_save': return systemSaveTool(args);
       case 'rapia_log': return logTool(args);
+      case 'rapia_cts_create': return ctsCreateTool(args);
       default: throw new Error(`unknown own tool ${name}`);
     }
   }
@@ -324,28 +432,19 @@ export function createRelay(deps) {
     const conn = primary;
     if (!conn) return toolResult(NOT_CONNECTED, true);
     const tool = params.name;
-    const args = params.arguments;
-    const fields = { system: conn.system.name, tool, object: objectOf(args, tool), write: isWriteTool(tool) };
-    if (log.verbose) {
-      try { fields.args = JSON.stringify(args ?? {}).slice(0, VERBOSE_ARGS_MAX); } catch { /* unserializable */ }
-    }
-    const started = now();
-    try {
-      const result = await conn.forwardCall(params);
-      log.event('tool_call', { ...fields, ok: !(result && result.isError), ms: now() - started });
-      return redactResult(result);
-    } catch (e) {
-      log.event('tool_call', { ...fields, ok: false, ms: now() - started, reason: redact(e.message).slice(0, 300) });
-      return toolResult(e.message, true);
-    }
+    const rule = applyTransportRule(tool, params.arguments, { readOnly: conn.readOnly, tools: conn.tools });
+    if (rule.text) return refuse(conn, tool, params.arguments, rule);
+    const forwarded = rule.args === params.arguments ? params : { ...params, arguments: rule.args };
+    return guardedCall(conn, { params: forwarded, fields: callFields(conn, tool, params.arguments), write: isWriteTool(tool) });
   }
 
+  /** params are validated: name is a non-empty string, arguments absent or a plain object. */
   async function onToolsCall(params) {
-    const name = params && params.name;
-    const args = params && params.arguments && typeof params.arguments === 'object' ? params.arguments : {};
-    if (OWN_NAMES.has(name)) return callOwnTool(name, args);
-    if (isUniversalTool(name)) return toolResult(SAP_REFUSED, true);
-    return callVspTool(params || {});
+    const name = params.name;
+    if (OWN_NAMES.has(name)) return callOwnTool(name, params.arguments || {});
+    const refusal = refusalFor(name, unblocked());
+    if (refusal) return refuse(primary, name, params.arguments, refusal);
+    return callVspTool(params);
   }
 
   async function handleRequest(msg) {
@@ -367,8 +466,11 @@ export function createRelay(deps) {
         advertised = namesKey(tools);
         return reply(msg.id, { tools });
       }
-      case 'tools/call':
+      case 'tools/call': {
+        const bad = validateCallParams(msg.params);
+        if (bad) return replyError(msg.id, -32602, bad);
         return reply(msg.id, await onToolsCall(msg.params));
+      }
       default:
         return replyError(msg.id, -32601, `지원하지 않는 메서드입니다: ${msg.method}`);
     }
@@ -427,5 +529,6 @@ function isMain() {
 
 if (isMain()) {
   const relay = createRelay({ input: process.stdin, output: process.stdout, resolveVsp: resolveVspFromEnv });
-  relay.done.then(() => process.exit(0));
+  // No process.exit: pending stdout writes drain and the process ends when nothing is left to do.
+  relay.done.then(() => { process.exitCode = 0; });
 }

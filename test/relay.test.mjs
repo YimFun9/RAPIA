@@ -9,7 +9,7 @@ let logFile;
 beforeEach(() => { logFile = path.join(tempDir('rapia-fakelog-'), 'vsp.log'); });
 afterEach(cleanupHarnesses);
 
-const OWN = ['rapia_systems', 'rapia_connect', 'rapia_disconnect', 'rapia_status', 'rapia_system_save', 'rapia_log'];
+const OWN = ['rapia_systems', 'rapia_connect', 'rapia_disconnect', 'rapia_status', 'rapia_system_save', 'rapia_log', 'rapia_cts_create'];
 const SAP_REFUSAL = '범용 SAP 도구는 RAPIA에서 사용할 수 없습니다. 개별 도구를 사용하세요.';
 const PROTECTED_NOTE = '주소, 인증 방식, 쿠키 파일, 읽기 전용, 추가 옵션은 터미널에서만 바꿀 수 있습니다.';
 
@@ -147,7 +147,9 @@ test('the universal SAP tool and delete tools are hidden; a SAP call is refused 
     const r = await h.call('tools/call', { name, arguments: { action: 'x' } });
     assert.equal(r.result.isError, true); assert.equal(text(r), SAP_REFUSAL);
   }
-  assert.equal(h.events().some((e) => e.type === 'tool_call'), false);
+  // Each refusal is logged once as a blocked tool_call; nothing reaches the child.
+  const calls = h.events().filter((e) => e.type === 'tool_call');
+  assert.equal(calls.length, 2); assert.ok(calls.every((e) => e.ok === false && e.blocked === 'universal'));
 });
 
 test('the SAP tool is refused even before connect', async () => {

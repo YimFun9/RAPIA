@@ -30,7 +30,7 @@ export function text(res) {
 
 /**
  * @param {object} childEnv extra env for the fake vsp child (can be changed later via h.childEnv)
- * @param {{ home?: string, env?: object, now?: () => number, resolveVsp?: Function }} opts
+ * @param {{ home?: string, env?: object, now?: () => number, resolveVsp?: Function, switchWaitMs?: number }} opts
  */
 export async function harness(childEnv = {}, opts = {}) {
   const home = opts.home || tempDir();
@@ -47,12 +47,20 @@ export async function harness(childEnv = {}, opts = {}) {
     notifications: [],
     spawnCount: 0,
     closed: false,
+    unmatched: [], // responses without a waiting call (for example id null)
   };
+  const waiters = []; // { method, count, resolve }
 
   const reader = createLineReader((msg) => {
-    if (msg.method !== undefined && msg.id === undefined) { h.notifications.push(msg); return; }
+    if (msg.method !== undefined && msg.id === undefined) {
+      h.notifications.push(msg);
+      for (const w of [...waiters]) {
+        if (h.count(w.method) >= w.count) { waiters.splice(waiters.indexOf(w), 1); w.resolve(); }
+      }
+      return;
+    }
     const p = pending.get(msg.id);
-    if (p) { pending.delete(msg.id); p(msg); }
+    if (p) { pending.delete(msg.id); p(msg); } else h.unmatched.push(msg);
   });
   output.on('data', (chunk) => { outChunks.push(chunk); reader.push(chunk); });
 
@@ -72,6 +80,7 @@ export async function harness(childEnv = {}, opts = {}) {
     resolveVsp: opts.resolveVsp || (async () => ({ path: process.execPath, version: '2.62.1' })),
     spawnLaunch,
     now: opts.now,
+    switchWaitMs: opts.switchWaitMs,
   });
 
   h.call = (method, params) => new Promise((resolve) => {
@@ -80,6 +89,14 @@ export async function harness(childEnv = {}, opts = {}) {
     writeMessage(input, { jsonrpc: '2.0', id, method, params });
   });
   h.notify = (method, params) => writeMessage(input, { jsonrpc: '2.0', method, params });
+  h.raw = (line) => input.write(line + '\n');
+  /** Number of notifications received so far with this method. */
+  h.count = (method) => h.notifications.filter((n) => n.method === method).length;
+  /** Resolves once `count` notifications with this method have arrived in total. */
+  h.waitForNotification = (method, count) => new Promise((resolve) => {
+    if (h.count(method) >= count) resolve();
+    else waiters.push({ method, count, resolve });
+  });
   h.init = async () => {
     const r = await h.call('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '0' } });
     h.notify('notifications/initialized', {});
