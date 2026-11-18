@@ -1021,21 +1021,29 @@ function registerPath(ctx, remove = false) {
     ctx.out(`rapia 명령 파일을 만들지 못해 PATH에 등록하지 않았습니다: ${dir}`);
     return false;
   }
+  // The raw (unexpanded) value and its registry kind; anything else means "could not read" and nothing is written.
   let current;
   try { current = ps.readUserPath(); } catch { current = null; }
-  if (typeof current !== 'string') { ctx.out(`사용자 PATH를 읽지 못해 ${NOT_CHANGED}`); return false; }
-  const next = remove ? withDirRemoved(current, dir, 'win32') : withDirAdded(current, dir, 'win32');
+  if (!current || typeof current.value !== 'string' || !['String', 'ExpandString'].includes(current.kind)) {
+    ctx.out(`사용자 PATH를 읽지 못해 ${NOT_CHANGED}`);
+    return false;
+  }
+  const env = ps.env ?? process.env;
+  const next = remove ? withDirRemoved(current.value, dir, 'win32', env) : withDirAdded(current.value, dir, 'win32', env);
+  let broadcast = true;
   if (next.changed) {
     try {
-      ps.writeUserPath(next.value);
+      const w = ps.writeUserPath(next.value, current.kind);
+      broadcast = !(w && w.broadcast === false);
     } catch (e) {
       ctx.out(`사용자 PATH를 쓰지 못했습니다: ${e?.message ?? e}`);
       return false;
     }
-    ctx.log('path_changed', { added: !remove, removed: remove });
+    ctx.log('path_changed', { added: !remove, removed: remove, broadcast });
   }
   if (remove) ctx.out(next.changed ? '뺐습니다. 새로 여는 터미널부터 적용됩니다.' : '사용자 PATH에 이 폴더가 없습니다.');
   else ctx.out('등록했습니다. 터미널을 새로 열면 rapia만 입력해도 됩니다.');
+  if (!broadcast) ctx.out('설정 변경을 알리지 못했습니다. 새 터미널에 반영되지 않으면 로그아웃하거나 다시 시작하세요.');
   return true;
 }
 

@@ -31,11 +31,11 @@ afterEach(() => {
 });
 
 /** Injected PATH access: a fake user Path (null = cannot be read) and the process PATH. */
-function pathSetup({ platform = 'win32', user = 'C:\\Tools;C:\\Other', processPath = 'C:\\Windows' } = {}) {
+function pathSetup({ platform = 'win32', user = 'C:\\Tools;C:\\Other', processPath = 'C:\\Windows', kind = 'ExpandString', broadcast = true, env = {} } = {}) {
   const ps = {
-    platform, processPath, user, writes: [],
-    readUserPath: () => { if (ps.user === null) throw new Error('cannot read'); return ps.user; },
-    writeUserPath: (v) => { ps.writes.push(v); ps.user = v; },
+    platform, processPath, user, kind, env, writes: [], kinds: [],
+    readUserPath: () => { if (ps.user === null) throw new Error('cannot read'); return { value: ps.user, kind: ps.kind }; },
+    writeUserPath: (v, k) => { ps.writes.push(v); ps.kinds.push(k); ps.user = v; return { broadcast }; },
   };
   return ps;
 }
@@ -231,13 +231,91 @@ test('C: doctor reports the PATH registration as a hint, never a failure', async
   assert.equal(off.ok, on.ok);
 });
 
-test('C: the real PATH writer uses the user Path through .NET by full PowerShell path, never setx or the machine Path', () => {
+test('C: the real PATH writer goes through the user registry key by full PowerShell path, never setx or the machine Path', () => {
   const src = fs.readFileSync(new URL('../src/shim.mjs', import.meta.url), 'utf8');
-  assert.ok(src.includes("[Environment]::GetEnvironmentVariable('Path','User')"));
-  assert.ok(src.includes("[Environment]::SetEnvironmentVariable('Path',$v,'User')"));
   assert.ok(src.includes("from './secrets.mjs'") && src.includes('runPowerShell('));
+  assert.equal(src.includes("GetEnvironmentVariable('Path'"), false);
   assert.equal(/setx|Machine/i.test(src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')), false);
   const cli = fs.readFileSync(new URL('../src/cli.mjs', import.meta.url), 'utf8');
   assert.equal(cli.split('realPathSetup()').length, 2); // used once: in the direct-run entry
   assert.ok(cli.slice(cli.indexOf('if (isMainModule(import.meta.url))')).includes('realPathSetup()'));
+});
+
+// ---------- raw user Path (follow-up fix) ----------
+
+import {
+  expandVars, buildReadUserPathScript, buildWriteUserPathScript, parseReadOutput, writeInput,
+} from '../src/shim.mjs';
+
+const DIR = 'C:\\Users\\x\\.rapia\\bin';
+const ENV = { USERPROFILE: 'C:\\Users\\x', SystemRoot: 'C:\\Windows' };
+
+test('fix: the folder counts as present as written or through an expanded %NAME% entry, ignoring case and a trailing backslash', () => {
+  assert.equal(expandVars('%userprofile%\\.rapia\\bin;%NOPE%\\x', ENV), 'C:\\Users\\x\\.rapia\\bin;%NOPE%\\x');
+  assert.equal(pathHasDir(`%SystemRoot%\\a;${DIR}`, DIR, 'win32', ENV), true);
+  assert.equal(pathHasDir('%SystemRoot%\\a;%USERPROFILE%\\.RAPIA\\bin\\', DIR, 'win32', ENV), true);
+  assert.deepEqual(withDirAdded('%SystemRoot%\\a;%USERPROFILE%\\.rapia\\bin', DIR, 'win32', ENV).changed, false);
+  assert.equal(pathHasDir('%USERPROFILE%\\.rapia\\bin', DIR, 'win32', {}), false); // unknown variable stays unexpanded
+});
+
+test('fix: appending changes only the end of the string; %NAME% entries and empty entries stay byte for byte', () => {
+  const raw = '%USERPROFILE%\\AppData\\Local\\Microsoft\\WindowsApps;;%SystemRoot%\\x';
+  assert.deepEqual(withDirAdded(raw, DIR, 'win32', ENV), { value: `${raw};${DIR}`, changed: true });
+  assert.deepEqual(withDirAdded(`${raw};`, DIR, 'win32', ENV), { value: `${raw};${DIR}`, changed: true }); // trailing ; reused
+  assert.deepEqual(withDirAdded(`${raw};;`, DIR, 'win32', ENV), { value: `${raw};;${DIR}`, changed: true });
+  assert.deepEqual(withDirAdded('', DIR, 'win32', ENV), { value: DIR, changed: true });
+});
+
+test('fix: removing takes out only the entries naming the folder; duplicates of other entries and trailing ; stay', () => {
+  const raw = `%SystemRoot%\\x;C:\\Tools;${DIR};C:\\Tools;%USERPROFILE%\\.rapia\\bin\\;C:\\Last;`;
+  assert.deepEqual(withDirRemoved(raw, DIR, 'win32', ENV), { value: '%SystemRoot%\\x;C:\\Tools;C:\\Tools;C:\\Last;', changed: true });
+  assert.deepEqual(withDirRemoved('', DIR, 'win32', ENV), { value: '', changed: false });
+});
+
+test('fix: setup path writes back with the value kind it read, and says when the change could not be broadcast', async () => {
+  for (const kind of ['String', 'ExpandString']) {
+    const ps = pathSetup({ user: '%SystemRoot%\\x', kind });
+    assert.equal(await runCli(['setup', 'path'], withPath(ttyIo(['yes']), ps)), 0);
+    assert.deepEqual(ps.writes, [`%SystemRoot%\\x;${shimDir()}`]); assert.deepEqual(ps.kinds, [kind]);
+  }
+  const quiet = pathSetup({ broadcast: false });
+  const io = withPath(ttyIo(['yes']), quiet);
+  assert.equal(await runCli(['setup', 'path'], io), 0);
+  assert.equal(getSetting('pathOffer'), 'done');
+  assert.match(io.text(), /로그아웃하거나 다시 시작하세요/);
+  const present = pathSetup({ user: '%LOCALAPPDATA%\\x;%RH%\\bin', env: { RH: process.env.RAPIA_HOME } });
+  assert.equal(await runCli(['setup', 'path'], withPath(ttyIo(['yes']), present)), 0);
+  assert.deepEqual(present.writes, []);
+});
+
+test('fix: nothing is written when the read is not a string value of a known kind', async () => {
+  for (const bad of [{ value: 5, kind: 'String' }, { value: 'x', kind: 'Binary' }, 'C:\\plain-string', null]) {
+    const ps = pathSetup();
+    ps.readUserPath = () => bad;
+    assert.equal(await runCli(['setup', 'path'], withPath(ttyIo(['yes']), ps)), 1);
+    assert.deepEqual(ps.writes, []);
+  }
+  assert.throws(() => parseReadOutput('OK:Binary:AAAA'));
+  assert.throws(() => parseReadOutput('garbage'));
+  assert.deepEqual(parseReadOutput(`OK:ExpandString:${Buffer.from('%A%;b', 'utf8').toString('base64')}`), { value: '%A%;b', kind: 'ExpandString' });
+  assert.deepEqual(parseReadOutput('OK:String:'), { value: '', kind: 'String' });
+});
+
+test('fix: the scripts read raw with the kind, write with Set-ItemProperty and the same kind, broadcast through a throwaway variable', () => {
+  const read = buildReadUserPathScript();
+  const write = buildWriteUserPathScript();
+  assert.ok(read.includes("Get-Item -LiteralPath 'HKCU:\\Environment'"));
+  assert.ok(read.includes('DoNotExpandEnvironmentNames') && read.includes("GetValueKind('Path')"));
+  assert.ok(read.includes("$kind='ExpandString';$v=''")); // a missing value is empty ExpandString
+  assert.ok(write.includes("Set-ItemProperty -LiteralPath 'HKCU:\\Environment' -Name Path -Value $v -Type $kind"));
+  assert.ok(write.includes("SetEnvironmentVariable('RAPIA_PATH_REFRESH','1','User')") && write.includes("SetEnvironmentVariable('RAPIA_PATH_REFRESH',$null,'User')"));
+  for (const s of [read, write]) {
+    assert.equal(/SetEnvironmentVariable\('Path'/i.test(s), false);
+    assert.equal(/setx|Machine|HKLM/i.test(s), false);
+    assert.equal(s.includes(DIR) || s.includes('.rapia'), false); // no user value in the script text
+  }
+  // The value travels on stdin as kind:base64.
+  const input = writeInput("C:\\it's;%A%\\x'; Remove-Item", 'String');
+  assert.equal(input, `String:${Buffer.from("C:\\it's;%A%\\x'; Remove-Item", 'utf8').toString('base64')}`);
+  assert.throws(() => writeInput('x', 'Binary')); assert.throws(() => writeInput(5, 'String'));
 });
