@@ -190,3 +190,38 @@ test('cts create: a record cannot bring --enable-transports in through its extra
     }
   }
 });
+
+const userArg = (a) => (a.includes('--user') ? a[a.indexOf('--user') + 1] : null);
+test('cts owner: the creation launch of saml and cookie systems carries --user with the SAP user id, never a password', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rapia-launch-owner-'));
+  try {
+    const cookieFile = path.join(dir, 'c.txt'); fs.writeFileSync(cookieFile, '');
+    for (const [sys, secret] of [[base, 'p'], [{ ...base, auth: 'cookie', user: '', cookieFile }, null]]) {
+      const l = buildLaunch(sys, { vspPath: 'v', secret, baseEnv: { PATH: '/bin' }, transportsForCreate: true, ownerUser: 'cb0000000001' });
+      assert.equal(l.args.filter((x) => x === '--user').length, 1); assert.equal(userArg(l.args), 'CB0000000001');
+      assert.equal('SAP_PASSWORD' in l.env, false); assert.equal('SAP_USER' in l.env, false);
+      assert.equal(l.args.some((x) => /password/i.test(x)), false);
+    }
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+test('cts owner: a basic creation launch adds no --user (the launch carries the user already)', () => {
+  const l = buildLaunch({ ...base, auth: 'basic', user: 'DEVUSER' }, { vspPath: 'v', secret: 'p', baseEnv: {}, transportsForCreate: true, ownerUser: 'DEVUSER' });
+  assert.equal(l.args.includes('--user'), false); assert.equal(l.env.SAP_USER, 'DEVUSER');
+});
+test('cts owner: main and secondary launches of saml and cookie systems never carry --user, even with an owner given', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rapia-launch-owner-'));
+  try {
+    const cookieFile = path.join(dir, 'c.txt'); fs.writeFileSync(cookieFile, '');
+    for (const sys of [base, { ...base, sapUser: 'CB0000000001' }, { ...base, auth: 'cookie', user: '', cookieFile, sapUser: 'CB0000000001' }]) {
+      for (const forceReadOnly of [false, true]) {
+        const l = buildLaunch(sys, { vspPath: 'v', secret: 'p', baseEnv: {}, forceReadOnly, ownerUser: 'CB0000000001' });
+        assert.equal(l.args.includes('--user'), false);
+      }
+    }
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+test('cts owner: an owner that is not a SAP user id is refused for the creation launch', () => {
+  for (const bad of ['a b', 'x'.repeat(13), '--read-only', 'u@example.invalid']) {
+    assert.throws(() => buildLaunch(base, { vspPath: 'v', secret: 'p', baseEnv: {}, transportsForCreate: true, ownerUser: bad }), /SAP 사용자 ID/, bad);
+  }
+});

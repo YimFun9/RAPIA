@@ -10,6 +10,12 @@ const transportsEnabled = process.argv.includes('--enable-transports');
 const CREATE_REFUSED_TEXT = "transport write operation 'CreateTransport' requires --enable-transports flag (--allow-transportable-edits only enables read operations)";
 // The made-up request number a successful creation returns (tests repeat it; this file is never imported).
 const FAKE_TRANSPORT_NO = 'TSTK900042';
+// The task owner the real vsp writes into the creation body: config.Username, from --user or (basic) SAP_USER.
+// With --saml-auth or cookies and no --user it is empty and SAP refuses the task.
+const userFlag = process.argv.indexOf('--user');
+const ownerName = (userFlag >= 0 ? process.argv[userFlag + 1] || '' : process.env.SAP_USER || '').toUpperCase();
+const TASK_REFUSED_TEXT = 'CreateTransport failed: creating transport: ADT API error: status 400 at /sap/bc/adt/cts/transportrequests: '
+  + '<message>조건 점검 실패</message> XML_PATH tm:root(1)tm:request(1)tm:task(1)';
 
 if (process.env.FAKE_VSP_LOG) {
   const env = {};
@@ -50,13 +56,16 @@ const isCreateTransport = (name, args) => typeof name === 'string' && name.toLow
   && args && args.action === 'system' && args.params && args.params.type === 'create_transport';
 
 /**
- * The universal tool's create_transport. Refused like the real vsp unless started with --enable-transports.
- * FAKE_VSP_CREATE_MODE: '' (success), 'login-rejected', 'error' (FAKE_VSP_CREATE_TEXT), 'hang', 'exit' (with
- * FAKE_VSP_CREATE_STDERR). FAKE_VSP_CREATE_DELAY_MS holds the answer back.
+ * The universal tool's create_transport. Refused like the real vsp unless started with --enable-transports, and
+ * refused by "SAP" with the task error when the owner is empty.
+ * FAKE_VSP_CREATE_MODE: '' (success), 'login-rejected', 'error' (FAKE_VSP_CREATE_TEXT), 'owner-rejected' (the task
+ * error although an owner was given), 'hang', 'exit' (with FAKE_VSP_CREATE_STDERR). FAKE_VSP_CREATE_DELAY_MS holds
+ * the answer back.
  */
 function handleCreate(args, send) {
   if (!transportsEnabled) return send({ content: [{ type: 'text', text: CREATE_REFUSED_TEXT }], isError: true });
   const createMode = process.env.FAKE_VSP_CREATE_MODE || '';
+  if (!ownerName || createMode === 'owner-rejected') return send({ content: [{ type: 'text', text: TASK_REFUSED_TEXT }], isError: true });
   if (createMode === 'hang') return undefined;
   if (createMode === 'exit') {
     process.stderr.write(process.env.FAKE_VSP_CREATE_STDERR || '');
@@ -77,6 +86,20 @@ function handleCreate(args, send) {
   }, delay);
 }
 
+/**
+ * ListTransports: one request per owner in FAKE_VSP_OWNERS (comma list, may be empty), as JSON text with a task of
+ * the same owner. FAKE_VSP_LIST_MODE=error answers with an error result.
+ */
+function handleList(send) {
+  if (process.env.FAKE_VSP_LIST_MODE === 'error') return send({ content: [{ type: 'text', text: 'list failed' }], isError: true });
+  const owners = (process.env.FAKE_VSP_OWNERS || '').split(',').filter(Boolean);
+  const requests = owners.map((owner, i) => ({
+    number: `TSTK9001${String(i).padStart(2, '0')}`, owner, status: 'D', description: 'made-up',
+    tasks: [{ number: `TSTK9002${String(i).padStart(2, '0')}`, owner }],
+  }));
+  return send({ content: [{ type: 'text', text: JSON.stringify({ source: 'params', count: requests.length, requests }) }] });
+}
+
 function handleCall(msg) {
   callCount++;
   const { name, arguments: args } = msg.params || {};
@@ -85,6 +108,7 @@ function handleCall(msg) {
   const send = (result) => writeMessage(process.stdout, { jsonrpc: '2.0', id: msg.id, result });
 
   if (isCreateTransport(name, args)) return handleCreate(args, send);
+  if (name === 'ListTransports') return handleList(send);
   if (mode === 'probe-fail' || callCount === 1) {
     // The relay's connect probe is always normal except in probe-fail mode; its answer can be held back.
     // FAKE_VSP_PROBE_TEXT replaces the HTML text of probe-fail (for example a 401 answer).

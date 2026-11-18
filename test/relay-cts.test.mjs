@@ -30,7 +30,13 @@ const launches = () => lines(logFile);
 const enabled = (l) => l.argv.includes('--enable-transports');
 const toolCalls = (h) => h.events().filter((e) => e.type === 'tool_call');
 const connect = (h, system) => h.call('tools/call', { name: 'rapia_connect', arguments: { system } });
-const create = (h, args) => h.call('tools/call', { name: 'rapia_cts_create', arguments: args });
+// Every creation in these tests names a package (it is required) unless a test passes the arguments raw.
+const create = (h, args) => h.call('tools/call', { name: 'rapia_cts_create', arguments: { package: 'ZPKG', ...args } });
+const createRaw = (h, args) => h.call('tools/call', { name: 'rapia_cts_create', arguments: args });
+const OWNER = 'CB0000000001'; // a made-up SAP user id
+// A system with its SAP user id registered (the usual case once known).
+const add = (h, fields, pw) => h.addSystem({ sapUser: OWNER, ...fields }, pw);
+const userArg = (l) => (l.argv.includes('--user') ? l.argv[l.argv.indexOf('--user') + 1] : null);
 const failCount = (h, name) => (readJson(dataPath('state', 'auth-fail.json'), {})[h.system(name).id] || { count: 0 }).count;
 function alive(pid) {
   try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; }
@@ -45,7 +51,7 @@ async function until(cond, ms = 10000) {
 const env = (extra = {}) => ({ FAKE_VSP_TOOLS: SAP_TOOLS, FAKE_VSP_LOG: logFile, FAKE_VSP_CALLS: callsFile, FAKE_VSP_LIFE: lifeFile, ...extra });
 
 test('success: a separate child with --enable-transports gets exactly one creation call, returns the number and is stopped', async () => {
-  const h = await harness(env()); await h.init(); h.addSystem({ name: 's', sid: 'abc' }, 'pw');
+  const h = await harness(env()); await h.init(); add(h, { name: 's', sid: 'abc' }, 'pw');
   await connect(h, 's');
   const r = await create(h, { description: '  New feature X  ', package: 'ZPKG' });
   assert.equal(r.result.isError, undefined);
@@ -59,7 +65,8 @@ test('success: a separate child with --enable-transports gets exactly one creati
   assert.equal(enabled(main), false); assert.equal(main.env.SAP_ENABLE_TRANSPORTS, 'false');
   assert.equal(enabled(short), true); assert.equal('SAP_ENABLE_TRANSPORTS' in short.env, false);
   // Same launch preparation otherwise: focused mode, identity pin, forced D, password only in env.
-  assert.deepEqual(short.argv.filter((x) => x !== '--enable-transports'), main.argv);
+  assert.deepEqual(short.argv.filter((x) => x !== '--enable-transports' && x !== '--user' && x !== OWNER), main.argv);
+  assert.equal(userArg(short), OWNER); assert.equal(userArg(main), null);
   assert.equal(short.env.SAP_SAML_PASSWORD, 'pw'); assert.equal(short.argv.join(' ').includes('pw'), false);
   // Exactly one tools/call reached the short-lived child: the creation; nothing else was forwarded to it.
   const shortCalls = lines(callsFile).filter((c) => c.pid === short.pid);
@@ -74,7 +81,7 @@ test('success: a separate child with --enable-transports gets exactly one creati
   assert.equal(lines(callsFile).filter((c) => c.pid === short.pid).length, 1);
   const r2 = await create(h, { description: 'Y' });
   assert.match(text(r2), new RegExp(NO)); assert.equal(launches().filter(enabled).length, 2); assert.equal(enabled(launches().at(-1)), true);
-  assert.deepEqual(lines(callsFile).filter((c) => c.pid === launches().at(-1).pid)[0].args, { action: 'system', params: { type: 'create_transport', description: 'Y' } });
+  assert.deepEqual(lines(callsFile).filter((c) => c.pid === launches().at(-1).pid)[0].args, { action: 'system', params: { type: 'create_transport', description: 'Y', package: 'ZPKG' } });
 
   const e = toolCalls(h).filter((x) => x.tool === 'rapia_cts_create');
   assert.equal(e.length, 2); assert.equal(e[0].write, true); assert.equal(e[0].object, 'New feature X'); assert.equal(e[0].ok, true);
@@ -85,7 +92,7 @@ test('success: a separate child with --enable-transports gets exactly one creati
 });
 
 test('cookie systems go through the same short-lived launch, without login accounting', async () => {
-  const h = await harness(env()); await h.init(); h.addSystem({ name: 'c', auth: 'cookie', cookieFile, readOnly: false }, null);
+  const h = await harness(env()); await h.init(); add(h, { name: 'c', auth: 'cookie', cookieFile, readOnly: false }, null);
   await connect(h, 'c');
   const r = await create(h, { description: 'x' });
   assert.equal(r.result.isError, undefined, text(r)); assert.match(text(r), new RegExp(NO));
@@ -95,7 +102,7 @@ test('cookie systems go through the same short-lived launch, without login accou
 });
 
 test('refusals: no connection, read-only connection, missing description, vsp without SAP; nothing is spawned for them', async () => {
-  const h = await harness(env()); await h.init(); h.addSystem({ name: 's' }, 'pw'); h.addSystem({ name: 'p', env: 'prd' }, 'pw');
+  const h = await harness(env()); await h.init(); add(h, { name: 's' }, 'pw'); add(h, { name: 'p', env: 'prd' }, 'pw');
   assert.equal(text(await create(h, { description: 'x' })), '연결된 시스템이 없습니다. 먼저 rapia_connect로 연결하세요.');
   assert.equal(h.spawnCount, 0);
   await connect(h, 'p');
@@ -116,7 +123,7 @@ test('refusals: no connection, read-only connection, missing description, vsp wi
 });
 
 test('a blocked system is refused with the block message and nothing is started', async () => {
-  const h = await harness(env()); await h.init(); h.addSystem({ name: 's' }, 'pw');
+  const h = await harness(env()); await h.init(); add(h, { name: 's' }, 'pw');
   await connect(h, 's');
   recordAuthFailure(h.system('s').id); recordAuthFailure(h.system('s').id);
   const r = await create(h, { description: 'x' });
@@ -127,7 +134,7 @@ test('a blocked system is refused with the block message and nothing is started'
 });
 
 test('a login rejection in the short-lived child stays counted; a second one blocks the system', async () => {
-  const h = await harness(env({ FAKE_VSP_CREATE_MODE: 'login-rejected' })); await h.init(); h.addSystem({ name: 's' }, 'pw');
+  const h = await harness(env({ FAKE_VSP_CREATE_MODE: 'login-rejected' })); await h.init(); add(h, { name: 's' }, 'pw');
   await connect(h, 's');
   const r = await create(h, { description: 'x' });
   assert.equal(r.result.isError, true);
@@ -141,7 +148,7 @@ test('a login rejection in the short-lived child stays counted; a second one blo
 });
 
 test('a short-lived child that ends at start with a rejected login is counted; any other start failure is given back', async () => {
-  const h = await harness(env({ FAKE_VSP_CREATE_START: 'exit', FAKE_VSP_CREATE_STDERR: 'Error: logon failed: 401 Unauthorized\n' })); await h.init(); h.addSystem({ name: 's' }, 'pw');
+  const h = await harness(env({ FAKE_VSP_CREATE_START: 'exit', FAKE_VSP_CREATE_STDERR: 'Error: logon failed: 401 Unauthorized\n' })); await h.init(); add(h, { name: 's' }, 'pw');
   await connect(h, 's');
   const r = await create(h, { description: 'x' });
   assert.equal(r.result.isError, true); assert.equal(failCount(h, 's'), 1);
@@ -152,7 +159,7 @@ test('a short-lived child that ends at start with a rejected login is counted; a
 });
 
 test('a creation error that is not a login rejection gives the attempt back and keeps the child text', async () => {
-  const h = await harness(env({ FAKE_VSP_CREATE_MODE: 'error', FAKE_VSP_CREATE_TEXT: 'create transport failed: package ZNOPE does not exist' })); await h.init(); h.addSystem({ name: 's' }, 'pw');
+  const h = await harness(env({ FAKE_VSP_CREATE_MODE: 'error', FAKE_VSP_CREATE_TEXT: 'create transport failed: package ZNOPE does not exist' })); await h.init(); add(h, { name: 's' }, 'pw');
   await connect(h, 's');
   const r = await create(h, { description: 'x', package: 'ZNOPE' });
   assert.equal(r.result.isError, true); assert.equal(r.result.content[0].text, 'create transport failed: package ZNOPE does not exist');
@@ -161,7 +168,7 @@ test('a creation error that is not a login rejection gives the attempt back and 
 });
 
 test('a vsp that still says the flag is required gets the Korean guidance line', async () => {
-  const h = await harness(env({ FAKE_VSP_CREATE_MODE: 'error', FAKE_VSP_CREATE_TEXT: REFUSED })); await h.init(); h.addSystem({ name: 's' }, 'pw');
+  const h = await harness(env({ FAKE_VSP_CREATE_MODE: 'error', FAKE_VSP_CREATE_TEXT: REFUSED })); await h.init(); add(h, { name: 's' }, 'pw');
   await connect(h, 's');
   const c = (await create(h, { description: 'x' })).result.content;
   assert.equal(c[0].text, REFUSED); assert.equal(c.at(-2).text, UNSUPPORTED); assert.match(c.at(-1).text, /^\[RAPIA\] 대상 시스템: s/);
@@ -170,7 +177,7 @@ test('a vsp that still says the flag is required gets the Korean guidance line',
 });
 
 test('the short-lived child is stopped on timeout and the attempt is given back', async () => {
-  const h = await harness(env({ FAKE_VSP_CREATE_MODE: 'hang' })); setSetting('callTimeoutSec', 1); await h.init(); h.addSystem({ name: 's' }, 'pw');
+  const h = await harness(env({ FAKE_VSP_CREATE_MODE: 'hang' })); setSetting('callTimeoutSec', 1); await h.init(); add(h, { name: 's' }, 'pw');
   await connect(h, 's');
   const r = await create(h, { description: 'x' });
   assert.equal(r.result.isError, true);
@@ -183,7 +190,7 @@ test('the short-lived child is stopped on timeout and the attempt is given back'
 });
 
 test('a session that ends during a creation stops the short-lived child at once', async () => {
-  const h = await harness(env({ FAKE_VSP_CREATE_MODE: 'hang' })); await h.init(); h.addSystem({ name: 's' }, 'pw');
+  const h = await harness(env({ FAKE_VSP_CREATE_MODE: 'hang' })); await h.init(); add(h, { name: 's' }, 'pw');
   await connect(h, 's');
   const pending = create(h, { description: 'x' });
   await until(() => lines(callsFile).some((c) => c.name === 'SAP'));
@@ -197,7 +204,7 @@ test('a session that ends during a creation stops the short-lived child at once'
 });
 
 test('two parallel creates for the same system run one after the other', async () => {
-  const h = await harness(env({ FAKE_VSP_CREATE_DELAY_MS: '300' })); await h.init(); h.addSystem({ name: 's' }, 'pw');
+  const h = await harness(env({ FAKE_VSP_CREATE_DELAY_MS: '300' })); await h.init(); add(h, { name: 's' }, 'pw');
   await connect(h, 's');
   const [a, b] = await Promise.all([create(h, { description: 'a' }), create(h, { description: 'b' })]);
   assert.match(text(a), new RegExp(NO)); assert.match(text(b), new RegExp(NO));
@@ -210,7 +217,7 @@ test('two parallel creates for the same system run one after the other', async (
 });
 
 test('a record whose extra options name --enable-transports is never launched, for the main child or the creation', async () => {
-  const h = await harness(env()); await h.init(); h.addSystem({ name: 's' }, 'pw');
+  const h = await harness(env()); await h.init(); add(h, { name: 's' }, 'pw');
   await connect(h, 's');
   // Hand-edited systems.json: the record gains the flag after the connect.
   const file = dataPath('systems.json');
@@ -234,4 +241,141 @@ test('the tool description still says: only after the user has no CTS and gave t
   const d = OWN_TOOLS.find((t) => t.name === 'rapia_cts_create').description;
   assert.ok(d.includes('사용할 CTS가 없다')); assert.ok(d.includes('설명을 알려준 뒤에만')); assert.ok(d.includes('설명을 지어내지 마세요'));
   assert.ok(d.includes('릴리즈는 사용자가 직접'));
+});
+
+// --- CTS task owner (sapUser) and the required package ---
+const PACKAGE_REQUIRED = '패키지가 필요합니다. 고치려는 오브젝트의 패키지를 SearchObject로 조회해 package로 넘기세요.';
+const OWNER_UNKNOWN = 'CTS 소유자로 쓸 SAP 사용자 ID를 알 수 없습니다. 사용자에게 SAP 사용자 ID(예: ADT의 Transport Organizer에 보이는 소유자)를 물어 rapia_system_save의 sapUser로 저장한 뒤 다시 시도하세요.';
+const OWNER_HINT = (v) => `SAP가 CTS 작업(task) 소유자를 받아들이지 않았습니다. 등록된 SAP 사용자 ID(${v})가 맞는지 사용자에게 확인하세요.`;
+const listCalls = () => lines(callsFile).filter((c) => c.name === 'ListTransports');
+const OWNER_TOOLS = 'SearchObject,GetSource,EditSource,ListTransports,SAP';
+
+test('cts owner: a missing or empty package is refused before anything is started', async () => {
+  const h = await harness(env({ FAKE_VSP_TOOLS: OWNER_TOOLS, FAKE_VSP_OWNERS: 'CB0000000007' })); await h.init(); h.addSystem({ name: 's' }, 'pw');
+  await connect(h, 's');
+  for (const args of [{ description: 'x' }, { description: 'x', package: '   ' }, { description: 'x', package: 5 }]) {
+    const r = await createRaw(h, args);
+    assert.equal(r.result.isError, true); assert.equal(text(r), PACKAGE_REQUIRED);
+  }
+  assert.equal(h.spawnCount, 1); assert.equal(launches().some(enabled), false); assert.deepEqual(listCalls(), []);
+  assert.deepEqual(toolCalls(h).map((e) => e.blocked), ['no_package', 'no_package', 'no_package']);
+  assert.equal('sapUser' in h.system('s'), false);
+});
+
+test('cts owner: the tool schema requires package and says to look it up with SearchObject', () => {
+  const t = OWN_TOOLS.find((x) => x.name === 'rapia_cts_create');
+  assert.deepEqual([...t.inputSchema.required].sort(), ['description', 'package']);
+  const d = t.inputSchema.properties.package.description;
+  assert.ok(d.includes('SearchObject')); assert.ok(d.includes('지어내지')); assert.equal(d.includes('선택'), false);
+});
+
+test('cts owner: the record sapUser is used as --user of the short-lived child, without any lookup', async () => {
+  const h = await harness(env({ FAKE_VSP_TOOLS: OWNER_TOOLS, FAKE_VSP_OWNERS: 'OTHER1' })); await h.init(); add(h, { name: 's' }, 'pw');
+  await connect(h, 's');
+  const r = await create(h, { description: 'x' });
+  assert.equal(r.result.isError, undefined, text(r)); assert.match(text(r), new RegExp(NO));
+  assert.equal(userArg(launches().find(enabled)), OWNER); assert.deepEqual(listCalls(), []);
+  // A sapUser saved by conversation after the connect is used for the next creation.
+  h.addSystem({ name: 't' }, 'pw');
+  await connect(h, 't');
+  const saved = await h.call('tools/call', { name: 'rapia_system_save', arguments: { name: 't', sapUser: 'cb0000000003' } });
+  assert.match(text(saved), /t 시스템을 고쳤습니다: sapUser/);
+  assert.equal(h.system('t').sapUser, 'CB0000000003');
+  assert.match(text(await create(h, { description: 'y' })), new RegExp(NO));
+  assert.equal(userArg(launches().filter(enabled).at(-1)), 'CB0000000003'); assert.deepEqual(listCalls(), []);
+});
+
+test('cts owner: a basic system uses its user and the short-lived child gets no extra flag', async () => {
+  const h = await harness(env({ FAKE_VSP_TOOLS: OWNER_TOOLS })); await h.init(); h.addSystem({ name: 'b', auth: 'basic', user: 'devuser' }, 'pw');
+  await connect(h, 'b');
+  const r = await create(h, { description: 'x' });
+  assert.equal(r.result.isError, undefined, text(r)); assert.match(text(r), new RegExp(NO));
+  const [main, short] = launches();
+  assert.equal(userArg(short), null); assert.deepEqual(short.argv.filter((x) => x !== '--enable-transports'), main.argv);
+  assert.equal(short.env.SAP_USER, 'devuser'); assert.deepEqual(listCalls(), []);
+  assert.equal('sapUser' in h.system('b'), false);
+});
+
+test('cts owner: without sapUser a saml system finds the one owner of its transports, saves it and uses it', async () => {
+  const h = await harness(env({ FAKE_VSP_TOOLS: OWNER_TOOLS, FAKE_VSP_OWNERS: 'cb0000000007,CB0000000007' })); await h.init(); h.addSystem({ name: 's' }, 'pw');
+  await connect(h, 's');
+  const r = await create(h, { description: 'x' });
+  assert.equal(r.result.isError, undefined, text(r)); assert.match(text(r), new RegExp(NO));
+  // The lookup went to the main child, once, and its content is not part of the answer.
+  const main = launches()[0];
+  assert.deepEqual(listCalls().map((c) => [c.pid, c.args]), [[main.pid, { request_status: 'DR' }]]);
+  assert.equal(text(r).includes('TSTK9001'), false);
+  const short = launches().find(enabled);
+  assert.equal(userArg(short), 'CB0000000007'); assert.equal(lines(callsFile).filter((c) => c.pid === short.pid).length, 1);
+  assert.equal(h.system('s').sapUser, 'CB0000000007');
+  const ev = h.events().filter((e) => e.type === 'cts_owner_detect');
+  assert.equal(ev.length, 1); assert.equal(ev[0].saved, true); assert.equal(ev[0].found, 1); assert.equal(ev[0].system, 's');
+  assert.deepEqual(toolCalls(h).map((e) => e.tool), ['rapia_cts_create']);
+  // Known from now on: no second lookup.
+  assert.match(text(await create(h, { description: 'y' })), new RegExp(NO));
+  assert.equal(listCalls().length, 1);
+});
+
+test('cts owner: cookie systems find the owner the same way', async () => {
+  const h = await harness(env({ FAKE_VSP_TOOLS: OWNER_TOOLS, FAKE_VSP_OWNERS: 'CB0000000008' })); await h.init();
+  h.addSystem({ name: 'c', auth: 'cookie', cookieFile, readOnly: false }, null);
+  await connect(h, 'c');
+  assert.match(text(await create(h, { description: 'x' })), new RegExp(NO));
+  assert.equal(userArg(launches().find(enabled)), 'CB0000000008'); assert.equal(h.system('c').sapUser, 'CB0000000008');
+});
+
+test('cts owner: no owner, two owners or a failed lookup refuse without starting the short-lived child', async () => {
+  const cases = [{ FAKE_VSP_OWNERS: '' }, { FAKE_VSP_OWNERS: 'CB0000000007,CB0000000009' }, { FAKE_VSP_LIST_MODE: 'error', FAKE_VSP_OWNERS: 'CB0000000007' }, { FAKE_VSP_TOOLS: SAP_TOOLS }];
+  for (const extra of cases) {
+    const h = await harness(env({ FAKE_VSP_TOOLS: OWNER_TOOLS, ...extra })); await h.init(); h.addSystem({ name: 's' }, 'pw');
+    await connect(h, 's');
+    const r = await create(h, { description: 'x' });
+    assert.equal(r.result.isError, true); assert.equal(text(r), OWNER_UNKNOWN, JSON.stringify(extra));
+    assert.equal(h.spawnCount, 1); assert.equal(launches().some(enabled), false);
+    assert.equal('sapUser' in h.system('s'), false);
+    assert.equal(toolCalls(h).pop().blocked, 'owner_unknown');
+    assert.equal(h.events().filter((e) => e.type === 'cts_owner_detect').length, 1);
+    await h.close();
+    fs.rmSync(logFile, { force: true }); fs.rmSync(callsFile, { force: true });
+  }
+});
+
+test('cts owner: main and secondary launches of a saml system never carry --user', async () => {
+  const h = await harness(env({ FAKE_VSP_TOOLS: OWNER_TOOLS })); await h.init();
+  add(h, { name: 's' }, 'pw'); add(h, { name: 'q', env: 'qa', url: 'https://q.example.invalid' }, 'pw');
+  await connect(h, 's');
+  assert.match(text(await h.call('tools/call', { name: 'rapia_read_other', arguments: { system: 'q', tool: 'GetSource', arguments: {} } })), /GetSource ok/);
+  await connect(h, 'q');
+  assert.equal(launches().length, 3);
+  for (const l of launches()) assert.equal(l.argv.includes('--user'), false, l.argv.join(' '));
+});
+
+test('cts owner: a task owner refusal gets the hint with the registered SAP user id', async () => {
+  const h = await harness(env({ FAKE_VSP_TOOLS: OWNER_TOOLS, FAKE_VSP_CREATE_MODE: 'owner-rejected' })); await h.init(); add(h, { name: 's' }, 'pw');
+  await connect(h, 's');
+  const c = (await create(h, { description: 'x' })).result.content;
+  assert.match(c[0].text, /조건 점검 실패/);
+  assert.ok(c.some((x) => x.text === OWNER_HINT(OWNER)), JSON.stringify(c));
+  assert.match(c.at(-1).text, /^\[RAPIA\] 대상 시스템: s/);
+  assert.equal(failCount(h, 's'), 0);
+});
+
+test('cts owner: rapia_status shows the SAP user id when it is set', async () => {
+  const h = await harness(env()); await h.init(); add(h, { name: 's' }, 'pw'); h.addSystem({ name: 't' }, 'pw');
+  await connect(h, 's');
+  const st = text(await h.call('tools/call', { name: 'rapia_status', arguments: {} }));
+  assert.ok(st.split('\n').includes(`SAP 사용자 ID: ${OWNER}`), st);
+  await connect(h, 't');
+  assert.equal(text(await h.call('tools/call', { name: 'rapia_status', arguments: {} })).includes('SAP 사용자 ID'), false);
+});
+
+test('cts owner: rapia_system_save takes sapUser, also on create, and refuses a bad one', async () => {
+  const h = await harness(env()); await h.init();
+  const r = await h.call('tools/call', { name: 'rapia_system_save', arguments: { name: 'n', url: 'https://n.example.invalid', client: '100', user: 'u@example.invalid', sapUser: 'dev_9' } });
+  assert.match(text(r), /n 시스템을 등록했습니다/); assert.equal(h.system('n').sapUser, 'DEV_9');
+  const bad = await h.call('tools/call', { name: 'rapia_system_save', arguments: { name: 'n', sapUser: 'u@example.invalid' } });
+  assert.equal(bad.result.isError, true); assert.match(text(bad), /SAP 사용자 ID는 비우거나/);
+  assert.equal(h.system('n').sapUser, 'DEV_9');
+  const schema = OWN_TOOLS.find((t) => t.name === 'rapia_system_save').inputSchema.properties;
+  assert.equal(typeof schema.sapUser.description, 'string');
 });

@@ -55,12 +55,13 @@ async function listAllTools(child) {
  * @param {{
  *   system: object, forceReadOnly?: boolean, baseEnv?: object,
  *   resolveVsp: () => Promise<{ path: string, version?: string } | { error: string }>,
- *   onSecret?: (secret: string) => void, transportsForCreate?: boolean,
- * }} opts transportsForCreate: only src/cts-create.mjs passes it (see buildLaunch); connection managers never do.
+ *   onSecret?: (secret: string) => void, transportsForCreate?: boolean, ownerUser?: string,
+ * }} opts transportsForCreate and ownerUser: only src/cts-create.mjs passes them (see buildLaunch); connection
+ *   managers never do.
  * @returns {Promise<{ system: object, readOnly: boolean, launch: object, secret: string | null, redact: string[], vspVersion: string }>}
  */
 export async function prepareConnection(opts) {
-  const { system, forceReadOnly = false, resolveVsp, baseEnv = process.env, transportsForCreate = false } = opts;
+  const { system, forceReadOnly = false, resolveVsp, baseEnv = process.env, transportsForCreate = false, ownerUser = '' } = opts;
 
   // A record that does not validate (hand-edited, or from an older version) is never connected.
   const problems = validateSystem(system);
@@ -87,7 +88,7 @@ export async function prepareConnection(opts) {
 
   let launch;
   try {
-    launch = buildLaunch(system, { vspPath: vsp.path, secret, baseEnv, forceReadOnly, transportsForCreate });
+    launch = buildLaunch(system, { vspPath: vsp.path, secret, baseEnv, forceReadOnly, transportsForCreate, ownerUser });
   } catch (e) {
     if (e.message === '비번이 등록되지 않았습니다') {
       throw new Error(`비번이 등록되지 않았습니다. 터미널에서 rapia system set-password "${system.name}" 명령으로 등록하세요.`);

@@ -168,10 +168,12 @@ async function systemAdd(ctx) {
   } else if (auth === 'cookie') {
     cookieFile = await field('쿠키 파일 위치 (비우면 기본 위치)', cookieFile);
   }
+  // The SAP user id that owns the tasks of transports RAPIA creates (not the login id). Empty keeps the current one.
+  const sapUser = (await field('SAP 사용자 ID (CTS 소유자, 모르면 비워 둠)', existing?.sapUser)).toUpperCase();
 
   // Validate before asking for the password, so a typo does not cost two password entries.
   const cand = {
-    name, customer, env, url, client, sid, language, auth, user, cookieFile: cookieFile || 'pending',
+    name, customer, env, url, client, sid, language, auth, user, cookieFile: cookieFile || 'pending', sapUser,
     readOnly: existing ? existing.readOnly || (existing.env === 'dev' && env !== 'dev') : env !== 'dev',
     extraArgs: existing ? existing.extraArgs : [],
   };
@@ -203,6 +205,7 @@ async function systemAdd(ctx) {
   const input = { name, customer, env, url, client, sid, language, auth };
   if (passwordNeeded) input.user = user;
   if (auth === 'cookie') input.cookieFile = cookieFile || dataPath('cookies', 'pending.txt');
+  if (sapUser) input.sapUser = sapUser;
   if (envLocked) input.readOnly = true;
   const r = upsertSystem(input, { allowProtected: true });
   let system = r.system;

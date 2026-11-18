@@ -5,18 +5,18 @@ import { fileURLToPath } from 'node:url';
 import { isMainModule } from './is-main.mjs';
 import { createLineReader, writeMessage } from './jsonrpc.mjs';
 import { dataPath } from './paths.mjs';
-import { readJson, getSetting } from './store.mjs';
-import { listSystems, upsertSystem, describeSystem, PROTECTED_FIELDS, SYSTEMS_UNREADABLE } from './systems.mjs';
+import { readJson, getSetting, callTimeoutSec } from './store.mjs';
+import { listSystems, upsertSystem, describeSystem, PROTECTED_FIELDS, SYSTEMS_UNREADABLE, SAP_USER_ID_RE } from './systems.mjs';
 import { createLogger, readEvents, formatEvent, objectOf } from './log.mjs';
 import { startVspChild, redactText } from './vsp-child.mjs';
 import { createConnectionManager, createLoginGuard, VERBOSE_MAX } from './primary.mjs';
 import { createSecondary } from './secondary.mjs';
-import { createCtsCreator, CTS_TOOL } from './cts-create.mjs';
+import { createCtsCreator, CTS_TOOL, CTS_PACKAGE_REQUIRED, CTS_OWNER_UNKNOWN, ctsOwnerHint, isTaskOwnerRefusal, ownersOf } from './cts-create.mjs';
 import { OWN_TOOLS, OWN_NAMES, LOG_LIMIT_MAX } from './own-tools.mjs';
 import { vspFunctions, createVspTool, VSP_CHECK_MS } from './vsp-tool.mjs';
 import {
   MSG, refusalFor, applyTransportRule, validateCallParams, unblockedFrom, visibleChildTools,
-  universalToolName, redactDeep, sidClient, isWriteTool, decorateResult,
+  universalToolName, redactDeep, sidClient, isWriteTool, decorateResult, resultText,
 } from './guards.mjs';
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
@@ -158,6 +158,15 @@ export function createRelay(deps) {
     return toolResult(lines.join('\n'));
   }
 
+  /** The registry's current record of a connected system (it may have changed since the connect), else system. */
+  function freshRecord(system) {
+    try {
+      return listSystems().find((x) => x.id === system.id) || system;
+    } catch {
+      return system;
+    }
+  }
+
   async function statusTool() {
     const lines = [];
     const primary = mgr.current;
@@ -172,6 +181,8 @@ export function createRelay(deps) {
       lines.push(`SID/클라이언트: ${sidClient(s)}`);
       lines.push(primary.readOnly ? '읽기 전용' : '쓰기 가능');
       lines.push(`인증 방식: ${s.auth}`);
+      const sapUser = freshRecord(s).sapUser;
+      if (sapUser) lines.push(`SAP 사용자 ID: ${sapUser}`);
     } else {
       lines.push('현재 시스템: 연결 없음');
     }
@@ -185,7 +196,7 @@ export function createRelay(deps) {
   function systemSaveTool(args) {
     const input = {};
     // auth is never taken from the conversation: a system created here is always saml.
-    for (const k of ['name', 'customer', 'env', 'url', 'client', 'sid', 'language', 'user', ...PROTECTED_FIELDS]) {
+    for (const k of ['name', 'customer', 'env', 'url', 'client', 'sid', 'language', 'user', 'sapUser', ...PROTECTED_FIELDS]) {
       if (k !== 'auth' && args[k] !== undefined) input[k] = args[k];
     }
     const authGiven = Object.hasOwn(args, 'auth');
@@ -227,6 +238,41 @@ export function createRelay(deps) {
   }
 
   /**
+   * The SAP user id that owns the new transport's task: the record's sapUser; for basic systems the login user;
+   * otherwise (saml or cookie without sapUser) the one distinct owner of the connection user's transports, read
+   * through the main child's ListTransports and saved as sapUser. null when it cannot be known. The lookup is logged
+   * as one cts_owner_detect event; its content is never returned.
+   */
+  async function ctsOwner(conn) {
+    const record = freshRecord(conn.system);
+    if (record.sapUser) return record.sapUser;
+    if (conn.system.auth === 'basic') return conn.system.user;
+    let owners = [];
+    let reason;
+    if (conn.tools.some((t) => t && t.name === 'ListTransports')) {
+      try {
+        const r = await conn.forwardCall({ name: 'ListTransports', arguments: { request_status: 'DR' } }, callTimeoutSec() * 1000);
+        owners = ownersOf(r);
+        if (r && r.isError) reason = 'list_failed';
+      } catch (e) {
+        reason = e && e.code ? String(e.code) : 'list_failed';
+      }
+    } else {
+      reason = 'no_list_tool';
+    }
+    const one = owners.length === 1 && SAP_USER_ID_RE.test(owners[0]) ? owners[0] : null;
+    let saved = false;
+    if (one && record !== conn.system) {
+      try {
+        upsertSystem({ name: record.name, sapUser: one });
+        saved = true;
+      } catch { /* used for this creation only */ }
+    }
+    log.event('cts_owner_detect', { system: conn.system.name, found: owners.length, saved, ...(reason ? { reason } : {}) });
+    return one;
+  }
+
+  /**
    * The only path to vsp's hidden SAP tool: create a transport request, nothing else. The call goes to a short-lived
    * child started for it alone (src/cts-create.mjs), never to the main connection's child.
    */
@@ -242,13 +288,19 @@ export function createRelay(deps) {
     if (!conn) return no(MSG.ctsNotConnected, 'not_connected');
     if (conn.readOnly) return no(MSG.ctsReadOnly, 'read_only');
     if (!description) return no(MSG.ctsNoDescription, 'no_description');
+    const pkg = typeof args.package === 'string' ? args.package.trim() : '';
+    if (!pkg) return no(CTS_PACKAGE_REQUIRED, 'no_package');
     const sap = universalToolName(conn.tools);
     if (!sap) return no(MSG.ctsUnsupported, 'no_cts_tool');
-    const pkg = typeof args.package === 'string' ? args.package.trim() : '';
-    const params = { name: sap, arguments: { action: 'system', params: { type: 'create_transport', description, ...(pkg ? { package: pkg } : {}) } } };
+    const owner = await ctsOwner(conn);
+    if (!owner) return no(CTS_OWNER_UNKNOWN, 'owner_unknown');
+    const params = { name: sap, arguments: { action: 'system', params: { type: 'create_transport', description, package: pkg } } };
     const started = now();
-    const r = await cts.create(conn.system, params);
-    const result = r.result ? redactAll(r.result) : toolResult(r.text, true);
+    const r = await cts.create(conn.system, params, { ownerUser: owner });
+    let result = r.result ? redactAll(r.result) : toolResult(r.text, true);
+    if (result && result.isError && isTaskOwnerRefusal(resultText(result))) {
+      result = { ...result, content: [...(Array.isArray(result.content) ? result.content : []), { type: 'text', text: ctsOwnerHint(owner) }] };
+    }
     const done = { ...fields, ok: !(result && result.isError), ms: now() - started };
     if (r.blocked) done.blocked = r.blocked;
     try { done.bytes = Buffer.byteLength(JSON.stringify(result ?? null)); } catch { /* unserializable */ }

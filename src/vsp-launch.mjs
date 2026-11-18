@@ -1,7 +1,7 @@
 // How the vsp child process is launched for a registered SAP system.
 import fs from 'node:fs';
 import { callTimeoutSec } from './store.mjs';
-import { rejectedExtraArgs, extraArgsMessage, optionName, canonicalExtraArgs } from './systems.mjs';
+import { rejectedExtraArgs, extraArgsMessage, optionName, canonicalExtraArgs, SAP_USER_ID_RE, SAP_USER_ID_MESSAGE } from './systems.mjs';
 
 // Confirmed on the real system: --expect SID.client works with SAML and a wrong pin is refused before logon.
 export const EXPECT_ENABLED = true;
@@ -48,14 +48,20 @@ function splitDisallowedOps(extraArgs) {
 
 /**
  * @param {object} system registered system (read only)
- * @param {{ vspPath: string, secret: string | null, baseEnv?: object, forceReadOnly?: boolean, transportsForCreate?: boolean }} opts
+ * @param {{
+ *   vspPath: string, secret: string | null, baseEnv?: object, forceReadOnly?: boolean, transportsForCreate?: boolean,
+ *   ownerUser?: string,
+ * }} opts
  *   transportsForCreate: the launch of the short-lived child of rapia_cts_create (src/cts-create.mjs is its only
  *   caller): adds --enable-transports and leaves SAP_ENABLE_TRANSPORTS unset. Writable systems only. Every other
  *   launch (main and secondary connections) never has the flag and sets SAP_ENABLE_TRANSPORTS=false.
+ *   ownerUser: the SAP user id that owns the new transport's task. Used only with transportsForCreate and only for
+ *   saml and cookie systems, as --user <id> (vsp then has a user name but no password, so no basic login is tried).
+ *   A basic launch carries the user already. Every other launch ignores it and never has --user.
  * @returns {{ command: string, args: string[], env: object }}
  */
 export function buildLaunch(system, opts) {
-  const { vspPath, secret, baseEnv = process.env, forceReadOnly = false, transportsForCreate = false } = opts;
+  const { vspPath, secret, baseEnv = process.env, forceReadOnly = false, transportsForCreate = false, ownerUser = '' } = opts;
   const readOnly = system.readOnly !== false || forceReadOnly; // writable only when the record says exactly false
   if (transportsForCreate && readOnly) throw new Error('읽기 전용 시스템에서는 CTS를 만들 수 없습니다');
 
@@ -84,6 +90,10 @@ export function buildLaunch(system, opts) {
   if (KEEPALIVE) args.push('--keepalive', KEEPALIVE);
   args.push('--call-timeout', String(callTimeoutSec()));
   if (transportsForCreate) args.push('--enable-transports');
+  if (transportsForCreate && ownerUser && (system.auth === 'saml' || system.auth === 'cookie')) {
+    if (typeof ownerUser !== 'string' || !SAP_USER_ID_RE.test(ownerUser)) throw new Error(SAP_USER_ID_MESSAGE);
+    args.push('--user', ownerUser.toUpperCase());
+  }
   // Passed in canonical spelling whatever the record says (vsp may not accept --BLOCK_FREE_SQL).
   const { rest, value } = splitDisallowedOps(canonicalExtraArgs(extra || []));
   args.push(OPT, value, ...rest);

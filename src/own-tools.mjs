@@ -42,7 +42,8 @@ export const OWN_TOOLS = [
         client: { type: 'string', description: '클라이언트 (숫자 3자리, 새 시스템에만 적용)' },
         sid: { type: 'string', description: 'SID (영숫자 3자, 새 시스템에만 적용)' },
         language: { type: 'string', description: '로그인 언어 (영문 2자)' },
-        user: { type: 'string', description: '사용자' },
+        user: { type: 'string', description: '로그인 아이디 (SAML이면 보통 이메일 주소)' },
+        sapUser: { type: 'string', description: 'SAP 사용자 ID (CTS 작업 소유자, 영문/숫자/밑줄 12자 이내). 로그인 아이디와 다를 수 있으며 로그인에는 쓰지 않습니다' },
       },
       required: ['name'],
     },
@@ -68,9 +69,9 @@ export const OWN_TOOLS = [
       type: 'object',
       properties: {
         description: { type: 'string', description: '사용자가 알려준 새 CTS의 설명' },
-        package: { type: 'string', description: '패키지 (선택)' },
+        package: { type: 'string', description: '고치려는 오브젝트의 패키지. SearchObject로 조회해 넘기고 지어내지 마세요' },
       },
-      required: ['description'],
+      required: ['description', 'package'],
     },
   },
   {

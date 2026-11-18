@@ -15,6 +15,43 @@ export const CTS_TOOL = 'rapia_cts_create';
 /** Added to the timeout text: the request may exist although no answer came. */
 export const CTS_TIMEOUT_NOTE = 'CTS가 만들어졌을 수 있습니다. 다시 만들지 말고 사용자에게 ADT에서 확인해 달라고 하세요.';
 
+/** The refusal for a creation without a package (vsp requires one). */
+export const CTS_PACKAGE_REQUIRED = '패키지가 필요합니다. 고치려는 오브젝트의 패키지를 SearchObject로 조회해 package로 넘기세요.';
+
+/** The refusal when the SAP user id for the task owner is neither registered nor found. */
+export const CTS_OWNER_UNKNOWN = 'CTS 소유자로 쓸 SAP 사용자 ID를 알 수 없습니다. 사용자에게 SAP 사용자 ID(예: ADT의 Transport Organizer에 보이는 소유자)를 물어 rapia_system_save의 sapUser로 저장한 뒤 다시 시도하세요.';
+
+/** Added when SAP still refused the task (empty or wrong owner). */
+export const ctsOwnerHint = (id) => `SAP가 CTS 작업(task) 소유자를 받아들이지 않았습니다. 등록된 SAP 사용자 ID(${id})가 맞는지 사용자에게 확인하세요.`;
+
+/** Whether a creation answer is SAP's refusal of the task part (the owner). */
+export function isTaskOwnerRefusal(textValue) {
+  return typeof textValue === 'string' && (textValue.includes('조건 점검 실패') || textValue.includes('tm:task'));
+}
+
+/**
+ * The distinct non-empty owner values (upper-case) of a ListTransports result: every "owner" key (any case, any
+ * depth) of the JSON texts and of structuredContent. Text that is not JSON gives none.
+ */
+export function ownersOf(result) {
+  const found = new Set();
+  const walk = (v, depth) => {
+    if (depth > 20 || v === null || typeof v !== 'object') return;
+    if (Array.isArray(v)) { for (const x of v) walk(x, depth + 1); return; }
+    for (const [k, x] of Object.entries(v)) {
+      if (k.toLowerCase() === 'owner' && typeof x === 'string' && x.trim()) found.add(x.trim().toUpperCase());
+      else walk(x, depth + 1);
+    }
+  };
+  if (!result || result.isError) return [];
+  for (const c of Array.isArray(result.content) ? result.content : []) {
+    if (!c || c.type !== 'text' || typeof c.text !== 'string') continue;
+    try { walk(JSON.parse(c.text), 0); } catch { /* not JSON */ }
+  }
+  walk(result.structuredContent, 0);
+  return [...found];
+}
+
 /**
  * @param {{
  *   log: object, env: object, resolveVsp: Function, spawnLaunch: Function, secrets: Set<string>,
@@ -52,10 +89,11 @@ export function createCtsCreator(deps) {
   /**
    * Create one transport request on system (the writable system of the main connection) with params, the creation
    * call. Two calls for one system run one after the other (the login lock is held until the child is stopped).
+   * ownerUser: the SAP user id for the task owner, given to saml and cookie launches as --user (see buildLaunch).
    * @returns {Promise<{ result: object } | { text: string, blocked?: string }>} result: the child's answer, with
    *   the login lines added when it was a rejected login
    */
-  function create(system, params) {
+  function create(system, params, { ownerUser = '' } = {}) {
     return guard.withLogin(system.id, async () => {
       if (isEnded()) return { text: MSG.childGone };
       try {
@@ -66,7 +104,7 @@ export function createCtsCreator(deps) {
       }
       let prepared;
       try {
-        prepared = await prepareConnection({ system, resolveVsp, baseEnv: env, onSecret: (s) => secrets.add(s), transportsForCreate: true });
+        prepared = await prepareConnection({ system, resolveVsp, baseEnv: env, onSecret: (s) => secrets.add(s), transportsForCreate: true, ownerUser });
       } catch (e) {
         const reason = reasonOf(e);
         log.event('connect_failed', { system: system.name, auth: system.auth, reason: reason.slice(0, 500), ...extra });

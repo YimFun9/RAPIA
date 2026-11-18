@@ -172,3 +172,28 @@ test('I8: validateSystem uses the allow-list message', () => {
   assert.deepEqual(validateSystem({ ...base, extraArgs: ['--verbose', '--block-free-sql'] }),
     ['허용되지 않는 추가 옵션입니다: --verbose. 쓸 수 있는 옵션: --allowed-packages <패키지>, --block-free-sql, --disallowed-ops <글자>']);
 });
+
+const sysBase = { name: 'o', url: 'https://o.example.invalid', client: '100', user: 'u@example.invalid' };
+test('cts owner: sapUser is optional, stored upper-case, not protected and validated in shape', () => {
+  const a = upsertSystem(sysBase).system;
+  assert.equal('sapUser' in a, false); assert.deepEqual(validateSystem(a), []);
+  const b = upsertSystem({ name: 'o', sapUser: ' cb0000000001 ' });
+  assert.deepEqual(b.changed, ['sapUser']); assert.equal(b.system.sapUser, 'CB0000000001');
+  assert.equal(findSystem('o').sapUser, 'CB0000000001');
+  assert.equal(PROTECTED_FIELDS.includes('sapUser'), false);
+  assert.equal(upsertSystem({ ...sysBase, name: 'o2', sapUser: 'dev_1' }).system.sapUser, 'DEV_1');
+  for (const bad of ['a b', 'x'.repeat(13), 'u@example.invalid', '-x', 5]) {
+    assert.ok(validateSystem({ ...a, sapUser: bad }).includes('SAP 사용자 ID는 비우거나 영문, 숫자, 밑줄로 된 12자 이내여야 합니다.'), String(bad));
+  }
+  assert.throws(() => upsertSystem({ name: 'o', sapUser: 'not valid!' }), /SAP 사용자 ID/);
+  assert.equal(findSystem('o').sapUser, 'CB0000000001');
+  for (const ok of ['', 'A', 'x'.repeat(12), 'Ab_9']) assert.deepEqual(validateSystem({ ...a, sapUser: ok }), [], ok);
+});
+test('cts owner: export and import carry sapUser', () => {
+  upsertSystem({ ...sysBase, sapUser: 'CB0000000001' });
+  const data = exportSystems();
+  assert.equal(data.systems[0].sapUser, 'CB0000000001');
+  fs.rmSync(dataPath('systems.json'));
+  importSystems(JSON.parse(JSON.stringify(data)));
+  assert.equal(findSystem('o').sapUser, 'CB0000000001');
+});

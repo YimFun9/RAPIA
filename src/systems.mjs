@@ -11,8 +11,15 @@ export const PROTECTED_FIELDS = ['url', 'readOnly', 'auth', 'cookieFile', 'extra
 /** Fields whose change by import is shown field by field and needs the user's yes. */
 export const IMPORT_CONFIRM_FIELDS = [...PROTECTED_FIELDS, 'user', 'env'];
 
-const STRING_FIELDS = ['customer', 'url', 'client', 'sid', 'language', 'user', 'cookieFile'];
-const SYSTEM_KEYS = ['id', 'name', 'customer', 'env', 'url', 'client', 'sid', 'language', 'auth', 'user', 'cookieFile', 'readOnly', 'extraArgs'];
+const STRING_FIELDS = ['customer', 'url', 'client', 'sid', 'language', 'user', 'cookieFile', 'sapUser'];
+const SYSTEM_KEYS = ['id', 'name', 'customer', 'env', 'url', 'client', 'sid', 'language', 'auth', 'user', 'sapUser', 'cookieFile', 'readOnly', 'extraArgs'];
+
+/**
+ * sapUser: the SAP user id that owns the tasks of transports RAPIA creates (vsp writes it as the task owner). It is
+ * not the login id (with SAML that is an e-mail address) and is never used to log in. Stored upper-case.
+ */
+export const SAP_USER_ID_RE = /^[A-Za-z0-9_]{1,12}$/;
+export const SAP_USER_ID_MESSAGE = 'SAP 사용자 ID는 비우거나 영문, 숫자, 밑줄로 된 12자 이내여야 합니다.';
 const ENVS = ['dev', 'qa', 'prd'];
 const AUTHS = ['saml', 'basic', 'cookie'];
 
@@ -156,6 +163,7 @@ function normalizeField(key, value) {
   if (key === 'extraArgs') return Array.isArray(value) ? canonicalExtraArgs(value) : value;
   let text = String(value ?? '').trim();
   if (key === 'url') text = text.replace(/\/+$/, '');
+  if (key === 'sapUser') text = text.toUpperCase();
   return text;
 }
 
@@ -196,6 +204,7 @@ function applyUpsert(systems, input, opts) {
       cookieFile: allowProtected ? given.cookieFile ?? '' : '',
       readOnly: allowProtected && given.readOnly !== undefined ? given.readOnly : env !== 'dev',
       extraArgs: allowProtected && given.extraArgs !== undefined ? given.extraArgs : [],
+      ...(given.sapUser ? { sapUser: given.sapUser } : {}),
     };
   } else {
     system = { ...systems[index] };
@@ -244,6 +253,9 @@ export function validateSystem(s) {
   if (s.auth === 'cookie' && !s.cookieFile) problems.push('쿠키 인증에는 쿠키 파일이 필요합니다.');
   if (s.sid && !/^[A-Za-z0-9]{3}$/.test(s.sid)) problems.push('SID는 비우거나 영숫자 3자여야 합니다.');
   if (s.language && !/^[A-Za-z]{2}$/.test(s.language)) problems.push('언어는 비우거나 영문 2자여야 합니다.');
+  if (s.sapUser !== undefined && s.sapUser !== '' && !(typeof s.sapUser === 'string' && SAP_USER_ID_RE.test(s.sapUser))) {
+    problems.push(SAP_USER_ID_MESSAGE);
+  }
   if (typeof s.readOnly !== 'boolean') problems.push('읽기 전용은 true 또는 false여야 합니다');
   const args = s.extraArgs === undefined ? [] : s.extraArgs;
   if (!Array.isArray(args) || args.some((a) => typeof a !== 'string')) {
