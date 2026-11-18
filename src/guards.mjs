@@ -50,7 +50,9 @@ export function isTransportChangeTool(name) {
 }
 
 /** Write tools that take no transport, so the CTS rule cannot protect them. Blocked until verified (any case). */
-export const BLOCKED_TOOLS = Object.freeze(['SetTextElements', 'CloneObject', 'MoveObject', 'DeployZip', 'InstallZADTVSP']);
+export const BLOCKED_TOOLS = Object.freeze([
+  'SetTextElements', 'CloneObject', 'MoveObject', 'DeployZip', 'InstallZADTVSP', 'InstallAbapGit', 'InstallDummyTest',
+]);
 
 export const MSG = Object.freeze({
   sapRefused: '범용 SAP 도구는 RAPIA에서 사용할 수 없습니다. 개별 도구를 사용하세요.',

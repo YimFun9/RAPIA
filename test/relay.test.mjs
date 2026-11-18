@@ -220,7 +220,8 @@ test('I3: a record that does not validate is not connectable, on either connecti
     editRecord(h, 'p', mutate);
     for (const r of [await connectTo(h, 'p'), await h.call('tools/call', { name: 'rapia_read_other', arguments: { system: 'p', tool: 'GetSource' } })]) {
       assert.equal(r.result.isError, true);
-      assert.match(text(r), /^등록 정보가 올바르지 않아 연결하지 않았습니다: .+\. 터미널에서 rapia system add로 다시 등록하세요\.$/);
+      // Follow-up E: the text names the commands that repair the record (readonly, options) besides add.
+      assert.match(text(r), /^등록 정보가 올바르지 않아 연결하지 않았습니다: .+\. 터미널에서 rapia system readonly "p" on\|off, rapia system options "p" -- 또는 rapia system add로 고치세요\.$/);
     }
     assert.equal(h.spawnCount, 0); assert.equal(failCount(h, p.id), 0);
     await h.close();
@@ -322,4 +323,20 @@ test('M1: an unreadable or malformed systems.json is a readable refusal from eve
     assert.equal(h.spawnCount, 0); assert.equal(fs.readFileSync(path.join(h.home, 'systems.json'), 'utf8'), content);
     await h.close();
   }
+});
+
+// --- Follow-up: G ---
+
+test('G: cookie values are redacted only when long, or session-like and 8 characters or more', async () => {
+  const dir = tempDir('rapia-cookie-');
+  const cookieFile = path.join(dir, 'c.txt');
+  const line = (name, value, http = false) => `${http ? '#HttpOnly_' : ''}s.example.invalid\tFALSE\t/\tTRUE\t0\t${name}\t${value}`;
+  fs.writeFileSync(cookieFile, ['# Netscape HTTP Cookie File',
+    line('sap-usercontext', 'sap-client=100'), line('SAP_SESSIONID_ABC', 'Sess-Val-9', true), line('MYSAPSSO2', 'Sso-Val-8'),
+    line('other', 'LongPlainValue-16x'), line('other2', 'shortval'), line('authx', 'abc1234'), line('jwt_a', 'Jwt-Val-8')].join('\n') + '\n');
+  const stderr = 'values sap-client=100 Sess-Val-9 Sso-Val-8 LongPlainValue-16x shortval abc1234 Jwt-Val-8 end';
+  const h = await harness({ FAKE_VSP_MODE: 'exit-at-start', FAKE_VSP_STDERR: stderr }); await h.init();
+  h.addSystem({ name: 'c', auth: 'cookie', cookieFile }, null);
+  const r = await h.call('tools/call', { name: 'rapia_connect', arguments: { system: 'c' } });
+  assert.match(text(r), /values sap-client=100 \*\*\* \*\*\* \*\*\* shortval abc1234 \*\*\* end/);
 });

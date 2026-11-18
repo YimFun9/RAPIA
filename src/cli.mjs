@@ -6,6 +6,7 @@ import { getSetting, setSetting } from './store.mjs';
 import {
   listSystems, findSystem, findSystemByName, upsertSystem, removeSystem, validateSystem, maskUser,
   describeSystem, exportSystems, importSystems, previewImport, rejectedExtraArgs, extraArgsMessage,
+  canonicalExtraArgs,
 } from './systems.mjs';
 import { setSecret, deleteSecret, secretBackend } from './secrets.mjs';
 import { clearAuthFailures, isAuthBlocked } from './authguard.mjs';
@@ -341,9 +342,10 @@ async function systemOptions(ctx, args) {
     ctx.out(current.length ? `추가 옵션: ${current.join(' ')}` : '추가 옵션이 없습니다.');
     return 0;
   }
-  const extraArgs = args.slice(dash + 1);
-  const rejected = rejectedExtraArgs(extraArgs);
+  const given = args.slice(dash + 1);
+  const rejected = rejectedExtraArgs(given);
   if (rejected.length > 0) { ctx.out(extraArgsMessage(rejected)); ctx.out('저장하지 않았습니다.'); return 1; }
+  const extraArgs = canonicalExtraArgs(given); // stored as vsp spells them
   ctx.out(`현재: ${current.length ? current.join(' ') : '(없음)'}`);
   ctx.out(`새 값: ${extraArgs.length ? extraArgs.join(' ') : '(없음)'}`);
   if (!(await ctx.yes('추가 옵션을 바꿉니까? (yes 입력)'))) { ctx.out('취소했습니다.'); return 1; }

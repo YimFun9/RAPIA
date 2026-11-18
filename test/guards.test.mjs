@@ -10,7 +10,17 @@ const TOOLS = [schema('EditSource', true), schema('GetTransport', true), schema(
 const NO_CTS = 'CTS 번호가 없습니다. 임의로 고르지 말고 사용자에게 "사용할 CTS가 있습니까?"라고 물으세요. 있으면 번호를 받아 transport 인자로 넘기고, 없으면 새 CTS의 설명을 받아 rapia_cts_create로 만든 뒤 그 번호를 넘기세요. 로컬($TMP) 오브젝트라면 transport에 "$TMP"를 넘기세요.';
 
 test('BLOCKED_TOOLS lists the write tools without a transport parameter', () => {
-  assert.deepEqual(BLOCKED_TOOLS, ['SetTextElements', 'CloneObject', 'MoveObject', 'DeployZip', 'InstallZADTVSP']);
+  assert.deepEqual(BLOCKED_TOOLS, ['SetTextElements', 'CloneObject', 'MoveObject', 'DeployZip', 'InstallZADTVSP', 'InstallAbapGit', 'InstallDummyTest']);
+});
+
+test('H: InstallAbapGit, InstallDummyTest and InstallZADTVSP are default-blocked in any case and can be unblocked', () => {
+  for (const n of ['InstallAbapGit', 'installabapgit', 'InstallDummyTest', 'INSTALLDUMMYTEST', 'InstallZADTVSP', 'installzadtvsp']) {
+    assert.deepEqual(refusalFor(n, []), { text: `${n}는 CTS를 지정할 수 없는 쓰기 도구라 RAPIA에서 막아 두었습니다. 필요하면 사용자에게 알리세요.`, blocked: 'no_transport_param' }, n);
+    assert.equal(refusalFor(n, [n.toLowerCase()]), null, n);
+  }
+  const names = visibleChildTools([schema('InstallAbapGit'), schema('InstallDummyTest'), schema('GetSource')], []).map((t) => t.name);
+  assert.deepEqual(names, ['GetSource']);
+  assert.deepEqual(visibleChildTools([schema('InstallAbapGit')], ['installabapgit']).map((t) => t.name), ['InstallAbapGit']);
 });
 
 test('refusalFor: universal SAP tool, unknown rapia_ name, delete and default-blocked tools', () => {

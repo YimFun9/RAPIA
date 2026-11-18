@@ -148,3 +148,10 @@ test('M8: one SAP_/VSP_ environment filter, shared with the vsp manager', async 
   const managerMod = await import('../src/vsp-manager.mjs');
   assert.equal(typeof launchMod.vspEnv, 'function'); assert.equal(managerMod.vspEnv, launchMod.vspEnv);
 });
+
+test('C: extra options are passed to vsp in canonical spelling; values keep their spelling', () => {
+  const extraArgs = ['--BLOCK_FREE_SQL', '--Allowed_Packages=Z_Mixed*', '--ALLOWED-PACKAGES', 'ZAbc', '--Disallowed_Ops', 'u'];
+  const a = buildLaunch({ ...base, extraArgs }, { vspPath: 'v', secret: 'p', baseEnv: {} }).args;
+  assert.deepEqual(a.slice(a.indexOf('--disallowed-ops')), ['--disallowed-ops', 'DU', '--block-free-sql', '--allowed-packages=Z_Mixed*', '--allowed-packages', 'ZAbc']);
+  assert.equal(a.some((x) => x.startsWith('--') && /[A-Z_]/.test(x.split('=')[0])), false);
+});

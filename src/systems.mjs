@@ -9,7 +9,7 @@ import { readJson, writeJsonAtomic } from './store.mjs';
 export const PROTECTED_FIELDS = ['url', 'readOnly', 'auth', 'cookieFile', 'extraArgs', 'sid', 'client'];
 
 /** Fields whose change by import is shown field by field and needs the user's yes. */
-export const IMPORT_CONFIRM_FIELDS = [...PROTECTED_FIELDS, 'user'];
+export const IMPORT_CONFIRM_FIELDS = [...PROTECTED_FIELDS, 'user', 'env'];
 
 const STRING_FIELDS = ['customer', 'url', 'client', 'sid', 'language', 'user', 'cookieFile'];
 const SYSTEM_KEYS = ['id', 'name', 'customer', 'env', 'url', 'client', 'sid', 'language', 'auth', 'user', 'cookieFile', 'readOnly', 'extraArgs'];
@@ -24,6 +24,18 @@ export function optionName(a) {
   const l = String(a).toLowerCase();
   const eq = l.indexOf('=');
   return (eq < 0 ? l : l.slice(0, eq)).replace(/_/g, '-');
+}
+
+/**
+ * extraArgs with every option element (one starting with --) in canonical spelling: the name lower case with -
+ * for _, any =value part kept as given. Separate values and other elements are kept as they are.
+ */
+export function canonicalExtraArgs(args) {
+  return args.map((a) => {
+    if (typeof a !== 'string' || !a.startsWith('--')) return a;
+    const eq = a.indexOf('=');
+    return optionName(a) + (eq < 0 ? '' : a.slice(eq));
+  });
 }
 
 // The extra vsp options a user may add (an allow-list): each takes the value its check accepts, or none.
@@ -141,7 +153,7 @@ function normalizeField(key, value) {
   if (key === 'name') return String(value ?? '').trim();
   // readOnly, env and auth are kept as given so validateSystem can reject bad values.
   if (key === 'readOnly' || key === 'env' || key === 'auth') return value;
-  if (key === 'extraArgs') return Array.isArray(value) ? [...value] : value;
+  if (key === 'extraArgs') return Array.isArray(value) ? canonicalExtraArgs(value) : value;
   let text = String(value ?? '').trim();
   if (key === 'url') text = text.replace(/\/+$/, '');
   return text;

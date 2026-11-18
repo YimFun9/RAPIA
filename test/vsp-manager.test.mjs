@@ -470,3 +470,36 @@ test('deferred 50: checkUpdate re-reads the state before writing, so it never pu
   assert.equal(r.latest, '2.64.0');
   assert.equal(stateOf().version, '2.63.0'); assert.equal(stateOf().latestSeen, '2.64.0'); assert.equal(stateOf().lastCheck, 5_000_000);
 });
+
+// --- Follow-up: F ---
+
+const STATE_UNREADABLE = { error: 'vsp 설치 기록을 읽지 못했습니다. rapia vsp install로 다시 설치하세요.' };
+
+test('F: a state.json that exists but cannot be parsed refuses the managed copy instead of skipping the hash check', async () => {
+  placeManaged('2.62.1');
+  for (const bad of ['{broken', 'null', '[1]', '"x"']) {
+    fs.writeFileSync(path.join(dir, 'vsp', 'state.json'), bad);
+    assert.deepEqual(await resolveVsp({ runVersion, env: {} }), STATE_UNREADABLE, bad);
+    assert.equal(stateRaw(), bad); // left as it is
+  }
+});
+
+test('F: a state.json that cannot be read refuses the managed copy', async () => {
+  placeManaged('2.62.1');
+  fs.writeFileSync(path.join(dir, 'vsp', 'state.json'), '{}');
+  const unreadable = fsWith({
+    readFileSync(f, ...r) {
+      if (String(f).includes('state.json')) { const e = new Error('EACCES: denied'); e.code = 'EACCES'; throw e; }
+      return fs.readFileSync(f, ...r);
+    },
+  });
+  assert.deepEqual(await resolveVsp({ runVersion, env: {}, fs: unreadable }), STATE_UNREADABLE);
+});
+
+test('F: an absent state.json is accepted once and recorded; if recording fails the copy is refused', async () => {
+  placeManaged('2.62.1');
+  assert.deepEqual(await resolveVsp({ runVersion, env: {}, fs: failStateWrite }), STATE_UNREADABLE);
+  assert.equal(fs.existsSync(path.join(dir, 'vsp', 'state.json')), false);
+  assert.equal((await resolveVsp({ runVersion, env: {} })).version, '2.62.1');
+  assert.equal(stateOf().sha256, sha(binFor('2.62.1')));
+});

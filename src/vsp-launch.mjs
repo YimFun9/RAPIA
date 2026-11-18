@@ -1,7 +1,7 @@
 // How the vsp child process is launched for a registered SAP system.
 import fs from 'node:fs';
 import { callTimeoutSec } from './store.mjs';
-import { rejectedExtraArgs, extraArgsMessage, optionName } from './systems.mjs';
+import { rejectedExtraArgs, extraArgsMessage, optionName, canonicalExtraArgs } from './systems.mjs';
 
 // Confirmed on the real system: --expect SID.client works with SAML and a wrong pin is refused before logon.
 export const EXPECT_ENABLED = true;
@@ -79,7 +79,8 @@ export function buildLaunch(system, opts) {
   if (system.language) args.push('--language', String(system.language).toUpperCase());
   if (KEEPALIVE) args.push('--keepalive', KEEPALIVE);
   args.push('--call-timeout', String(callTimeoutSec()));
-  const { rest, value } = splitDisallowedOps(extra || []);
+  // Passed in canonical spelling whatever the record says (vsp may not accept --BLOCK_FREE_SQL).
+  const { rest, value } = splitDisallowedOps(canonicalExtraArgs(extra || []));
   args.push(OPT, value, ...rest);
 
   const env = vspEnv(baseEnv);

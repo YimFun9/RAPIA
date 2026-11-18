@@ -12,9 +12,15 @@ const LIST_TIMEOUT_MS = 30000;
 /** The connect probe's own limit, independent of callTimeoutSec (a silent SAP must not hold a connect for minutes). */
 export const PROBE_TIMEOUT_MS = 45000;
 
+// Cookie names that carry a session or a credential.
+const SESSION_COOKIE_RE = /session|sso|token|auth|saml|jwt/i;
+
 /**
- * Values of a Netscape cookie file worth redacting: the last tab-separated field of each line that is not a
- * comment (#HttpOnly_ lines are cookies), when it is 8 characters or longer. An unreadable file gives none.
+ * Values of a Netscape cookie file worth redacting. For each line that is not a comment (#HttpOnly_ lines are
+ * cookies) the value is the last tab-separated field and the name the one before it. A value is redacted when it
+ * is 16 characters or longer, or when its name looks like a session or credential cookie and it is 8 or longer
+ * (short plain values such as sap-client=100 would otherwise be hidden in ordinary results).
+ * An unreadable file gives none.
  */
 function cookieValues(file) {
   let text;
@@ -23,8 +29,10 @@ function cookieValues(file) {
   for (const raw of text.split(/\r?\n/)) {
     const line = raw.trim();
     if (!line || (line.startsWith('#') && !line.startsWith('#HttpOnly_'))) continue;
-    const value = line.split('\t').pop().trim();
-    if (value.length >= 8) out.push(value);
+    const fields = line.split('\t');
+    const value = fields[fields.length - 1].trim();
+    const name = fields.length >= 2 ? fields[fields.length - 2].trim() : '';
+    if (value.length >= 16 || (value.length >= 8 && SESSION_COOKIE_RE.test(name))) out.push(value);
   }
   return out;
 }
@@ -58,7 +66,7 @@ export async function prepareConnection(opts) {
   const problems = validateSystem(system);
   if (problems.length > 0) {
     const list = problems.map((p) => p.replace(/\.$/, '')).join(', ');
-    throw new Error(`등록 정보가 올바르지 않아 연결하지 않았습니다: ${list}. 터미널에서 rapia system add로 다시 등록하세요.`);
+    throw new Error(`등록 정보가 올바르지 않아 연결하지 않았습니다: ${list}. 터미널에서 rapia system readonly "${system.name}" on|off, rapia system options "${system.name}" -- 또는 rapia system add로 고치세요.`);
   }
 
   const vsp = await resolveVsp();

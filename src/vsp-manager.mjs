@@ -193,6 +193,21 @@ function fileSha256(file, F) {
 }
 
 const MSG_TAMPERED = 'vsp 파일이 설치된 것과 다릅니다. rapia vsp install로 다시 설치하세요.';
+const MSG_STATE_UNREADABLE = 'vsp 설치 기록을 읽지 못했습니다. rapia vsp install로 다시 설치하세요.';
+
+/** vsp/state.json through F: {} when absent; throws when it cannot be read, is not JSON or is not an object. */
+function readStateFrom(F) {
+  let text;
+  try {
+    text = F.readFileSync(stateFile(), 'utf8');
+  } catch (e) {
+    if (e && e.code === 'ENOENT') return {};
+    throw e;
+  }
+  const value = JSON.parse(text);
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new Error('state.json is not an object');
+  return value;
+}
 
 export async function resolveVsp(deps) {
   const d = withDefaults(deps);
@@ -200,6 +215,7 @@ export async function resolveVsp(deps) {
   let file;
   let managed;
   let recorded = null; // sha256 recorded for the managed copy, or null when none was recorded yet
+  let state = {}; // vsp/state.json of the managed copy
   if (custom) {
     if (!path.isAbsolute(custom)) return { error: 'RAPIA_VSP_PATH는 절대 경로여야 합니다.' };
     if (!d.fs.existsSync(custom)) return { error: `RAPIA_VSP_PATH가 가리키는 파일이 없습니다: ${custom}` };
@@ -211,9 +227,9 @@ export async function resolveVsp(deps) {
       return { error: 'vsp가 설치돼 있지 않습니다. rapia_vsp 도구의 install로 설치할 수 있습니다.' };
     }
     managed = true;
-    // The managed copy must be the file RAPIA installed: its hash is checked before it is run at all.
-    let state = {};
-    try { state = readState(); } catch { state = {}; }
+    // The managed copy must be the file RAPIA installed: its hash is checked before it is run at all. A state file
+    // that exists but cannot be read or parsed refuses (the check is never skipped); an absent one is "no record".
+    try { state = readStateFrom(d.fs); } catch { return { error: MSG_STATE_UNREADABLE }; }
     recorded = typeof state.sha256 === 'string' && state.sha256 ? state.sha256 : null;
     if (recorded) {
       let actual;
@@ -227,8 +243,9 @@ export async function resolveVsp(deps) {
     return { error: `vsp v${MIN_VSP} 이상이 필요합니다(현재 v${version}).` };
   }
   if (managed && !recorded) {
-    // Installed before hashes were recorded: accepted once, and its hash recorded from now on.
-    try { writeState(d.fs, { ...readState(), sha256: fileSha256(file, d.fs) }); } catch { /* checked again next time */ }
+    // Installed before hashes were recorded: accepted once, and its hash recorded from now on. If the record cannot
+    // be written the copy is refused, so it never runs unchecked more than this once.
+    try { writeState(d.fs, { ...state, sha256: fileSha256(file, d.fs) }); } catch { return { error: MSG_STATE_UNREADABLE }; }
   }
   return { path: file, version, managed };
 }

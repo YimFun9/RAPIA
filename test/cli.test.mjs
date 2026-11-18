@@ -668,3 +668,53 @@ test('tools show-before-connect on|off sets showToolsBeforeConnect without a ter
   assert.equal(await runCli(['tools', 'show-before-connect', 'x'], fakeIo([])), 2);
 });
 
+
+// ---- follow-up: C, E, J ----
+
+test('C: system options stores the options in canonical spelling', async () => {
+  seed('oc');
+  const io = ttyIo(['yes']);
+  assert.equal(await runCli(['system', 'options', 'oc', '--', '--BLOCK_FREE_SQL', '--Allowed_Packages', 'Z_Mixed*', '--DISALLOWED_OPS=u'], io), 0);
+  assert.deepEqual(findSystemByName('oc').extraArgs, ['--block-free-sql', '--allowed-packages', 'Z_Mixed*', '--disallowed-ops=u']);
+  assert.ok(io.text().includes('새 값: --block-free-sql --allowed-packages Z_Mixed* --disallowed-ops=u'));
+});
+
+/** Rewrites one stored record by hand (as an older version or a hand edit would leave it). */
+const editStored = (name, fn) => {
+  const file = dataPath('systems.json'); const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+  fn(data.systems.find((s) => s.name === name)); fs.writeFileSync(file, JSON.stringify(data));
+};
+
+test('E: system readonly repairs a record whose readOnly is missing or not a boolean', async () => {
+  for (const [mutate, mode, expected] of [[(s) => { delete s.readOnly; }, 'on', true], [(s) => { s.readOnly = 'false'; }, 'off', false]]) {
+    seed('er'); editStored('er', mutate);
+    assert.equal(await runCli(['system', 'readonly', 'er', mode], ttyIo([])), 0);
+    assert.equal(findSystemByName('er').readOnly, expected);
+    removeSystem('er');
+  }
+});
+
+test('E: system options repairs a record whose extra options fail the allow-list', async () => {
+  seed('eo'); editStored('eo', (s) => { s.extraArgs = ['--read-only=false', '--verbose']; });
+  const show = ttyIo([]);
+  assert.equal(await runCli(['system', 'options', 'eo'], show), 0); assert.ok(show.text().includes('--read-only=false --verbose'));
+  assert.equal(await runCli(['system', 'options', 'eo', '--'], ttyIo(['yes'])), 0);
+  assert.deepEqual(findSystemByName('eo').extraArgs, []);
+  seed('eo2'); editStored('eo2', (s) => { s.extraArgs = ['--verbose']; });
+  assert.equal(await runCli(['system', 'options', 'eo2', '--', '--block-free-sql'], ttyIo(['yes'])), 0);
+  assert.deepEqual(findSystemByName('eo2').extraArgs, ['--block-free-sql']);
+});
+
+test('J: system import shows an env change of an existing system and needs a typed yes', async () => {
+  seed('pj', { env: 'prd' });
+  const file = path.join(tmp, 'impj.json');
+  fs.writeFileSync(file, JSON.stringify({ rapiaExport: 1, systems: [
+    { name: 'pj', env: 'dev', url: 'https://old.example.invalid', client: '100', auth: 'saml', user: 'u', readOnly: true, extraArgs: [] },
+  ] }));
+  const no = ttyIo(['no']);
+  assert.equal(await runCli(['system', 'import', file], no), 0);
+  assert.ok(no.text().includes('env: prd -> dev')); assert.match(no.text(), /건너뜀: pj/);
+  assert.equal(findSystemByName('pj').env, 'prd');
+  assert.equal(await runCli(['system', 'import', file], ttyIo(['yes'])), 0);
+  assert.equal(findSystemByName('pj').env, 'dev');
+});
