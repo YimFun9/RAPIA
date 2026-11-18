@@ -68,3 +68,32 @@ test('nothing to add writes nothing even with --apply', async () => {
   assert.equal(await runCli(['permissions', 'migrate', setFile, '--apply'], fakeIo([])), 0);
   assert.equal(fs.existsSync(setFile + '.bak'), false);
 });
+
+const withNoLeftovers = () => fs.readdirSync(tmp).filter((f) => f.endsWith('.tmp'));
+
+test('a BOM file migrates and keeps its BOM', async () => {
+  const text = '﻿' + JSON.stringify({ permissions: { allow: ['mcp__abap-adt__GetSource'] } }, null, 2) + '\n';
+  fs.writeFileSync(setFile, text, 'utf8');
+  assert.equal(await runCli(['permissions', 'migrate', setFile, '--apply'], fakeIo([])), 0);
+  const out = fs.readFileSync(setFile, 'utf8');
+  assert.equal(out.charCodeAt(0), 0xFEFF);
+  assert.ok(JSON.parse(out.slice(1)).permissions.allow.includes('mcp__plugin_rapia_sap__GetSource'));
+});
+
+test('a CRLF file stays CRLF and no temp file is left behind', async () => {
+  const text = JSON.stringify({ permissions: { allow: ['mcp__abap-adt__GetSource'] } }, null, 2).replace(/\n/g, '\r\n') + '\r\n';
+  fs.writeFileSync(setFile, text, 'utf8');
+  assert.equal(await runCli(['permissions', 'migrate', setFile, '--apply'], fakeIo([])), 0);
+  const out = fs.readFileSync(setFile, 'utf8');
+  assert.equal(/[^\r]\n/.test(out), false); assert.ok(out.includes('\r\n'));
+  assert.deepEqual(withNoLeftovers(), []);
+});
+
+test('a failing write leaves the original byte-identical and no temp file (injected deps.fs)', async () => {
+  const text = JSON.stringify({ permissions: { allow: ['mcp__abap-adt__GetSource'] } }) + '\n';
+  fs.writeFileSync(setFile, text, 'utf8');
+  const failing = { ...fs, writeFileSync: (f, ...rest) => { if (String(f).endsWith('.tmp')) { fs.writeFileSync(f, 'partial'); throw new Error('disk full'); } return fs.writeFileSync(f, ...rest); } };
+  const io = fakeIo([]);
+  assert.equal(await runCli(['permissions', 'migrate', setFile, '--apply'], io, { fs: failing }), 1);
+  assert.equal(fs.readFileSync(setFile, 'utf8'), text); assert.deepEqual(withNoLeftovers(), []);
+});

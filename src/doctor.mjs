@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import crypto from 'node:crypto';
+import os from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { dataPath } from './paths.mjs';
 import { readJson, getSetting } from './store.mjs';
@@ -24,7 +25,7 @@ export function keptVspVersion() {
 
 function shellOut(command, timeout) {
   // Fixed command strings only. On Windows these are .cmd shims, so they need the shell.
-  const r = spawnSync(command, { shell: true, encoding: 'utf8', windowsHide: true, timeout });
+  const r = spawnSync(command, { shell: true, encoding: 'utf8', windowsHide: true, timeout, cwd: os.tmpdir() });
   if (r.error || r.status !== 0) return null;
   const m = /\d+\.\d+\.\d+\S*/.exec(String(r.stdout ?? ''));
   return m ? m[0] : null;

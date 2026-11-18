@@ -1,9 +1,10 @@
 import fs from 'node:fs';
-import { pathToFileURL } from 'node:url';
+import crypto from 'node:crypto';
+import { pathToFileURL, fileURLToPath } from 'node:url';
 import { dataPath } from './paths.mjs';
 import { getSetting, setSetting } from './store.mjs';
 import {
-  listSystems, findSystem, upsertSystem, removeSystem, validateSystem, maskUser,
+  listSystems, findSystem, findSystemByName, upsertSystem, removeSystem, validateSystem, maskUser,
   describeSystem, exportSystems, importSystems,
 } from './systems.mjs';
 import { setSecret, deleteSecret, secretBackend } from './secrets.mjs';
@@ -123,7 +124,7 @@ async function systemAdd(ctx) {
   };
   const name = (await ask('이름: ', io)).trim();
   if (!name) { ctx.out('이름이 비어 있습니다.'); return 1; }
-  const existing = findSystem(name);
+  const existing = findSystemByName(name);
   if (existing) ctx.out('이미 있는 이름입니다. 갱신합니다. (빈 입력은 현재 값을 유지합니다)');
   const e = existing ?? {};
   const customer = await field('고객사', e.customer);
@@ -146,9 +147,10 @@ async function systemAdd(ctx) {
   // Validate before asking for the password, so a typo does not cost two password entries.
   const cand = {
     name, customer, env, url, client, sid, language, auth, user, cookieFile: cookieFile || 'pending',
-    readOnly: existing ? existing.readOnly : env !== 'dev',
+    readOnly: existing ? existing.readOnly || (existing.env === 'dev' && env !== 'dev') : env !== 'dev',
     extraArgs: existing ? existing.extraArgs : [],
   };
+  const envLocked = Boolean(existing) && existing.env === 'dev' && env !== 'dev' && (env === 'qa' || env === 'prd');
   const problems = validateSystem(cand);
   if (problems.length > 0) {
     ctx.out(problems.join('\n'));
@@ -172,16 +174,34 @@ async function systemAdd(ctx) {
   const input = { name, customer, env, url, client, sid, language, auth };
   if (passwordNeeded) input.user = user;
   if (auth === 'cookie') input.cookieFile = cookieFile || dataPath('cookies', 'pending.txt');
+  if (envLocked) input.readOnly = true;
   const r = upsertSystem(input, { allowProtected: true });
   let system = r.system;
   const changed = [...r.changed];
 
-  if (auth === 'cookie' && !cookieFile) {
-    const file = dataPath('cookies', `${system.id}.txt`);
-    fs.mkdirSync(dataPath('cookies'), { recursive: true });
-    if (!fs.existsSync(file)) fs.writeFileSync(file, '', { mode: 0o600 });
-    system = upsertSystem({ name: system.name, cookieFile: file }, { allowProtected: true }).system;
-    if (!changed.includes('cookieFile')) changed.push('cookieFile');
+  // All-or-nothing from here on: any failure restores the previous registry state.
+  const rollback = () => {
+    try {
+      if (r.created) removeSystem(system.name);
+      else {
+        const { id, ...old } = existing;
+        upsertSystem(old, { allowProtected: true });
+      }
+    } catch { /* best effort */ }
+  };
+  try {
+    if (auth === 'cookie' && !cookieFile) {
+      const file = dataPath('cookies', `${system.id}.txt`);
+      fs.mkdirSync(dataPath('cookies'), { recursive: true });
+      if (!fs.existsSync(file)) fs.writeFileSync(file, '', { mode: 0o600 });
+      system = upsertSystem({ name: system.name, cookieFile: file }, { allowProtected: true }).system;
+      if (!changed.includes('cookieFile')) changed.push('cookieFile');
+    }
+  } catch (err) {
+    rollback();
+    ctx.out(`쿠키 파일을 준비하지 못했습니다: ${err.message}`);
+    ctx.out('아무것도 저장하지 않았습니다.');
+    return 1;
   }
 
   if (password) {
@@ -189,8 +209,9 @@ async function systemAdd(ctx) {
       setSecret(system.id, password);
       changed.push('password');
     } catch (err) {
-      if (r.created) removeSystem(system.name);
+      rollback();
       ctx.out(`비밀번호를 저장하지 못했습니다: ${err.message}`);
+      ctx.out('아무것도 저장하지 않았습니다.');
       return 1;
     }
   }
@@ -198,6 +219,7 @@ async function systemAdd(ctx) {
     ctx.log('system_saved', { system: system.name, created: r.created, changed });
   }
   ctx.out(`${r.created ? '등록했습니다' : '갱신했습니다'}: ${system.name}${system.readOnly ? ' (읽기 전용)' : ''}`);
+  if (envLocked) ctx.out(`환경이 ${env}로 바뀌어 읽기 전용으로 설정했습니다. 쓰기를 허용하려면 rapia system readonly ${system.name} off를 실행하세요.`);
   if (auth === 'cookie') ctx.out(`쿠키 파일 위치: ${system.cookieFile} (브라우저에서 받은 쿠키를 이 파일에 저장하세요)`);
   if (password) secretNotice(ctx);
   return 0;
@@ -310,7 +332,7 @@ function readJsonFile(ctx, file, label) {
     return undefined;
   }
   try {
-    return { text, data: JSON.parse(text) };
+    return { text, data: JSON.parse(text.charCodeAt(0) === 0xFEFF ? text.slice(1) : text) };
   } catch {
     ctx.out(`${label} 파일이 올바른 JSON이 아닙니다: ${file}`);
     return undefined;
@@ -340,7 +362,7 @@ export function importFromMcpJson(mcp) {
     const env = srv && typeof srv === 'object' ? srv.env : null;
     if (!env || typeof env !== 'object' || !str(env.SAP_URL)) continue;
     const url = str(env.SAP_URL);
-    const host = url.replace(/^[a-z]+:\/\//i, '').split(/[./:?#]/)[0];
+    const host = url.replace(/^[a-z]+:\/\//i, '').replace(/^[^/?#]*@/, '').split(/[./:?#]/)[0];
     const cand = { name: `${key} (${host})`, url };
     if (str(env.SAP_CLIENT)) cand.client = str(env.SAP_CLIENT);
     if (str(env.SAP_COOKIE_FILE)) {
@@ -365,9 +387,18 @@ async function systemImportMcp(ctx, args) {
   const candidates = importFromMcpJson(f.data);
   if (candidates.length === 0) { ctx.out('가져올 SAP 서버 항목이 없습니다.'); return 0; }
   let failed = 0;
+  let registered = 0;
   for (const c of candidates) {
     if (!/^https:\/\//i.test(c.url)) {
       ctx.out(`건너뜀: ${c.name} - 주소가 https가 아닙니다.`);
+      continue;
+    }
+    if (/^https:\/\/[^/?#]*@/i.test(c.url)) {
+      ctx.out(`건너뜀: ${c.name} - 주소에 계정 정보가 들어 있습니다.`);
+      continue;
+    }
+    if (!c.auth) {
+      ctx.out(`건너뜀: ${c.name} - 쓸 수 있는 인증 정보(쿠키 파일 또는 사용자)가 없습니다.`);
       continue;
     }
     const parts = [`주소 ${c.url}`, `클라이언트 ${c.client ?? '없음'}`, `인증 ${c.auth ?? '미정'}`];
@@ -379,15 +410,17 @@ async function systemImportMcp(ctx, args) {
     const answer = (await ask('등록할까요? (y/n) ', ctx.io)).trim().toLowerCase();
     if (answer !== 'y' && answer !== 'yes') { ctx.out('건너뛰었습니다.'); continue; }
     try {
-      const r = upsertSystem(c, { allowProtected: true });
+      const r = upsertSystem({ ...c, readOnly: true }, { allowProtected: true });
+      registered++;
       ctx.log('system_saved', { system: r.system.name, created: r.created, changed: r.changed, via: 'import-mcp' });
-      ctx.out(`${r.created ? '등록' : '갱신'}했습니다: ${r.system.name} (환경은 ${r.system.env}로 정해집니다. 바꾸려면 rapia system add 로 갱신하세요)`);
+      ctx.out(`${r.created ? '등록' : '갱신'}했습니다: ${r.system.name} (환경 ${r.system.env})`);
       if (r.system.auth !== 'cookie') ctx.out(`    비밀번호는 rapia system set-password "${r.system.name}" 으로 등록하세요.`);
     } catch (e) {
       failed++;
       ctx.out(`등록하지 못했습니다: ${c.name} - ${e.message}`);
     }
   }
+  if (registered > 0) ctx.out('가져온 시스템은 읽기 전용으로 등록했습니다. 개발 시스템이면 rapia system readonly <이름> off로 푸세요.');
   return failed > 0 ? 1 : 0;
 }
 
@@ -432,10 +465,23 @@ function permissionsCommand(ctx, args) {
     ctx.out('미리 보기입니다. 적용하려면 --apply를 붙이세요.');
     return 0;
   }
+  const F = ctx.deps.fs ?? fs;
   const backup = backupName(file);
-  fs.copyFileSync(file, backup);
-  const text = JSON.stringify(settings, null, detectIndent(f.text)) + (f.text.endsWith('\n') ? '\n' : '');
-  fs.writeFileSync(file, text, 'utf8');
+  F.copyFileSync(file, backup);
+  const hasBom = f.text.charCodeAt(0) === 0xFEFF;
+  const raw = hasBom ? f.text.slice(1) : f.text;
+  let text = JSON.stringify(settings, null, detectIndent(raw)) + (raw.endsWith('\n') ? '\n' : '');
+  if (raw.includes('\r\n')) text = text.replace(/\n/g, '\r\n');
+  if (hasBom) text = '﻿' + text;
+  // Write next to the target, then rename over it, so a failure never leaves a truncated settings file.
+  const tmpFile = `${file}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+  try {
+    F.writeFileSync(tmpFile, text, 'utf8');
+    F.renameSync(tmpFile, file);
+  } catch (e) {
+    try { F.rmSync(tmpFile, { force: true }); } catch { /* ignore */ }
+    throw e;
+  }
   ctx.out(`적용했습니다. 원본은 ${backup} 에 보관했습니다.`);
   return 0;
 }
@@ -610,6 +656,15 @@ export async function runCli(argv, io, deps = {}) {
   }
 }
 
-if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
+function isDirectRun() {
+  if (!process.argv[1]) return false;
+  try {
+    return fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return pathToFileURL(process.argv[1]).href === import.meta.url;
+  }
+}
+
+if (isDirectRun()) {
   process.exitCode = await runCli(process.argv.slice(2), { input: process.stdin, output: process.stdout, env: process.env });
 }

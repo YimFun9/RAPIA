@@ -43,6 +43,12 @@ export function listSystems() {
   return load();
 }
 
+/** Exact name lookup (trimmed, case-insensitive). Never reads digits as a list number. */
+export function findSystemByName(name) {
+  const key = nameKey(name);
+  return load().find((s) => nameKey(s.name) === key) ?? null;
+}
+
 export function findSystem(ref) {
   const text = String(ref ?? '').trim();
   const systems = load();
@@ -139,6 +145,7 @@ export function removeSystem(ref) {
 export function validateSystem(s) {
   const problems = [];
   if (!s.name || !String(s.name).trim()) problems.push('이름이 비어 있습니다.');
+  else if (/^[0-9]+$/.test(String(s.name).trim())) problems.push('이름을 숫자만으로 지을 수 없습니다(번호와 구분되지 않습니다).');
   if (!/^https:\/\/\S+$/.test(s.url ?? '')) problems.push('주소는 https:// 로 시작해야 합니다.');
   else if (/^https:\/\/[^/?#]*@/.test(s.url)) problems.push('주소에 계정 정보를 넣을 수 없습니다');
   if (!/^\d{3}$/.test(s.client ?? '')) problems.push('클라이언트는 숫자 3자리여야 합니다.');

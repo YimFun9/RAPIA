@@ -6,7 +6,7 @@ import path from 'node:path';
 import { dataPath } from '../src/paths.mjs';
 import {
   PROTECTED_FIELDS, listSystems, findSystem, upsertSystem, removeSystem,
-  validateSystem, maskUser, describeSystem, exportSystems, importSystems,
+  validateSystem, maskUser, describeSystem, exportSystems, importSystems, findSystemByName,
 } from '../src/systems.mjs';
 
 let saved;
@@ -124,4 +124,12 @@ test('export drops ids; import upserts by name including protected fields', () =
   removeSystem('e'); data.systems[0].readOnly = false;
   assert.deepEqual(importSystems(data), { added: ['e'], updated: [] }); assert.equal(findSystem('e').readOnly, false);
   assert.deepEqual(importSystems(data), { added: [], updated: ['e'] }); assert.throws(() => importSystems({ systems: [] }));
+});
+
+test('a name made only of digits is invalid, and findSystemByName never reads a number as a list position', () => {
+  assert.ok(validateSystem({ name: '2', env: 'dev', url: 'https://d.example.invalid', client: '100', auth: 'saml', user: 'u', readOnly: false, extraArgs: [] }).some((p) => p.includes('이름을 숫자만으로 지을 수 없습니다')));
+  assert.throws(() => upsertSystem({ name: '12', url: 'https://d.example.invalid', client: '100', user: 'u' }), /숫자만으로/);
+  upsertSystem({ name: 'Alpha', url: 'https://d.example.invalid', client: '100', user: 'u' });
+  assert.equal(findSystemByName('1'), null);
+  assert.equal(findSystemByName('  alpha ').name, 'Alpha');
 });

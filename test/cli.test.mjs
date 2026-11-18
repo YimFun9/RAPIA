@@ -5,11 +5,11 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { Writable } from 'node:stream';
+import { Writable, PassThrough } from 'node:stream';
 import { runCli, importFromMcpJson } from '../src/cli.mjs';
 import { ask, askHidden } from '../src/prompt.mjs';
 import { dataPath } from '../src/paths.mjs';
-import { findSystem, upsertSystem, removeSystem } from '../src/systems.mjs';
+import { findSystem, findSystemByName, upsertSystem, removeSystem } from '../src/systems.mjs';
 import { getSecret, setSecret } from '../src/secrets.mjs';
 import { recordAuthFailure, isAuthBlocked } from '../src/authguard.mjs';
 import { readEvents, createLogger } from '../src/log.mjs';
@@ -345,4 +345,171 @@ test('ask reads consecutive lines from one stream without losing any', async () 
   const io = fakeIo(['one', 'two', 'three']);
   assert.equal(await ask('a: ', io), 'one'); assert.equal(await ask('b: ', io), 'two'); assert.equal(await ask('c: ', io), 'three');
   assert.equal(await ask('d: ', io), '');
+});
+
+// ---- review round 1 ----
+
+const NEWURL = 'https://new.example.invalid';
+const seed = (name, extra = {}) => upsertSystem({ name, url: 'https://old.example.invalid', client: '100', user: 'u', ...extra }, { allowProtected: true }).system;
+const noFetch = () => { const f = async () => { f.calls++; throw new Error('must not be called'); }; f.calls = 0; return f; };
+const systemCount = () => JSON.parse(fs.readFileSync(dataPath('systems.json'), 'utf8')).systems.length;
+
+test('system add with a numeric name is rejected, stores nothing and never reads it as a list number', async () => {
+  seed('first'); seed('second');
+  const io = fakeIo(['2', '', '', 'https://x.example.invalid', '100', '', '', '', 'u', 'pw', 'pw']);
+  assert.equal(await runCli(['system', 'add'], io), 1);
+  assert.match(io.text(), /이름을 숫자만으로 지을 수 없습니다/);
+  assert.equal(io.text().includes('이미 있는 이름입니다'), false);
+  assert.equal(findSystemByName('2'), null); assert.equal(systemCount(), 2);
+});
+
+const CONFIRMS = [
+  {
+    name: 'system set-url',
+    setup: () => { seed('w'); },
+    argv: ['system', 'set-url', 'w', NEWURL], lines: [],
+    unchanged: () => assert.equal(findSystemByName('w').url, 'https://old.example.invalid'),
+    changed: () => assert.equal(findSystemByName('w').url, NEWURL),
+  },
+  {
+    name: 'system add changing the address',
+    setup: () => { const s = seed('a'); setSecret(s.id, 'Pw-Old'); },
+    argv: ['system', 'add'], lines: ['a', '', '', NEWURL, '', '', '', '', ''], tail: ['', ''],
+    unchanged: () => assert.equal(findSystemByName('a').url, 'https://old.example.invalid'),
+    changed: () => assert.equal(findSystemByName('a').url, NEWURL),
+  },
+  {
+    name: 'system readonly off on qa',
+    setup: () => { seed('q', { env: 'qa' }); },
+    argv: ['system', 'readonly', 'q', 'off'], lines: [],
+    unchanged: () => assert.equal(findSystemByName('q').readOnly, true),
+    changed: () => assert.equal(findSystemByName('q').readOnly, false),
+  },
+  {
+    name: 'system unblock',
+    setup: () => { const s = seed('b'); recordAuthFailure(s.id); recordAuthFailure(s.id); },
+    argv: ['system', 'unblock', 'b'], lines: [],
+    unchanged: () => assert.equal(isAuthBlocked(findSystemByName('b').id), true),
+    changed: () => assert.equal(isAuthBlocked(findSystemByName('b').id), false),
+  },
+  {
+    name: 'system remove',
+    setup: () => { seed('r'); },
+    argv: ['system', 'remove', 'r'], lines: [],
+    unchanged: () => assert.ok(findSystemByName('r')),
+    changed: () => assert.equal(findSystemByName('r'), null),
+  },
+  {
+    name: 'tools unblock',
+    setup: () => {},
+    argv: ['tools', 'unblock', 'CloneObject'], lines: [],
+    unchanged: () => assert.deepEqual(getSetting('unblockedTools') ?? [], []),
+    changed: () => assert.deepEqual(getSetting('unblockedTools'), ['CloneObject']),
+  },
+  {
+    name: 'vsp install',
+    setup: () => {},
+    argv: ['vsp', 'install'], lines: [], vsp: true,
+    unchanged: () => assert.equal(fs.existsSync(managedVspPath()), false),
+    changed: () => assert.equal(fs.existsSync(managedVspPath()), true),
+  },
+  {
+    name: 'vsp update',
+    setup: async () => { await runCli(['vsp', 'install'], fakeIo(['yes']), { vsp: { fetch: fakeFetch('v2.62.1'), runVersion, env: vspEnv() } }); },
+    argv: ['vsp', 'update'], lines: [], vsp: true, latest: 'v2.63.0',
+    unchanged: () => assert.match(fs.readFileSync(managedVspPath(), 'utf8'), /2\.62\.1/),
+    changed: () => assert.match(fs.readFileSync(managedVspPath(), 'utf8'), /2\.63\.0/),
+  },
+];
+
+for (const c of CONFIRMS) {
+  for (const answer of ['', 'y', 'no', null]) {
+    test(`${c.name} declined with ${answer === null ? 'end of input' : JSON.stringify(answer)} changes nothing`, async () => {
+      await c.setup();
+      const fetch = c.vsp ? noFetch() : null;
+      const lines = answer === null ? c.lines : [...c.lines, answer];
+      const io = fakeIo(lines);
+      const code = await runCli(c.argv, io, c.vsp ? { vsp: { fetch, runVersion, env: vspEnv() } } : {});
+      assert.notEqual(code, 0);
+      c.unchanged();
+      if (fetch) assert.equal(fetch.calls, 0);
+    });
+  }
+  test(`${c.name} accepted with yes`, async () => {
+    await c.setup();
+    const fetch = c.vsp ? fakeFetch(c.latest ?? 'v2.62.1') : null;
+    const io = fakeIo([...c.lines, 'yes', ...(c.tail ?? [])]);
+    assert.equal(await runCli(c.argv, io, c.vsp ? { vsp: { fetch, runVersion, env: vspEnv() } } : {}), 0);
+    c.changed();
+  });
+}
+
+test('system add moving an existing system from dev to qa or prd turns read-only on and says so', async () => {
+  for (const env of ['qa', 'prd']) {
+    const s = seed('m-' + env, { env: 'dev', readOnly: false }); setSecret(s.id, 'Pw');
+    const io = fakeIo(['m-' + env, '', env, '', '', '', '', '', '', '', '']);
+    assert.equal(await runCli(['system', 'add'], io), 0);
+    assert.equal(findSystemByName('m-' + env).env, env); assert.equal(findSystemByName('m-' + env).readOnly, true);
+    assert.ok(io.text().includes(`환경이 ${env}로 바뀌어 읽기 전용으로 설정했습니다. 쓰기를 허용하려면 rapia system readonly m-${env} off를 실행하세요.`));
+    assert.ok(readEvents({}).some((e) => e.type === 'system_saved' && e.system === 'm-' + env && e.changed.includes('readOnly')));
+  }
+});
+
+test('cookie system creation removes the placeholder when the second registry write cannot happen', async () => {
+  fs.mkdirSync(process.env.RAPIA_HOME, { recursive: true });
+  fs.writeFileSync(dataPath('cookies'), 'a file where the folder should be');
+  const io = fakeIo(['ck', '', '', 'https://c.example.invalid', '100', '', '', 'cookie', '']);
+  assert.equal(await runCli(['system', 'add'], io), 1);
+  assert.equal(findSystemByName('ck'), null);
+});
+
+test('updating a system rolls the registry back when the password cannot be stored', async () => {
+  const s = seed('rb', { customer: 'old' }); setSecret(s.id, 'Pw-Keep');
+  fs.rmSync(dataPath('secrets'), { recursive: true, force: true });
+  fs.writeFileSync(dataPath('secrets'), 'a file where the folder should be');
+  const io = fakeIo(['rb', 'changed', '', '', '', '', '', '', '', 'Pw-New', 'Pw-New']);
+  assert.equal(await runCli(['system', 'add'], io), 1);
+  assert.equal(findSystemByName('rb').customer, 'old');
+});
+
+test('import-mcp skips userinfo urls and cookie-string-only servers, and registers read-only', async () => {
+  const mcpFile = path.join(tmp, '.mcp.json');
+  fs.writeFileSync(mcpFile, JSON.stringify({ mcpServers: {
+    ui: { env: { SAP_URL: 'https://leakuser:leakpw@h.example.invalid', SAP_CLIENT: '100', SAP_USER: 'u' } },
+    cs: { env: { SAP_URL: 'https://cs.example.invalid', SAP_CLIENT: '100', SAP_COOKIE_STRING: 'Leak-Cookie-Str' } },
+    ok: { env: { SAP_URL: 'https://ok.example.invalid', SAP_CLIENT: '100', SAP_USER: 'u' } } } }));
+  const io = fakeIo(['y', 'y', 'y']);
+  assert.equal(await runCli(['system', 'import-mcp', mcpFile], io), 0);
+  assert.equal(findSystemByName('ui (h)'), null); assert.equal(findSystemByName('cs (cs)'), null);
+  const s = findSystemByName('ok (ok)'); assert.equal(s.env, 'dev'); assert.equal(s.readOnly, true);
+  assert.equal(/leakuser|leakpw|Leak-Cookie-Str|h\.example\.invalid/.test(io.text()), false);
+  assert.match(io.text(), /가져온 시스템은 읽기 전용으로 등록했습니다\. 개발 시스템이면 rapia system readonly <이름> off로 푸세요\./);
+});
+
+const within = (p, ms = 1000) => Promise.race([p, new Promise((_r, rej) => setTimeout(() => rej(new Error('prompt hung')), ms))]);
+
+test('ask resolves with an empty string when the stream already ended or ends while waiting', async () => {
+  const ended = new PassThrough(); ended.end(); ended.resume();
+  await new Promise((r) => setTimeout(r, 20));
+  const out = new Writable({ write(_c, _e, cb) { cb(); } });
+  assert.equal(await within(ask('q: ', { input: ended, output: out })), '');
+  const later = new PassThrough();
+  const p = ask('q: ', { input: later, output: out });
+  setTimeout(() => later.end(), 10);
+  assert.equal(await within(p), '');
+  const destroyed = new PassThrough(); destroyed.destroy();
+  assert.equal(await within(ask('q: ', { input: destroyed, output: out })), '');
+});
+
+test('askHidden on a TTY rejects with the cancel error when the input ends, and restores raw mode', async () => {
+  for (const evt of ['end', 'close']) {
+    const input = new EventEmitter();
+    input.isTTY = true; input.raw = [];
+    input.setRawMode = (v) => input.raw.push(v); input.resume = () => {}; input.pause = () => {};
+    const output = new Writable({ write(_c, _e, cb) { cb(); } });
+    const p = askHidden('x: ', { input, output });
+    input.emit('data', 'a'); input.emit(evt);
+    await assert.rejects(within(p), /취소했습니다/);
+    assert.deepEqual(input.raw, [true, false]);
+  }
 });

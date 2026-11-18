@@ -24,6 +24,7 @@ function readerFor(input) {
 
 function readLine(input) {
   const r = readerFor(input);
+  if (input.readableEnded || input.destroyed) r.ended = true;
   return new Promise((resolve) => {
     const finish = () => {
       const m = /\r?\n/.exec(r.buf);
@@ -83,10 +84,13 @@ export async function askHidden(question, io) {
       done = true;
       try { input.setRawMode(false); } catch { /* ignore */ }
       input.removeListener('data', onData);
+      input.removeListener('end', onEnd);
+      input.removeListener('close', onEnd);
       if (typeof input.pause === 'function') input.pause();
       io.output.write('\n');
       if (err) reject(err); else resolve(value);
     };
+    const onEnd = () => finish(abortError());
     const onData = (chunk) => {
       const text = String(chunk);
       if (text.startsWith('\u001b')) return; // arrow keys and other escape sequences
@@ -100,6 +104,8 @@ export async function askHidden(question, io) {
     try {
       input.setRawMode(true);
       input.on('data', onData);
+      input.on('end', onEnd);
+      input.on('close', onEnd);
       input.resume();
     } catch (e) {
       finish(e);
