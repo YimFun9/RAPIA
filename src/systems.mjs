@@ -252,6 +252,47 @@ export function upsertSystem(input, opts = {}) {
   return result;
 }
 
+/** The key two names are "similar" by: lower case without any whitespace. */
+function looseKey(name) {
+  return String(name ?? '').replace(/\s+/g, '').toLowerCase();
+}
+
+/**
+ * An existing system whose name differs from name only by letter case or whitespace (anywhere), but is not the same
+ * trimmed name. Null when there is none.
+ */
+export function findSimilarSystem(name) {
+  const exact = String(name ?? '').trim();
+  const key = looseKey(name);
+  if (!key) return null;
+  return load().find((s) => s.name !== exact && looseKey(s.name) === key) ?? null;
+}
+
+/** The problems of name as the name of the system exceptId (or of a new system when exceptId is null). */
+export function nameProblems(name, exceptId = null) {
+  const text = String(name ?? '').trim();
+  if (!text) return ['이름이 비어 있습니다.'];
+  if (/^[0-9]+$/.test(text)) return ['이름을 숫자만으로 지을 수 없습니다(번호와 구분되지 않습니다).'];
+  const other = load().find((s) => s.id !== exceptId && nameKey(s.name) === nameKey(text));
+  return other ? [`같은 이름의 시스템이 이미 있습니다: ${other.name}`] : [];
+}
+
+/**
+ * Rename the system with this id. Everything else (password, login failures, cookie file) is keyed by the id, so
+ * only the name changes. Throws with the name problems.
+ */
+export function renameSystem(id, newName) {
+  const problems = nameProblems(newName, id);
+  if (problems.length > 0) throw new Error(problems.join('\n'));
+  const systems = load();
+  const index = systems.findIndex((s) => s.id === id);
+  if (index < 0) throw new Error('시스템을 찾을 수 없습니다.');
+  const system = { ...systems[index], name: String(newName).trim() };
+  systems[index] = system;
+  save(systems);
+  return system;
+}
+
 export function removeSystem(ref) {
   const target = findSystem(ref);
   if (!target) return null;

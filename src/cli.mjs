@@ -6,9 +6,9 @@ import { getSetting, setSetting } from './store.mjs';
 import {
   listSystems, findSystem, findSystemByName, upsertSystem, removeSystem, validateSystem, maskUser,
   describeSystem, exportSystems, importSystems, previewImport, rejectedExtraArgs, extraArgsMessage,
-  canonicalExtraArgs,
+  canonicalExtraArgs, findSimilarSystem, nameProblems, renameSystem,
 } from './systems.mjs';
-import { setSecret, deleteSecret, secretBackend } from './secrets.mjs';
+import { setSecret, deleteSecret, secretBackend, hasSecret } from './secrets.mjs';
 import { clearAuthFailures, isAuthBlocked } from './authguard.mjs';
 import { createLogger, readEvents, formatEvent } from './log.mjs';
 import { BLOCKED_TOOLS } from './guards.mjs';
@@ -23,6 +23,7 @@ export const USAGE = [
   '시스템',
   '  rapia system list                              등록된 시스템 목록',
   '  rapia system add                               시스템 등록 또는 갱신(같은 이름이면 갱신)',
+  '  rapia system edit [이름|번호]                   항목을 골라 하나씩 고치기(이름 바꾸기 포함)',
   '  rapia system set-password <이름|번호>           비밀번호 등록(가려진 입력)',
   '  rapia system set-url <이름|번호> <https://...>  주소 변경(같은 실행에서 비번 다시 입력)',
   '  rapia system readonly <이름|번호> on|off        읽기 전용 켜기/끄기',
@@ -69,7 +70,7 @@ function needsTerminal(argv) {
   const [cmd, sub, ...rest] = argv;
   switch (cmd) {
     case 'system':
-      return ['add', 'set-password', 'set-url', 'readonly', 'unblock', 'remove', 'import', 'import-mcp'].includes(sub)
+      return ['add', 'edit', 'set-password', 'set-url', 'readonly', 'unblock', 'remove', 'import', 'import-mcp'].includes(sub)
         || (sub === 'options' && rest.includes('--'));
     case 'tools': return sub === 'unblock';
     case 'vsp': return ['install', 'update', 'rollback'].includes(sub);
@@ -125,19 +126,26 @@ async function askPasswordTwice(ctx) {
 
 // ---------- system ----------
 
+/** The numbered one-line descriptions of the registered systems (login ids masked), as system list prints them. */
+function listLines(systems) {
+  return systems.map((s, i) => {
+    let blocked = false;
+    try { blocked = isAuthBlocked(s.id); } catch { /* ignore */ }
+    return `${i + 1}. ${describeSystem(s)}${blocked ? '  로그인 막힘' : ''}`;
+  });
+}
+
 function systemList(ctx) {
   const systems = listSystems();
   if (systems.length === 0) {
     ctx.out('등록된 시스템이 없습니다. rapia system add 로 등록하세요.');
     return 0;
   }
-  systems.forEach((s, i) => {
-    let blocked = false;
-    try { blocked = isAuthBlocked(s.id); } catch { /* ignore */ }
-    ctx.out(`${i + 1}. ${describeSystem(s)}${blocked ? '  로그인 막힘' : ''}`);
-  });
+  for (const line of listLines(systems)) ctx.out(line);
   return 0;
 }
+
+const KEEP_OR_CLEAR = '(비우면 유지, - 입력 시 지움)';
 
 async function systemAdd(ctx) {
   const io = ctx.io;
@@ -147,10 +155,41 @@ async function systemAdd(ctx) {
     const answer = (await ask(`${label}${label2}: `, io)).trim();
     return answer || shown;
   };
-  const name = (await ask('이름: ', io)).trim();
+  // The user sees what is registered before choosing a name.
+  const registered = listSystems();
+  if (registered.length === 0) ctx.out('등록된 시스템이 없습니다.');
+  else {
+    ctx.out('등록된 시스템:');
+    for (const line of listLines(registered)) ctx.out(line);
+  }
+  let name = (await ask('이름: ', io)).trim();
   if (!name) { ctx.out('이름이 비어 있습니다.'); return 1; }
-  const existing = findSystemByName(name);
-  if (existing) ctx.out('이미 있는 이름입니다. 갱신합니다. (빈 입력은 현재 값을 유지합니다)');
+  let existing = registered.find((s) => s.name === name) ?? null;
+  if (!existing) {
+    // A name that differs only by letter case or whitespace is most likely a typo for an existing system.
+    const similar = findSimilarSystem(name);
+    if (similar) {
+      const answer = (await ask(`비슷한 이름의 시스템 "${similar.name}"이(가) 있습니다. 새로 등록할까요? (yes 입력, 아니면 기존 시스템을 갱신하려면 그 이름을 그대로 입력) `, io)).trim();
+      if (answer === similar.name) {
+        existing = similar;
+        name = similar.name;
+      } else if (answer.toLowerCase() === 'yes') {
+        const problems = nameProblems(name);
+        if (problems.length > 0) { ctx.out(problems.join('\n')); ctx.out('아무것도 저장하지 않았습니다.'); return 1; }
+      } else {
+        ctx.out('취소했습니다.');
+        return 1;
+      }
+    }
+  }
+  if (existing) ctx.out(`기존 시스템 "${existing.name}"을(를) 갱신합니다. 항목을 비워 두면 현재 값을 유지합니다.`);
+  // The optional fields: empty keeps the current value, a single - clears it.
+  const optional = async (labelNew, labelExisting, current) => {
+    const label = existing ? `${labelExisting} ${KEEP_OR_CLEAR}` : labelNew;
+    const answer = (await ask(`${label}${current ? ` [${current}]` : ''}: `, io)).trim();
+    if (answer === '-') return '';
+    return answer || current || '';
+  };
   const e = existing ?? {};
   const customer = await field('고객사', e.customer);
   const env = await field('환경 (dev/qa/prd)', e.env, 'dev');
@@ -168,12 +207,13 @@ async function systemAdd(ctx) {
   } else if (auth === 'cookie') {
     cookieFile = await field('쿠키 파일 위치 (비우면 기본 위치)', cookieFile);
   }
-  // The SAP user id that owns the tasks of transports RAPIA creates (not the login id). Empty keeps the current one.
-  const sapUser = (await field('SAP 사용자 ID (CTS 소유자, 모르면 비워 둠)', existing?.sapUser)).toUpperCase();
-  // The transport target new transports are created for (stored as given). Empty keeps the current one.
-  const transportTarget = await field('CTS 대상 (예: /XXX_ATO/, 모르면 비워 둠)', existing?.transportTarget);
-  // The software component new transportable packages get (stored upper-case). Empty keeps the current one.
-  const softwareComponent = (await field('소프트웨어 컴포넌트 (패키지 생성용, 예: ZCUSTOM_DEVELOPMENT, 모르면 비워 둠)', existing?.softwareComponent)).toUpperCase();
+  // The SAP user id that owns the tasks of transports RAPIA creates (not the login id).
+  const sapUser = (await optional('SAP 사용자 ID (CTS 소유자, 모르면 비워 둠)', 'SAP 사용자 ID (CTS 소유자)', existing?.sapUser)).toUpperCase();
+  // The transport target new transports are created for (stored as given).
+  const transportTarget = await optional('CTS 대상 (예: /XXX_ATO/, 모르면 비워 둠)', 'CTS 대상 (예: /XXX_ATO/)', existing?.transportTarget);
+  // The software component new transportable packages get (stored upper-case).
+  const softwareComponent = (await optional('소프트웨어 컴포넌트 (패키지 생성용, 예: ZCUSTOM_DEVELOPMENT, 모르면 비워 둠)',
+    '소프트웨어 컴포넌트 (패키지 생성용, 예: ZCUSTOM_DEVELOPMENT)', existing?.softwareComponent)).toUpperCase();
 
   // Validate before asking for the password, so a typo does not cost two password entries.
   const cand = {
@@ -210,9 +250,10 @@ async function systemAdd(ctx) {
   const input = { name, customer, env, url, client, sid, language, auth };
   if (passwordNeeded) input.user = user;
   if (auth === 'cookie') input.cookieFile = cookieFile || dataPath('cookies', 'pending.txt');
-  if (sapUser) input.sapUser = sapUser;
-  if (transportTarget) input.transportTarget = transportTarget;
-  if (softwareComponent) input.softwareComponent = softwareComponent;
+  // An existing value cleared with - is saved as empty.
+  if (sapUser || existing?.sapUser) input.sapUser = sapUser;
+  if (transportTarget || existing?.transportTarget) input.transportTarget = transportTarget;
+  if (softwareComponent || existing?.softwareComponent) input.softwareComponent = softwareComponent;
   if (envLocked) input.readOnly = true;
   const r = upsertSystem(input, { allowProtected: true });
   let system = r.system;
@@ -323,6 +364,206 @@ async function systemSetUrl(ctx, args) {
   ctx.log('system_saved', { system: s.name, created: false, changed });
   ctx.out('주소를 바꿨습니다.');
   if (password) secretNotice(ctx);
+  return 0;
+}
+
+// ---------- system edit ----------
+
+// guarded: the identity fields whose change needs a typed yes after old -> new is shown.
+// optional: a single - clears the value.
+const EDIT_FIELDS = [
+  { n: 1, key: 'name', label: '이름' },
+  { n: 2, key: 'customer', label: '고객사' },
+  { n: 3, key: 'env', label: '환경' },
+  { n: 4, key: 'url', label: '주소', guarded: true },
+  { n: 5, key: 'client', label: '클라이언트', guarded: true },
+  { n: 6, key: 'sid', label: '시스템 ID', guarded: true },
+  { n: 7, key: 'language', label: '언어' },
+  { n: 8, key: 'user', label: '아이디' },
+  { n: 9, key: 'password', label: '비밀번호' },
+  { n: 10, key: 'sapUser', label: 'SAP 사용자 ID', optional: true },
+  { n: 11, key: 'transportTarget', label: 'CTS 대상', optional: true },
+  { n: 12, key: 'softwareComponent', label: '소프트웨어 컴포넌트', optional: true },
+  { n: 13, key: 'readOnly', label: '읽기 전용', guarded: true },
+];
+
+// Stored as system add stores them.
+const EDIT_NORMALIZE = {
+  url: (v) => v.replace(/\/+$/, ''),
+  language: (v) => v.toUpperCase(),
+  sapUser: (v) => v.toUpperCase(),
+  softwareComponent: (v) => v.toUpperCase(),
+};
+
+/** A field's value as the edit menu shows it: login id masked, read-only as on/off (writable only when exactly false). */
+function fieldShown(s, key) {
+  if (key === 'user') return s.user ? maskUser(s.user) : '(없음)';
+  if (key === 'readOnly') return s.readOnly === false ? '끔' : '켬';
+  return shown(s[key]);
+}
+
+function printEditMenu(ctx, s) {
+  const cookie = s.auth === 'cookie';
+  ctx.out(`시스템: ${s.name}`);
+  for (const f of EDIT_FIELDS) {
+    const n = String(f.n).padStart(2);
+    if (cookie && f.key === 'user') { ctx.out(`${n}. 쿠키 파일: ${s.cookieFile || '(없음)'} (여기서 바꿀 수 없음)`); continue; }
+    if (cookie && f.key === 'password') continue;
+    let value;
+    if (f.key === 'password') {
+      let has = false;
+      try { has = hasSecret(s.id); } catch { /* shown as none */ }
+      value = has ? '(저장됨)' : '(없음)';
+    } else {
+      value = fieldShown(s, f.key);
+    }
+    ctx.out(`${n}. ${f.label}: ${value}`);
+  }
+  ctx.out(`    인증 방식: ${s.auth}`);
+  ctx.out('    인증 방식을 바꾸려면 rapia system add로 다시 등록하세요.');
+}
+
+async function editPassword(ctx, s) {
+  const pw = await askPasswordTwice(ctx);
+  if (pw.mismatch) { ctx.out('비밀번호가 서로 다릅니다. 바꾸지 않았습니다.'); return false; }
+  if (!pw.value) { ctx.out('비밀번호가 비어 있습니다. 바꾸지 않았습니다.'); return false; }
+  try {
+    setSecret(s.id, pw.value, { url: s.url, user: s.user });
+  } catch (err) {
+    ctx.out(`비밀번호를 저장하지 못했습니다: ${err.message}`);
+    return false;
+  }
+  ctx.log('system_saved', { system: s.name, created: false, changed: ['password'] });
+  ctx.out('비밀번호를 바꿨습니다.');
+  secretNotice(ctx);
+  return true;
+}
+
+function editName(ctx, s, next) {
+  if (next === s.name) { ctx.out('현재 값과 같습니다.'); return false; }
+  // Password, login failures and the default cookie file are keyed by the id: only the name changes.
+  try {
+    renameSystem(s.id, next);
+  } catch (err) {
+    ctx.out(err.message);
+    return false;
+  }
+  ctx.log('system_saved', { system: next, created: false, changed: ['name'] });
+  ctx.out(`이름: ${s.name} -> ${next}`);
+  return true;
+}
+
+/** Ask for and save one field of s. Returns true when something was saved. */
+async function editField(ctx, s, f) {
+  const passwordAuth = s.auth === 'saml' || s.auth === 'basic';
+  if (s.auth === 'cookie' && (f.key === 'user' || f.key === 'password')) {
+    ctx.out(`쿠키 파일은 여기서 바꿀 수 없습니다. 파일 위치: ${s.cookieFile}`);
+    return false;
+  }
+  if (f.key === 'password') return editPassword(ctx, s);
+  const raw = (await ask('새 값: ', ctx.io)).trim();
+  if (!raw) { ctx.out('바꾸지 않았습니다.'); return false; }
+  let next;
+  if (f.key === 'readOnly') {
+    const mode = raw.toLowerCase();
+    if (mode !== 'on' && mode !== 'off') { ctx.out('on 또는 off를 입력하세요.'); return false; }
+    next = mode === 'on';
+  } else if (f.optional && raw === '-') {
+    next = '';
+  } else {
+    next = EDIT_NORMALIZE[f.key] ? EDIT_NORMALIZE[f.key](raw) : raw;
+  }
+  if (f.key === 'name') return editName(ctx, s, next);
+
+  const old = s[f.key];
+  if (f.key === 'readOnly' ? old === next : String(old ?? '') === next) { ctx.out('현재 값과 같습니다.'); return false; }
+  const cand = { ...s, [f.key]: next };
+  const leavesDev = f.key === 'env' && s.env === 'dev' && next !== 'dev';
+  if (leavesDev) cand.readOnly = true; // a system that is no longer dev is never writable by this change
+  const problems = validateSystem(cand);
+  if (problems.length > 0) { ctx.out(problems.join('\n')); return false; }
+
+  if (f.key === 'readOnly' && next === false) {
+    ctx.out(`주소: ${s.url}`);
+    ctx.out(`환경: ${s.env}`);
+  }
+  if (f.guarded) {
+    ctx.out(`현재 값: ${fieldShown(s, f.key)}`);
+    ctx.out(`새 값: ${fieldShown(cand, f.key)}`);
+    let question = `${f.label}을(를) 바꿀까요? (yes 입력)`;
+    if (f.key === 'url') question = WARN_URL;
+    else if (f.key === 'readOnly' && next === false) question = '이 시스템에 쓰기를 허용할까요? (yes 입력)';
+    if (!(await ctx.yes(question))) { ctx.out('바꾸지 않았습니다.'); return false; }
+  }
+  // The stored password is bound to the address and login id: it is entered again in the same step.
+  let password = '';
+  if ((f.key === 'url' || f.key === 'user') && passwordAuth) {
+    ctx.out('주소나 아이디가 바뀌면 비번을 다시 입력해야 합니다.');
+    const pw = await askPasswordTwice(ctx);
+    if (pw.mismatch) { ctx.out('비밀번호가 서로 다릅니다. 바꾸지 않았습니다.'); return false; }
+    if (!pw.value) { ctx.out('비밀번호가 비어 있습니다. 바꾸지 않았습니다.'); return false; }
+    password = pw.value;
+  }
+
+  const input = { name: s.name, [f.key]: next };
+  if (cand.readOnly !== s.readOnly) input.readOnly = cand.readOnly;
+  let r;
+  try {
+    r = upsertSystem(input, { allowProtected: true });
+  } catch (err) {
+    ctx.out(err.message);
+    return false;
+  }
+  const changed = [...r.changed];
+  if (password) {
+    try {
+      setSecret(s.id, password, { url: r.system.url, user: r.system.user });
+      changed.push('password');
+    } catch (err) {
+      try {
+        upsertSystem({ name: s.name, [f.key]: old ?? '', ...(input.readOnly !== undefined ? { readOnly: s.readOnly } : {}) }, { allowProtected: true });
+      } catch { /* best effort */ }
+      ctx.out(`비밀번호를 저장하지 못했습니다: ${err.message}`);
+      ctx.out('바꾸지 않았습니다.');
+      return false;
+    }
+  }
+  ctx.log('system_saved', { system: s.name, created: false, changed });
+  ctx.out(`${f.label}: ${fieldShown(s, f.key)} -> ${fieldShown(r.system, f.key)}`);
+  if (leavesDev) ctx.out(`환경이 ${next}로 바뀌어 읽기 전용으로 바꿨습니다.`);
+  if (f.key === 'env' && next === 'dev' && r.system.readOnly !== false) ctx.out('쓰기를 허용하려면 13번 읽기 전용에서 off로 바꾸세요.');
+  if (password) secretNotice(ctx);
+  return true;
+}
+
+async function systemEdit(ctx, args) {
+  let s;
+  if (args[0] !== undefined) {
+    s = needSystem(ctx, args[0]);
+    if (!s) return 1;
+  } else {
+    const systems = listSystems();
+    if (systems.length === 0) { ctx.out('등록된 시스템이 없습니다. rapia system add 로 등록하세요.'); return 1; }
+    for (const line of listLines(systems)) ctx.out(line);
+    const ref = (await ask('수정할 시스템 번호 또는 이름: ', ctx.io)).trim();
+    if (!ref) { ctx.out('취소했습니다.'); return 1; }
+    s = findSystem(ref);
+    if (!s) { ctx.out(`시스템을 찾을 수 없습니다: ${ref}`); return 1; }
+  }
+  const id = s.id;
+  let changedAny = false;
+  for (;;) {
+    s = listSystems().find((x) => x.id === id);
+    if (!s) { ctx.out('시스템을 찾을 수 없습니다.'); return 1; }
+    ctx.out('');
+    printEditMenu(ctx, s);
+    const answer = (await ask('바꿀 항목 번호 (끝내려면 Enter): ', ctx.io)).trim();
+    if (!answer) break;
+    const f = /^\d+$/.test(answer) ? EDIT_FIELDS.find((x) => x.n === Number(answer)) : undefined;
+    if (!f) { ctx.out('1부터 13까지의 번호를 입력하세요.'); continue; }
+    if (await editField(ctx, s, f)) changedAny = true;
+  }
+  if (changedAny) ctx.out(RECONNECT_NOTE);
   return 0;
 }
 
@@ -531,6 +772,7 @@ async function systemCommand(ctx, args) {
     case 'add': return systemAdd(ctx);
     case 'set-password': return systemSetPassword(ctx, rest);
     case 'set-url': return systemSetUrl(ctx, rest);
+    case 'edit': return systemEdit(ctx, rest);
     case 'readonly': return systemReadonly(ctx, rest);
     case 'options': return systemOptions(ctx, rest);
     case 'unblock': return systemUnblock(ctx, rest);

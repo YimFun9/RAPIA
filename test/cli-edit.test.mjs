@@ -1,0 +1,306 @@
+// system add (shows the registry first, update mode, similar names) and system edit (field menu, rename).
+import test, { beforeEach, afterEach } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { runCli, USAGE } from '../src/cli.mjs';
+import { dataPath } from '../src/paths.mjs';
+import { findSystem, findSystemByName, upsertSystem } from '../src/systems.mjs';
+import { setSecret, getSecretRecord, hasSecret } from '../src/secrets.mjs';
+import { recordAuthFailure, isAuthBlocked } from '../src/authguard.mjs';
+import { readEvents } from '../src/log.mjs';
+import { fakeIo, ttyIo } from '../test-support/cli-io.mjs';
+
+let saved;
+let tmp;
+beforeEach(() => {
+  saved = process.env.RAPIA_HOME;
+  tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'rapia-cli-edit-'));
+  process.env.RAPIA_HOME = path.join(tmp, 'home');
+});
+afterEach(() => {
+  fs.rmSync(tmp, { recursive: true, force: true });
+  if (saved === undefined) delete process.env.RAPIA_HOME; else process.env.RAPIA_HOME = saved;
+});
+
+const OLDURL = 'https://old.example.invalid';
+const NEWURL = 'https://new.example.invalid';
+const RECONNECT = '이미 연결된 세션에는 다시 연결한 뒤에 적용됩니다.';
+const seed = (name, extra = {}) => upsertSystem({ name, url: OLDURL, client: '100', user: 'user1@example.invalid', ...extra }, { allowProtected: true }).system;
+const bind = (s, pw = 'Pw-Old') => setSecret(s.id, pw, { url: s.url, user: s.user });
+
+// ---------- A: system add ----------
+
+test('A: system add prints the registered systems (masked, like system list) before the first question', async () => {
+  seed('alpha'); seed('beta', { env: 'qa' });
+  const io = ttyIo(['']);
+  assert.equal(await runCli(['system', 'add'], io), 1);
+  const t = io.text();
+  const head = t.slice(0, t.indexOf('이름: '));
+  assert.ok(head.includes('등록된 시스템:\n1. alpha  user***@…\n2. beta  user***@…  읽기 전용\n'), head);
+  assert.equal(t.includes('user1@example.invalid'), false);
+});
+
+test('A: system add on an empty registry says there are none before the first question', async () => {
+  const io = ttyIo(['']);
+  await runCli(['system', 'add'], io);
+  assert.ok(io.text().startsWith('등록된 시스템이 없습니다.\n'), io.text());
+});
+
+test('A: updating shows every current value as the default, the login id masked; empty keeps every value', async () => {
+  const s = seed('full', { customer: 'cust', sid: 'ABC', language: 'EN', sapUser: 'CB01', transportTarget: '/XXX_ATO/', softwareComponent: 'ZSC' });
+  bind(s);
+  const io = ttyIo(['full', '', '', '', '', '', '', '', '', '', '', '', '', '']);
+  assert.equal(await runCli(['system', 'add'], io), 0);
+  const t = io.text();
+  assert.ok(t.includes('기존 시스템 "full"을(를) 갱신합니다. 항목을 비워 두면 현재 값을 유지합니다.'));
+  for (const p of ['고객사 [cust]: ', '[dev]: ', `[${OLDURL}]: `, '[100]: ', '[ABC]: ', '[EN]: ', '[saml]: ', '아이디 [user***@…]: ',
+    '(비우면 유지, - 입력 시 지움) [CB01]: ', '(비우면 유지, - 입력 시 지움) [/XXX_ATO/]: ', '(비우면 유지, - 입력 시 지움) [ZSC]: ']) {
+    assert.ok(t.includes(p), p);
+  }
+  const after = findSystem('full');
+  for (const k of ['customer', 'env', 'url', 'client', 'sid', 'language', 'auth', 'user', 'sapUser', 'transportTarget', 'softwareComponent', 'readOnly']) {
+    assert.deepEqual(after[k], s[k], k);
+  }
+  assert.equal(getSecretRecord(s.id).password, 'Pw-Old');
+});
+
+test('A: updating with a single - clears the SAP user id, the CTS target and the software component', async () => {
+  const s = seed('clr', { sapUser: 'CB01', transportTarget: '/XXX_ATO/', softwareComponent: 'ZSC' });
+  bind(s);
+  assert.equal(await runCli(['system', 'add'], ttyIo(['clr', '', '', '', '', '', '', '', '', '-', '-', '-', '', ''])), 0);
+  const after = findSystem('clr');
+  assert.ok(!after.sapUser); assert.ok(!after.transportTarget); assert.ok(!after.softwareComponent);
+  assert.equal(after.user, 'user1@example.invalid');
+});
+
+test('A: a new system keeps the plain prompts for the optional fields', async () => {
+  const io = ttyIo(['n1', '', '', 'https://n.example.invalid', '100', '', '', '', 'u@example.invalid', '', '', '', 'Pw-1', 'Pw-1']);
+  assert.equal(await runCli(['system', 'add'], io), 0);
+  assert.equal(io.text().includes('- 입력 시 지움'), false);
+});
+
+const SIMILAR = '비슷한 이름의 시스템 "Acme Dev"이(가) 있습니다. 새로 등록할까요? (yes 입력, 아니면 기존 시스템을 갱신하려면 그 이름을 그대로 입력) ';
+
+test('A: a name differing only by case or inner whitespace asks; the existing name continues as an update', async () => {
+  const s = seed('Acme Dev', { customer: 'c1' }); bind(s);
+  const io = ttyIo(['acme  dev', 'Acme Dev', 'c2', '', '', '', '', '', '', '', '', '', '', '', '']);
+  assert.equal(await runCli(['system', 'add'], io), 0);
+  assert.ok(io.text().includes(SIMILAR), io.text());
+  assert.ok(io.text().includes('기존 시스템 "Acme Dev"을(를) 갱신합니다.'));
+  assert.equal(findSystem('Acme Dev').customer, 'c2'); assert.equal(findSystem('Acme Dev').id, s.id);
+});
+
+test('A: answering yes to the similar-name question registers a new system', async () => {
+  seed('Acme Dev');
+  const io = ttyIo(['acme  dev', 'yes', '', '', NEWURL, '100', '', '', '', 'u@example.invalid', '', '', '', 'Pw-1', 'Pw-1']);
+  assert.equal(await runCli(['system', 'add'], io), 0);
+  assert.ok(findSystemByName('acme  dev')); assert.ok(findSystemByName('Acme Dev'));
+  assert.notEqual(findSystemByName('acme  dev').id, findSystemByName('Acme Dev').id);
+});
+
+test('A: anything else to the similar-name question stops with nothing saved', async () => {
+  seed('Acme Dev');
+  const before = fs.readFileSync(dataPath('systems.json'), 'utf8');
+  for (const answer of ['', 'no', 'acme dev2']) {
+    const io = ttyIo(['ACME DEV ', answer, '', '', NEWURL, '100']);
+    assert.equal(await runCli(['system', 'add'], io), 1, answer);
+    assert.ok(io.text().trim().endsWith('취소했습니다.'), io.text());
+  }
+  assert.equal(fs.readFileSync(dataPath('systems.json'), 'utf8'), before);
+});
+
+test('A: yes to a name equal to an existing one ignoring case is refused (names are unique ignoring case)', async () => {
+  seed('Acme Dev');
+  const io = ttyIo(['ACME DEV', 'yes', '', '', NEWURL]);
+  assert.equal(await runCli(['system', 'add'], io), 1);
+  assert.match(io.text(), /같은 이름의 시스템이 이미 있습니다/);
+  assert.equal(JSON.parse(fs.readFileSync(dataPath('systems.json'), 'utf8')).systems.length, 1);
+});
+
+// ---------- B: system edit ----------
+
+const MENU = ['1. 이름', '2. 고객사', '3. 환경', '4. 주소', '5. 클라이언트', '6. 시스템 ID', '7. 언어', '8. 아이디', '9. 비밀번호',
+  '10. SAP 사용자 ID', '11. CTS 대상', '12. 소프트웨어 컴포넌트', '13. 읽기 전용'];
+
+test('B: system edit is terminal-only and listed in the usage text', async () => {
+  seed('e');
+  const io = fakeIo(['2', 'x', '']);
+  assert.equal(await runCli(['system', 'edit', 'e'], io), 1);
+  assert.equal(io.text().trim(), '이 명령은 사용자가 터미널에서 직접 실행해야 합니다.');
+  assert.ok(USAGE.includes('rapia system edit'));
+  const u = ttyIo([]);
+  assert.equal(await runCli(['nope'], u), 2); assert.ok(u.text().includes('system edit'));
+});
+
+test('B: without an argument it lists the systems and asks; an empty answer cancels', async () => {
+  seed('e1'); seed('e2');
+  const io = ttyIo(['']);
+  assert.equal(await runCli(['system', 'edit'], io), 1);
+  assert.ok(io.text().includes('1. e1') && io.text().includes('2. e2'));
+  assert.ok(io.text().includes('수정할 시스템 번호 또는 이름: '));
+  assert.ok(io.text().trim().endsWith('취소했습니다.'));
+});
+
+test('B: the menu shows every field with current values, the login id masked and the password state', async () => {
+  const s = seed('m', { customer: 'cust', sid: 'ABC', language: 'KO', sapUser: 'CB01' });
+  const io = ttyIo(['', '']);
+  assert.equal(await runCli(['system', 'edit', '2'], io), 1); // no such number
+  const ok = ttyIo(['']);
+  assert.equal(await runCli(['system', 'edit', 'm'], ok), 0);
+  const t = ok.text();
+  for (const m of MENU) assert.ok(t.includes(m), m);
+  for (const v of ['이름: m', '고객사: cust', '환경: dev', `주소: ${OLDURL}`, '클라이언트: 100', '시스템 ID: ABC', '언어: KO', '아이디: user***@…',
+    '비밀번호: (없음)', 'SAP 사용자 ID: CB01', 'CTS 대상: (없음)', '읽기 전용: 끔', '인증 방식: saml', '인증 방식을 바꾸려면 rapia system add로 다시 등록하세요.',
+    '바꿀 항목 번호 (끝내려면 Enter): ']) assert.ok(t.includes(v), v);
+  assert.equal(t.includes('user1@example.invalid'), false);
+  assert.equal(t.includes(RECONNECT), false); // nothing changed
+  bind(s);
+  const again = ttyIo(['']);
+  await runCli(['system', 'edit', 'm'], again);
+  assert.ok(again.text().includes('비밀번호: (저장됨)'));
+});
+
+test('B: a plain field is saved at once, confirmed old -> new, logged, and ends with the reconnect note', async () => {
+  const s = seed('p', { customer: 'oldc' });
+  const io = ttyIo(['2', 'newc', '7', 'en', '']);
+  assert.equal(await runCli(['system', 'edit', 'p'], io), 0);
+  assert.equal(findSystem('p').customer, 'newc'); assert.equal(findSystem('p').language, 'EN'); assert.equal(findSystem('p').id, s.id);
+  assert.ok(io.text().includes('고객사: oldc -> newc')); assert.ok(io.text().includes('언어: (없음) -> EN'));
+  assert.ok(io.text().trim().endsWith(RECONNECT));
+  assert.ok(readEvents({}).some((e) => e.type === 'system_saved' && e.changed.includes('customer')));
+});
+
+test('B: a bad value shows the validator message and the loop goes on', async () => {
+  seed('v');
+  const io = ttyIo(['5', 'ab', '11', '<x>', '99', '']);
+  assert.equal(await runCli(['system', 'edit', 'v'], io), 0);
+  assert.match(io.text(), /클라이언트는 숫자 3자리여야 합니다/);
+  assert.match(io.text(), /CTS 대상은 비우거나/);
+  assert.match(io.text(), /1부터 13까지의 번호를 입력하세요/);
+  assert.equal(findSystem('v').client, '100');
+});
+
+test('B: client, system id and read-only need a typed yes after showing old -> new', async () => {
+  seed('c');
+  const no = ttyIo(['5', '200', 'no', '6', 'XYZ', '', '']);
+  assert.equal(await runCli(['system', 'edit', 'c'], no), 0);
+  assert.equal(findSystem('c').client, '100'); assert.equal(findSystem('c').sid, '');
+  assert.ok(no.text().includes('현재 값: 100') && no.text().includes('새 값: 200'));
+  const yes = ttyIo(['5', '200', 'yes', '6', 'XYZ', 'yes', '13', 'on', 'yes', '']);
+  assert.equal(await runCli(['system', 'edit', 'c'], yes), 0);
+  const c = findSystem('c');
+  assert.equal(c.client, '200'); assert.equal(c.sid, 'XYZ'); assert.equal(c.readOnly, true);
+  assert.ok(yes.text().includes('클라이언트: 100 -> 200')); assert.ok(yes.text().includes('읽기 전용: 끔 -> 켬'));
+});
+
+test('B: turning read-only off shows the address and environment and needs a typed yes', async () => {
+  seed('r', { env: 'qa' });
+  const no = ttyIo(['13', 'off', 'n', '']);
+  assert.equal(await runCli(['system', 'edit', 'r'], no), 0);
+  assert.equal(findSystem('r').readOnly, true);
+  const before = no.text().split('(yes 입력)')[0];
+  assert.ok(before.includes(`주소: ${OLDURL}`) && before.includes('환경: qa'));
+  assert.equal(await runCli(['system', 'edit', 'r'], ttyIo(['13', 'off', 'yes', ''])), 0);
+  assert.equal(findSystem('r').readOnly, false);
+  assert.match((await (async () => { const io = ttyIo(['13', 'maybe', '']); await runCli(['system', 'edit', 'r'], io); return io.text(); })()), /on 또는 off/);
+});
+
+test('B: changing the address needs yes and the password in the same step; an empty password keeps the old address', async () => {
+  const s = seed('u'); bind(s);
+  const empty = ttyIo(['4', NEWURL, 'yes', '', '', '']);
+  assert.equal(await runCli(['system', 'edit', 'u'], empty), 0);
+  assert.equal(findSystem('u').url, OLDURL); assert.equal(getSecretRecord(s.id).url, OLDURL);
+  assert.match(empty.text(), /비밀번호가 비어 있습니다/);
+  const declined = ttyIo(['4', NEWURL, 'no', '']);
+  assert.equal(await runCli(['system', 'edit', 'u'], declined), 0);
+  assert.equal(findSystem('u').url, OLDURL); assert.equal(declined.text().includes('비밀번호 다시 입력'), false);
+  const io = ttyIo(['4', NEWURL + '/', 'yes', 'Pw-N', 'Pw-N', '']);
+  assert.equal(await runCli(['system', 'edit', 'u'], io), 0);
+  assert.equal(findSystem('u').url, NEWURL);
+  assert.deepEqual(getSecretRecord(s.id), { password: 'Pw-N', url: NEWURL, user: 'user1@example.invalid' });
+  assert.ok(io.text().includes(`주소: ${OLDURL} -> ${NEWURL}`)); assert.equal(io.text().includes('Pw-N'), false);
+});
+
+test('B: changing the login id asks for the password in the same step, shows ids masked, and binds the new id', async () => {
+  const s = seed('id'); bind(s);
+  const mismatch = ttyIo(['8', 'other@example.invalid', 'a', 'b', '']);
+  assert.equal(await runCli(['system', 'edit', 'id'], mismatch), 0);
+  assert.equal(findSystem('id').user, 'user1@example.invalid');
+  const io = ttyIo(['8', 'other@example.invalid', 'Pw-I', 'Pw-I', '']);
+  assert.equal(await runCli(['system', 'edit', 'id'], io), 0);
+  assert.equal(findSystem('id').user, 'other@example.invalid');
+  assert.deepEqual(getSecretRecord(s.id), { password: 'Pw-I', url: OLDURL, user: 'other@example.invalid' });
+  assert.ok(io.text().includes('아이디: user***@… -> othe***@…'));
+  assert.equal(io.text().includes('other@example.invalid'), false);
+});
+
+test('B: the password item stores a new password bound to the current address and id, and clears a login block', async () => {
+  const s = seed('pw'); recordAuthFailure(s.id); recordAuthFailure(s.id);
+  const io = ttyIo(['9', 'Pw-2', 'Pw-2', '']);
+  assert.equal(await runCli(['system', 'edit', 'pw'], io), 0);
+  assert.ok(io.text().includes('비밀번호를 바꿨습니다.'));
+  assert.deepEqual(getSecretRecord(s.id), { password: 'Pw-2', url: OLDURL, user: 'user1@example.invalid' });
+  assert.equal(isAuthBlocked(s.id), false);
+  assert.equal(io.text().includes('Pw-2'), false);
+});
+
+test('B: environment from dev turns read-only on and says so; to dev stays read-only and says how to allow writes', async () => {
+  seed('env', { readOnly: false });
+  const io = ttyIo(['3', 'qa', '']);
+  assert.equal(await runCli(['system', 'edit', 'env'], io), 0);
+  assert.equal(findSystem('env').env, 'qa'); assert.equal(findSystem('env').readOnly, true);
+  assert.match(io.text(), /읽기 전용으로 바꿨습니다/);
+  const back = ttyIo(['3', 'dev', '']);
+  assert.equal(await runCli(['system', 'edit', 'env'], back), 0);
+  assert.equal(findSystem('env').env, 'dev'); assert.equal(findSystem('env').readOnly, true);
+  assert.ok(back.text().includes('쓰기를 허용하려면 13번 읽기 전용에서 off로 바꾸세요.'));
+  const bad = ttyIo(['3', 'test', '']);
+  await runCli(['system', 'edit', 'env'], bad);
+  assert.match(bad.text(), /환경은 dev, qa, prd 중 하나여야 합니다/);
+});
+
+test('B: - clears the three optional fields; values are stored as system add stores them', async () => {
+  seed('o', { sapUser: 'CB01', transportTarget: '/XXX_ATO/' });
+  const io = ttyIo(['10', '-', '11', '-', '12', 'zsc', '']);
+  assert.equal(await runCli(['system', 'edit', 'o'], io), 0);
+  const o = findSystem('o');
+  assert.ok(!o.sapUser); assert.ok(!o.transportTarget); assert.equal(o.softwareComponent, 'ZSC');
+  assert.ok(io.text().includes('SAP 사용자 ID: CB01 -> (없음)'));
+});
+
+test('B: a cookie system shows the cookie file instead of id and password and does not edit it here', async () => {
+  const s = seed('ck', { auth: 'cookie', user: '', cookieFile: path.join(tmp, 'c.txt') });
+  const io = ttyIo(['8', '9', '']);
+  assert.equal(await runCli(['system', 'edit', 'ck'], io), 0);
+  const t = io.text();
+  assert.ok(t.includes(`쿠키 파일: ${path.join(tmp, 'c.txt')}`));
+  assert.equal(t.includes('8. 아이디'), false); assert.equal(t.includes('9. 비밀번호'), false);
+  assert.match(t, /쿠키 파일은 여기서 바꿀 수 없습니다/);
+  assert.equal(findSystem('ck').cookieFile, s.cookieFile); assert.equal(t.includes(RECONNECT), false);
+});
+
+test('B: rename keeps the id, the password and its binding, and the login-failure state; the old name no longer resolves', async () => {
+  const s = seed('old name'); bind(s); recordAuthFailure(s.id);
+  const io = ttyIo(['1', 'New Name', '']);
+  assert.equal(await runCli(['system', 'edit', 'old name'], io), 0);
+  assert.ok(io.text().includes('이름: old name -> New Name'));
+  assert.equal(findSystemByName('old name'), null);
+  const n = findSystemByName('New Name');
+  assert.equal(n.id, s.id); assert.equal(n.url, OLDURL);
+  assert.deepEqual(getSecretRecord(s.id), { password: 'Pw-Old', url: OLDURL, user: 'user1@example.invalid' });
+  assert.equal(hasSecret(s.id), true);
+  assert.equal(isAuthBlocked(s.id), false); recordAuthFailure(s.id); assert.equal(isAuthBlocked(s.id), true); // count carried over
+  assert.ok(readEvents({}).some((e) => e.type === 'system_saved' && e.system === 'New Name' && e.changed.includes('name')));
+});
+
+test('B: rename follows the name rules and allows changing only the letter case of the own name', async () => {
+  seed('first'); seed('second');
+  const io = ttyIo(['1', 'SECOND', '1', '123', '1', '', '1', 'First', '']);
+  assert.equal(await runCli(['system', 'edit', 'first'], io), 0);
+  assert.match(io.text(), /같은 이름의 시스템이 이미 있습니다: second/);
+  assert.match(io.text(), /이름을 숫자만으로 지을 수 없습니다/);
+  assert.ok(findSystemByName('second')); assert.equal(findSystem('2').name, 'second');
+  assert.equal(findSystem('1').name, 'First');
+});
