@@ -1,0 +1,615 @@
+import fs from 'node:fs';
+import { pathToFileURL } from 'node:url';
+import { dataPath } from './paths.mjs';
+import { getSetting, setSetting } from './store.mjs';
+import {
+  listSystems, findSystem, upsertSystem, removeSystem, validateSystem, maskUser,
+  describeSystem, exportSystems, importSystems,
+} from './systems.mjs';
+import { setSecret, deleteSecret, secretBackend } from './secrets.mjs';
+import { clearAuthFailures, isAuthBlocked } from './authguard.mjs';
+import { createLogger, readEvents, formatEvent } from './log.mjs';
+import { BLOCKED_TOOLS } from './guards.mjs';
+import { resolveVsp, checkUpdate, installVsp, updateVsp, rollbackVsp } from './vsp-manager.mjs';
+import { migratePermissions, detectIndent } from './permissions.mjs';
+import { doctorReport, keptVspVersion } from './doctor.mjs';
+import { ask, askHidden, isAbort } from './prompt.mjs';
+
+export const USAGE = [
+  '사용법: rapia <명령> [인자]',
+  '',
+  '시스템',
+  '  rapia system list                              등록된 시스템 목록',
+  '  rapia system add                               시스템 등록 또는 갱신(같은 이름이면 갱신)',
+  '  rapia system set-password <이름|번호>           비밀번호 등록(가려진 입력)',
+  '  rapia system set-url <이름|번호> <https://...>  주소 변경(저장된 비번이 새 주소로 전송됨)',
+  '  rapia system readonly <이름|번호> on|off        읽기 전용 켜기/끄기',
+  '  rapia system options <이름|번호> [-- <옵션...>]  vsp 추가 옵션 보기/저장(-- 뒤가 비면 비움)',
+  '  rapia system unblock <이름|번호>                로그인 막힘 해제',
+  '  rapia system remove <이름|번호>                 시스템과 비밀번호 삭제',
+  '  rapia system export <파일>                      시스템 목록 내보내기(비번 제외)',
+  '  rapia system import <파일>                      내보낸 파일 가져오기',
+  '  rapia system import-mcp <.mcp.json 경로>        기존 .mcp.json에서 시스템 후보 가져오기',
+  '',
+  '권한',
+  '  rapia permissions migrate <settings.json 경로> [--apply]   기존 abap-adt 권한을 플러그인 이름으로 복사',
+  '  rapia tools list                                쓰기 도구 차단 상태',
+  '  rapia tools unblock <도구 이름>                 차단된 도구 풀기',
+  '  rapia tools block <도구 이름>                   도구 다시 막기',
+  '',
+  'vsp',
+  '  rapia vsp status                                vsp 위치, 버전, 최신 버전',
+  '  rapia vsp install                               vsp 내려받아 설치',
+  '  rapia vsp update                                vsp 업데이트(이전 버전 보관)',
+  '  rapia vsp rollback                              보관된 이전 버전으로 되돌리기',
+  '',
+  '기록과 점검',
+  '  rapia log [--today] [--all] [--errors] [--writes] [--system <이름>] [--limit <수>]',
+  '  rapia log verbose on|off                        자세한 로그 켜기/끄기',
+  '  rapia doctor                                    환경 점검',
+].join('\n');
+
+const WARN_URL = '주소를 바꾸면 저장된 비번이 새 주소로 전송됩니다. 계속합니까? (yes 입력)';
+const WARN_UNBLOCK_TOOL = '이 도구는 CTS를 지정할 수 없는 쓰기 도구입니다. 정말 풉니까? (yes 입력)';
+const WARN_VSP_DOWNLOAD = 'vsp를 GitHub(oisee/vibing-steampunk)에서 내려받습니다. 계속합니까? (yes 입력)';
+
+class Usage extends Error {}
+const usage = () => new Usage('usage');
+
+function makeCtx(io, deps) {
+  const secrets = [];
+  const vspDeps = { ...(io.env ? { env: io.env } : {}), ...(deps.vsp ?? {}) };
+  let logger = null;
+  return {
+    io,
+    deps,
+    vspDeps,
+    secrets,
+    out: (text = '') => io.output.write(text + '\n'),
+    log: (type, fields) => {
+      if (!logger) logger = createLogger({ secrets: () => secrets });
+      logger.event(type, { by: 'cli', ...fields });
+    },
+    async yes(question) {
+      return (await ask(question + ' ', io)).trim().toLowerCase() === 'yes';
+    },
+  };
+}
+
+function needSystem(ctx, ref) {
+  if (!ref) throw usage();
+  const s = findSystem(ref);
+  if (!s) ctx.out(`시스템을 찾을 수 없습니다: ${ref}`);
+  return s;
+}
+
+function secretNotice(ctx) {
+  if (secretBackend() === 'file') {
+    ctx.out(`이 환경에서는 비번이 사용자 전용 권한의 파일에 보관됩니다: ${dataPath('secrets')}`);
+  }
+}
+
+async function askPasswordTwice(ctx) {
+  const a = await askHidden('비밀번호: ', ctx.io);
+  const b = await askHidden('비밀번호 다시 입력: ', ctx.io);
+  if (a !== b) return { mismatch: true };
+  if (a) ctx.secrets.push(a);
+  return { value: a };
+}
+
+// ---------- system ----------
+
+function systemList(ctx) {
+  const systems = listSystems();
+  if (systems.length === 0) {
+    ctx.out('등록된 시스템이 없습니다. rapia system add 로 등록하세요.');
+    return 0;
+  }
+  systems.forEach((s, i) => {
+    let blocked = false;
+    try { blocked = isAuthBlocked(s.id); } catch { /* ignore */ }
+    ctx.out(`${i + 1}. ${describeSystem(s)}${blocked ? '  로그인 막힘' : ''}`);
+  });
+  return 0;
+}
+
+async function systemAdd(ctx) {
+  const io = ctx.io;
+  const field = async (label, current, fallback = '', shownAs) => {
+    const shown = current || fallback;
+    const label2 = shown ? ` [${shownAs ?? shown}]` : '';
+    const answer = (await ask(`${label}${label2}: `, io)).trim();
+    return answer || shown;
+  };
+  const name = (await ask('이름: ', io)).trim();
+  if (!name) { ctx.out('이름이 비어 있습니다.'); return 1; }
+  const existing = findSystem(name);
+  if (existing) ctx.out('이미 있는 이름입니다. 갱신합니다. (빈 입력은 현재 값을 유지합니다)');
+  const e = existing ?? {};
+  const customer = await field('고객사', e.customer);
+  const env = await field('환경 (dev/qa/prd)', e.env, 'dev');
+  const url = await field('주소 (https://...)', e.url);
+  const client = await field('클라이언트 (3자리)', e.client);
+  const sid = await field('시스템 ID (비워도 됨)', e.sid);
+  const language = (await field('언어', e.language, 'KO')).toUpperCase();
+  const auth = await field('인증 방식 (saml/basic/cookie)', e.auth, 'saml');
+
+  let user = existing?.user ?? '';
+  let cookieFile = existing?.auth === 'cookie' ? existing.cookieFile : '';
+  const passwordNeeded = auth === 'saml' || auth === 'basic';
+  if (passwordNeeded) {
+    user = await field('아이디', user, '', maskUser(user));
+  } else if (auth === 'cookie') {
+    cookieFile = await field('쿠키 파일 위치 (비우면 기본 위치)', cookieFile);
+  }
+
+  // Validate before asking for the password, so a typo does not cost two password entries.
+  const cand = {
+    name, customer, env, url, client, sid, language, auth, user, cookieFile: cookieFile || 'pending',
+    readOnly: existing ? existing.readOnly : env !== 'dev',
+    extraArgs: existing ? existing.extraArgs : [],
+  };
+  const problems = validateSystem(cand);
+  if (problems.length > 0) {
+    ctx.out(problems.join('\n'));
+    ctx.out('아무것도 저장하지 않았습니다.');
+    return 1;
+  }
+  if (existing && cand.url.replace(/\/+$/, '') !== existing.url) {
+    ctx.out(`주소 변경: ${existing.url} -> ${cand.url.replace(/\/+$/, '')}`);
+    if (!(await ctx.yes(WARN_URL))) { ctx.out('취소했습니다. 아무것도 저장하지 않았습니다.'); return 1; }
+  }
+
+  let password = '';
+  if (passwordNeeded) {
+    if (existing) ctx.out('비밀번호를 바꾸지 않으려면 빈 값을 두 번 입력하세요.');
+    const pw = await askPasswordTwice(ctx);
+    if (pw.mismatch) { ctx.out('비밀번호가 서로 다릅니다. 아무것도 저장하지 않았습니다.'); return 1; }
+    password = pw.value;
+    if (!password && !existing) { ctx.out('비밀번호가 비어 있습니다. 아무것도 저장하지 않았습니다.'); return 1; }
+  }
+
+  const input = { name, customer, env, url, client, sid, language, auth };
+  if (passwordNeeded) input.user = user;
+  if (auth === 'cookie') input.cookieFile = cookieFile || dataPath('cookies', 'pending.txt');
+  const r = upsertSystem(input, { allowProtected: true });
+  let system = r.system;
+  const changed = [...r.changed];
+
+  if (auth === 'cookie' && !cookieFile) {
+    const file = dataPath('cookies', `${system.id}.txt`);
+    fs.mkdirSync(dataPath('cookies'), { recursive: true });
+    if (!fs.existsSync(file)) fs.writeFileSync(file, '', { mode: 0o600 });
+    system = upsertSystem({ name: system.name, cookieFile: file }, { allowProtected: true }).system;
+    if (!changed.includes('cookieFile')) changed.push('cookieFile');
+  }
+
+  if (password) {
+    try {
+      setSecret(system.id, password);
+      changed.push('password');
+    } catch (err) {
+      if (r.created) removeSystem(system.name);
+      ctx.out(`비밀번호를 저장하지 못했습니다: ${err.message}`);
+      return 1;
+    }
+  }
+  if (r.created || changed.length > 0) {
+    ctx.log('system_saved', { system: system.name, created: r.created, changed });
+  }
+  ctx.out(`${r.created ? '등록했습니다' : '갱신했습니다'}: ${system.name}${system.readOnly ? ' (읽기 전용)' : ''}`);
+  if (auth === 'cookie') ctx.out(`쿠키 파일 위치: ${system.cookieFile} (브라우저에서 받은 쿠키를 이 파일에 저장하세요)`);
+  if (password) secretNotice(ctx);
+  return 0;
+}
+
+async function systemSetPassword(ctx, args) {
+  const s = needSystem(ctx, args[0]);
+  if (!s) return 1;
+  const pw = await askPasswordTwice(ctx);
+  if (pw.mismatch) { ctx.out('비밀번호가 서로 다릅니다. 저장하지 않았습니다.'); return 1; }
+  try {
+    setSecret(s.id, pw.value);
+  } catch (err) {
+    ctx.out(`비밀번호를 저장하지 못했습니다: ${err.message}`);
+    return 1;
+  }
+  ctx.log('system_saved', { system: s.name, created: false, changed: ['password'] });
+  ctx.out(`비밀번호를 저장했습니다: ${s.name} (로그인 막힘도 풀렸습니다)`);
+  secretNotice(ctx);
+  return 0;
+}
+
+async function systemSetUrl(ctx, args) {
+  if (!args[0] || !args[1]) throw usage();
+  const s = needSystem(ctx, args[0]);
+  if (!s) return 1;
+  const next = args[1].trim().replace(/\/+$/, '');
+  if (next === s.url) { ctx.out('주소가 이미 같습니다.'); return 0; }
+  const problems = validateSystem({ ...s, url: next });
+  if (problems.length > 0) { ctx.out(problems.join('\n')); return 1; }
+  ctx.out(`현재 주소: ${s.url}`);
+  ctx.out(`새 주소: ${next}`);
+  if (!(await ctx.yes(WARN_URL))) { ctx.out('취소했습니다.'); return 1; }
+  upsertSystem({ name: s.name, url: next }, { allowProtected: true });
+  ctx.log('system_saved', { system: s.name, created: false, changed: ['url'] });
+  ctx.out('주소를 바꿨습니다.');
+  return 0;
+}
+
+async function systemReadonly(ctx, args) {
+  const mode = (args[1] ?? '').toLowerCase();
+  if (!args[0] || (mode !== 'on' && mode !== 'off')) throw usage();
+  const s = needSystem(ctx, args[0]);
+  if (!s) return 1;
+  const readOnly = mode === 'on';
+  if (!readOnly && (s.env === 'qa' || s.env === 'prd')) {
+    ctx.out(`${s.name}은(는) ${s.env} 시스템입니다.`);
+    if (!(await ctx.yes('정말 쓰기를 허용합니까? (yes 입력)'))) { ctx.out('취소했습니다.'); return 1; }
+  }
+  const r = upsertSystem({ name: s.name, readOnly }, { allowProtected: true });
+  if (r.changed.length > 0) ctx.log('system_saved', { system: s.name, created: false, changed: r.changed });
+  ctx.out(`${s.name}: 읽기 전용 ${readOnly ? '켬' : '끔'}`);
+  return 0;
+}
+
+function systemOptions(ctx, args) {
+  const s = needSystem(ctx, args[0]);
+  if (!s) return 1;
+  const dash = args.indexOf('--');
+  if (dash < 0) {
+    ctx.out(s.extraArgs.length ? `추가 옵션: ${s.extraArgs.join(' ')}` : '추가 옵션이 없습니다.');
+    return 0;
+  }
+  const extraArgs = args.slice(dash + 1);
+  const r = upsertSystem({ name: s.name, extraArgs }, { allowProtected: true });
+  if (r.changed.length > 0) ctx.log('system_saved', { system: s.name, created: false, changed: r.changed });
+  ctx.out(extraArgs.length ? `추가 옵션을 저장했습니다: ${extraArgs.join(' ')}` : '추가 옵션을 비웠습니다.');
+  return 0;
+}
+
+async function systemUnblock(ctx, args) {
+  const s = needSystem(ctx, args[0]);
+  if (!s) return 1;
+  if (!(await ctx.yes('비번이 맞는지 확인했습니까? (yes 입력)'))) { ctx.out('취소했습니다.'); return 1; }
+  clearAuthFailures(s.id);
+  ctx.log('system_saved', { system: s.name, created: false, changed: ['authBlock'] });
+  ctx.out(`로그인 막힘을 풀었습니다: ${s.name}`);
+  return 0;
+}
+
+async function systemRemove(ctx, args) {
+  const s = needSystem(ctx, args[0]);
+  if (!s) return 1;
+  if (!(await ctx.yes(`${s.name} 시스템과 저장된 비번을 삭제합니다(쿠키 파일은 지우지 않습니다). 계속합니까? (yes 입력)`))) {
+    ctx.out('취소했습니다.');
+    return 1;
+  }
+  removeSystem(s.name);
+  deleteSecret(s.id);
+  clearAuthFailures(s.id);
+  ctx.log('system_removed', { system: s.name });
+  ctx.out(`삭제했습니다: ${s.name}`);
+  return 0;
+}
+
+function systemExport(ctx, args) {
+  if (!args[0]) throw usage();
+  fs.writeFileSync(args[0], JSON.stringify(exportSystems(), null, 2) + '\n', 'utf8');
+  ctx.out(`내보냈습니다: ${args[0]}`);
+  ctx.out('비밀번호와 쿠키 내용은 들어 있지 않습니다.');
+  return 0;
+}
+
+function readJsonFile(ctx, file, label) {
+  let text;
+  try {
+    text = fs.readFileSync(file, 'utf8');
+  } catch (e) {
+    ctx.out(`${label} 파일을 읽을 수 없습니다: ${file} (${e.code ?? e.message})`);
+    return undefined;
+  }
+  try {
+    return { text, data: JSON.parse(text) };
+  } catch {
+    ctx.out(`${label} 파일이 올바른 JSON이 아닙니다: ${file}`);
+    return undefined;
+  }
+}
+
+function systemImport(ctx, args) {
+  if (!args[0]) throw usage();
+  const f = readJsonFile(ctx, args[0], '가져올');
+  if (!f) return 1;
+  const { added, updated } = importSystems(f.data);
+  for (const name of added) ctx.log('system_saved', { system: name, created: true, changed: [], via: 'import' });
+  for (const name of updated) ctx.log('system_saved', { system: name, created: false, changed: [], via: 'import' });
+  ctx.out(`추가: ${added.length ? added.join(', ') : '없음'}`);
+  ctx.out(`갱신: ${updated.length ? updated.join(', ') : '없음'}`);
+  ctx.out('비밀번호는 가져오지 않습니다. rapia system set-password <이름> 으로 따로 등록하세요.');
+  return 0;
+}
+
+const str = (v) => (typeof v === 'string' ? v.trim() : '');
+
+/** Turn the servers of an existing .mcp.json into system candidates. Passwords and cookie strings are never read. */
+export function importFromMcpJson(mcp) {
+  const servers = mcp && typeof mcp === 'object' && mcp.mcpServers && typeof mcp.mcpServers === 'object' ? mcp.mcpServers : {};
+  const out = [];
+  for (const [key, srv] of Object.entries(servers)) {
+    const env = srv && typeof srv === 'object' ? srv.env : null;
+    if (!env || typeof env !== 'object' || !str(env.SAP_URL)) continue;
+    const url = str(env.SAP_URL);
+    const host = url.replace(/^[a-z]+:\/\//i, '').split(/[./:?#]/)[0];
+    const cand = { name: `${key} (${host})`, url };
+    if (str(env.SAP_CLIENT)) cand.client = str(env.SAP_CLIENT);
+    if (str(env.SAP_COOKIE_FILE)) {
+      cand.auth = 'cookie';
+      cand.cookieFile = str(env.SAP_COOKIE_FILE);
+    } else if (str(env.SAP_SAML_USER)) {
+      cand.auth = 'saml';
+      cand.user = str(env.SAP_SAML_USER);
+    } else if (str(env.SAP_USER)) {
+      cand.auth = 'basic';
+      cand.user = str(env.SAP_USER);
+    }
+    out.push(cand);
+  }
+  return out;
+}
+
+async function systemImportMcp(ctx, args) {
+  if (!args[0]) throw usage();
+  const f = readJsonFile(ctx, args[0], '.mcp.json');
+  if (!f) return 1;
+  const candidates = importFromMcpJson(f.data);
+  if (candidates.length === 0) { ctx.out('가져올 SAP 서버 항목이 없습니다.'); return 0; }
+  let failed = 0;
+  for (const c of candidates) {
+    if (!/^https:\/\//i.test(c.url)) {
+      ctx.out(`건너뜀: ${c.name} - 주소가 https가 아닙니다.`);
+      continue;
+    }
+    const parts = [`주소 ${c.url}`, `클라이언트 ${c.client ?? '없음'}`, `인증 ${c.auth ?? '미정'}`];
+    if (c.user) parts.push(`사용자 ${maskUser(c.user)}`);
+    if (c.cookieFile) parts.push(`쿠키 파일 ${c.cookieFile}`);
+    ctx.out(`- ${c.name}${findSystem(c.name) ? ' (이미 있어 갱신됩니다)' : ''}`);
+    ctx.out(`    ${parts.join(', ')}`);
+    if (c.cookieFile && !fs.existsSync(c.cookieFile)) ctx.out('    참고: 쿠키 파일이 아직 없습니다. 등록 후 파일을 만들어 두세요.');
+    const answer = (await ask('등록할까요? (y/n) ', ctx.io)).trim().toLowerCase();
+    if (answer !== 'y' && answer !== 'yes') { ctx.out('건너뛰었습니다.'); continue; }
+    try {
+      const r = upsertSystem(c, { allowProtected: true });
+      ctx.log('system_saved', { system: r.system.name, created: r.created, changed: r.changed, via: 'import-mcp' });
+      ctx.out(`${r.created ? '등록' : '갱신'}했습니다: ${r.system.name} (환경은 ${r.system.env}로 정해집니다. 바꾸려면 rapia system add 로 갱신하세요)`);
+      if (r.system.auth !== 'cookie') ctx.out(`    비밀번호는 rapia system set-password "${r.system.name}" 으로 등록하세요.`);
+    } catch (e) {
+      failed++;
+      ctx.out(`등록하지 못했습니다: ${c.name} - ${e.message}`);
+    }
+  }
+  return failed > 0 ? 1 : 0;
+}
+
+async function systemCommand(ctx, args) {
+  const [sub, ...rest] = args;
+  switch (sub) {
+    case 'list': return systemList(ctx);
+    case 'add': return systemAdd(ctx);
+    case 'set-password': return systemSetPassword(ctx, rest);
+    case 'set-url': return systemSetUrl(ctx, rest);
+    case 'readonly': return systemReadonly(ctx, rest);
+    case 'options': return systemOptions(ctx, rest);
+    case 'unblock': return systemUnblock(ctx, rest);
+    case 'remove': return systemRemove(ctx, rest);
+    case 'export': return systemExport(ctx, rest);
+    case 'import': return systemImport(ctx, rest);
+    case 'import-mcp': return systemImportMcp(ctx, rest);
+    default: throw usage();
+  }
+}
+
+// ---------- permissions ----------
+
+function backupName(file) {
+  let candidate = `${file}.bak`;
+  for (let n = 2; fs.existsSync(candidate); n++) candidate = `${file}.bak${n}`;
+  return candidate;
+}
+
+function permissionsCommand(ctx, args) {
+  if (args[0] !== 'migrate') throw usage();
+  const apply = args.includes('--apply');
+  const file = args.slice(1).find((a) => a !== '--apply');
+  if (!file) throw usage();
+  const f = readJsonFile(ctx, file, '설정');
+  if (!f) return 1;
+  const { settings, added } = migratePermissions(f.data);
+  if (added.length === 0) { ctx.out('추가할 항목이 없습니다.'); return 0; }
+  ctx.out('추가할 권한 항목:');
+  for (const a of added) ctx.out(`  ${a}`);
+  if (!apply) {
+    ctx.out('미리 보기입니다. 적용하려면 --apply를 붙이세요.');
+    return 0;
+  }
+  const backup = backupName(file);
+  fs.copyFileSync(file, backup);
+  const text = JSON.stringify(settings, null, detectIndent(f.text)) + (f.text.endsWith('\n') ? '\n' : '');
+  fs.writeFileSync(file, text, 'utf8');
+  ctx.out(`적용했습니다. 원본은 ${backup} 에 보관했습니다.`);
+  return 0;
+}
+
+// ---------- tools ----------
+
+function unblockedList() {
+  const v = getSetting('unblockedTools');
+  return Array.isArray(v) ? v.filter((x) => typeof x === 'string') : [];
+}
+
+function canonicalTool(name) {
+  const n = String(name ?? '').toLowerCase();
+  return BLOCKED_TOOLS.find((b) => b.toLowerCase() === n) ?? null;
+}
+
+async function toolsCommand(ctx, args) {
+  const [sub, name] = args;
+  if (sub === 'list') {
+    const open = unblockedList().map((x) => x.toLowerCase());
+    for (const b of BLOCKED_TOOLS) ctx.out(`${b}  ${open.includes(b.toLowerCase()) ? '풀림' : '막힘'}`);
+    return 0;
+  }
+  if (sub !== 'unblock' && sub !== 'block') throw usage();
+  if (!name) throw usage();
+  const tool = canonicalTool(name);
+  if (!tool) { ctx.out(`막을 수 있는 도구가 아닙니다: ${name}`); return 1; }
+  const list = unblockedList();
+  const isOpen = list.some((x) => x.toLowerCase() === tool.toLowerCase());
+  if (sub === 'unblock') {
+    if (isOpen) { ctx.out(`이미 풀려 있습니다: ${tool}`); return 0; }
+    if (!(await ctx.yes(WARN_UNBLOCK_TOOL))) { ctx.out('취소했습니다.'); return 1; }
+    setSetting('unblockedTools', [...list, tool]);
+    ctx.log('tool_block_changed', { tool, blocked: false });
+    ctx.out(`풀었습니다: ${tool}`);
+    return 0;
+  }
+  if (!isOpen) { ctx.out(`이미 막혀 있습니다: ${tool}`); return 0; }
+  setSetting('unblockedTools', list.filter((x) => x.toLowerCase() !== tool.toLowerCase()));
+  ctx.log('tool_block_changed', { tool, blocked: true });
+  ctx.out(`막았습니다: ${tool}`);
+  return 0;
+}
+
+// ---------- vsp ----------
+
+async function vspCommand(ctx, args) {
+  const sub = args[0];
+  const d = ctx.vspDeps;
+  if (sub === 'status') {
+    const r = await resolveVsp(d);
+    if (r.error) {
+      ctx.out(r.error);
+    } else {
+      ctx.out(`vsp 위치: ${r.path}`);
+      ctx.out(`vsp 버전: v${r.version}`);
+      ctx.out(`종류: ${r.managed ? 'RAPIA가 관리하는 사본' : '사용자 지정 파일(RAPIA_VSP_PATH)'}`);
+      if (r.managed) {
+        const u = await checkUpdate(d);
+        ctx.out(u ? `최신 버전: v${u.latest}${u.updateAvailable ? ' (업데이트 가능: rapia vsp update)' : ''}` : '최신 버전: 확인하지 못했습니다');
+      }
+    }
+    const kept = keptVspVersion();
+    ctx.out(kept ? `보관 중인 이전 버전: ${kept === 'unknown' ? '버전 미확인' : 'v' + kept}` : '보관 중인 이전 버전: 없음');
+    return 0;
+  }
+  if (sub !== 'install' && sub !== 'update' && sub !== 'rollback') throw usage();
+  if (sub !== 'rollback' && !(await ctx.yes(WARN_VSP_DOWNLOAD))) { ctx.out('취소했습니다. 아무것도 내려받지 않았습니다.'); return 1; }
+  const type = `vsp_${sub}`;
+  let from = null;
+  try { from = (await resolveVsp(d)).version ?? null; } catch { /* unknown */ }
+  try {
+    if (sub === 'install') {
+      const r = await installVsp(d);
+      ctx.log(type, { from, to: r.version, ok: true });
+      ctx.out(`vsp v${r.version}을(를) 설치했습니다.`);
+    } else if (sub === 'update') {
+      const r = await updateVsp(d);
+      ctx.log(type, { from: r.from, to: r.to, ok: true });
+      ctx.out(`vsp를 업데이트했습니다: ${r.from ? 'v' + r.from : '?'} -> v${r.to} (이전 버전은 보관됩니다. 되돌리려면 rapia vsp rollback)`);
+    } else {
+      const r = rollbackVsp(d);
+      ctx.log(type, { from: r.from, to: r.to, ok: true });
+      ctx.out(`이전 버전으로 되돌렸습니다: ${r.from ? 'v' + r.from : '?'} -> ${r.to ? 'v' + r.to : '?'}`);
+    }
+    return 0;
+  } catch (e) {
+    ctx.log(type, { from, to: null, ok: false, reason: String(e.message).slice(0, 300) });
+    ctx.out(e.message);
+    return 1;
+  }
+}
+
+// ---------- log and doctor ----------
+
+function logCommand(ctx, args) {
+  if (args[0] === 'verbose') {
+    const mode = (args[1] ?? '').toLowerCase();
+    if (mode !== 'on' && mode !== 'off') throw usage();
+    setSetting('verboseLog', mode === 'on');
+    ctx.out(`자세한 로그를 ${mode === 'on' ? '켰습니다' : '껐습니다'}.`);
+    if (mode === 'on') ctx.out('도구 호출의 인자와 응답 앞부분이 로그에 남습니다. 고객사 소스와 데이터가 포함될 수 있습니다.');
+    return 0;
+  }
+  const filter = { limit: 50 };
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === '--today') {
+      const d = new Date();
+      filter.since = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+    } else if (a === '--all') {
+      filter.limit = 0;
+    } else if (a === '--errors') {
+      filter.errorsOnly = true;
+    } else if (a === '--writes') {
+      filter.writesOnly = true;
+    } else if (a === '--system') {
+      if (!args[i + 1]) throw usage();
+      filter.system = args[++i];
+    } else if (a === '--limit') {
+      const n = Number(args[++i]);
+      if (!Number.isInteger(n) || n < 1) throw usage();
+      filter.limit = n;
+    } else {
+      throw usage();
+    }
+  }
+  if (filter.system) filter.system = findSystem(filter.system)?.name ?? filter.system;
+  const events = readEvents(filter);
+  if (events.length === 0) { ctx.out('표시할 기록이 없습니다.'); return 0; }
+  for (const e of events) ctx.out(formatEvent(e));
+  return 0;
+}
+
+async function doctorCommand(ctx) {
+  const r = await doctorReport({ vspDeps: ctx.vspDeps, ...(ctx.deps.doctor ?? {}) });
+  for (const line of r.lines) ctx.out(line);
+  return r.ok ? 0 : 1;
+}
+
+// ---------- entry ----------
+
+/** Run one command. Never throws and never exits the process; returns the exit code. */
+export async function runCli(argv, io, deps = {}) {
+  const ctx = makeCtx(io, deps);
+  try {
+    const [cmd, ...rest] = argv;
+    switch (cmd) {
+      case 'system': return await systemCommand(ctx, rest);
+      case 'permissions': return await permissionsCommand(ctx, rest);
+      case 'tools': return await toolsCommand(ctx, rest);
+      case 'vsp': return await vspCommand(ctx, rest);
+      case 'log': return await logCommand(ctx, rest);
+      case 'doctor': return await doctorCommand(ctx);
+      default: throw usage();
+    }
+  } catch (e) {
+    try {
+      if (e instanceof Usage) {
+        ctx.out(USAGE);
+        return 2;
+      }
+      if (isAbort(e)) {
+        ctx.out('취소했습니다.');
+        return 130;
+      }
+      ctx.out(`오류: ${e?.message ?? e}`);
+      return 1;
+    } catch {
+      return 1;
+    }
+  }
+}
+
+if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
+  process.exitCode = await runCli(process.argv.slice(2), { input: process.stdin, output: process.stdout, env: process.env });
+}

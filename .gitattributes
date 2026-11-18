@@ -1,0 +1,2 @@
+bin/rapia text eol=lf
+bin/rapia.cmd text eol=crlf
