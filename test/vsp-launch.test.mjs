@@ -95,3 +95,14 @@ test('malformed extraArgs, empty secret and unknown auth are rejected', () => {
   assert.throws(() => buildLaunch(base, { vspPath: 'v', secret: '', baseEnv: {} }), /비번이 등록되지 않았습니다/);
   assert.throws(() => buildLaunch({ ...base, auth: 'oauth' }, { vspPath: 'v', secret: 'p', baseEnv: {} }), /인증 방식이 올바르지 않습니다/);
 });
+
+test('buildLaunch refuses forbidden extra options on every launch, read-only or not', () => {
+  for (const sys of [{ ...base, extraArgs: ['--read-only=false'] }, { ...base, readOnly: true, extraArgs: ['--read-only=false'] }]) {
+    for (const forceReadOnly of [false, true]) {
+      assert.throws(() => buildLaunch(sys, { vspPath: 'v', secret: 'p', baseEnv: {}, forceReadOnly }), { message: '추가 옵션에 허용되지 않는 값이 있습니다: --read-only=false' });
+    }
+  }
+  assert.throws(() => buildLaunch({ ...base, extraArgs: ['x', '--URL=https://other.example.invalid'] }, { vspPath: 'v', secret: 'p', baseEnv: {} }), /--URL=https:\/\/other\.example\.invalid/);
+  const a = buildLaunch({ ...base, extraArgs: ['--allowed-packages', 'Z*', '--block-free-sql', '--disallowed-ops', 'CA'] }, { vspPath: 'v', secret: 'p', baseEnv: {}, forceReadOnly: true }).args;
+  assert.ok(a.includes('--allowed-packages') && a.includes('Z*') && a.includes('--block-free-sql'));
+});

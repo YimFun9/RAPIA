@@ -63,7 +63,28 @@ export function createLoginGuard({ log, redact }) {
     return { failures, blocked };
   }
 
-  return { blockMessage, blockedText, countLoginFailure };
+  const locks = new Map(); // system id -> tail of the chain of logins waiting for that system
+
+  /**
+   * Run fn while holding the login lock of one system: logins to the same system, from any connection manager,
+   * run one after the other. The chain never rejects; the entry is removed when the last holder is done.
+   */
+  async function withLogin(id, fn) {
+    const prev = locks.get(id) || Promise.resolve();
+    let release;
+    const gate = new Promise((r) => { release = r; });
+    const tail = prev.then(() => gate);
+    locks.set(id, tail);
+    await prev;
+    try {
+      return await fn();
+    } finally {
+      release();
+      if (locks.get(id) === tail) locks.delete(id);
+    }
+  }
+
+  return { blockMessage, blockedText, countLoginFailure, withLogin };
 }
 
 /**
@@ -75,8 +96,10 @@ export function createLoginGuard({ log, redact }) {
  *   guard: ReturnType<typeof createLoginGuard>, isEnded: () => boolean,
  *   secondary?: boolean,
  *   notifyIfChanged?: () => void, sendNotification?: (msg: object) => void,
+ *   beforeConnect?: (system: object) => Promise<void>,
  * }} deps secondary: always read-only, events carry secondary: true, child notifications are not forwarded,
- *   the tool cache is not written and notifyIfChanged is never called.
+ *   the tool cache is not written and notifyIfChanged is never called. beforeConnect: runs in connect after the
+ *   cheap checks and before the login (the relay stops a secondary on the same system there).
  */
 export function createConnectionManager(deps) {
   const {
@@ -180,24 +203,51 @@ export function createConnectionManager(deps) {
   }
 
   /**
-   * Replace the connection by a new one to system. The block check is the caller's.
-   * @returns {Promise<{ conn: object } | { text: string, kept: boolean }>} kept: the pre-checks failed and the
-   *   previous connection is still up
+   * The only path that starts a child. Must run inside this manager's queue. Holds the system's login lock (shared
+   * by every manager of the session) from the block check until the start succeeded or its failure was recorded,
+   * so logins to one system never overlap and each sees the failures of the one before.
+   * @param {{ reuse?: boolean, stop?: { reason: string, wait: boolean } }} opts reuse: keep a live connection
+   *   to the same system; stop: how to stop the current connection once the pre-checks passed
+   * @returns {Promise<{ conn: object } | { text: string, kind: 'ended' | 'blocked' | 'state' | 'prepare' | 'start', nowBlocked?: boolean }>}
+   *   nowBlocked: this start failure blocked the system
    */
-  async function switchTo(system) {
-    let prepared;
-    try {
-      prepared = await prepare(system);
-    } catch (e) {
-      return { text: prepareFailed(system, e), kept: true };
-    }
-    await stopCurrent('switch', { wait: true });
-    try {
-      return { conn: await startCurrent(prepared) };
-    } catch (e) {
-      const f = startFailed(system, e);
-      return { text: f.blocked ? guard.blockMessage(system) : f.reason, kept: false };
-    }
+  function login(system, { reuse = false, stop } = {}) {
+    return guard.withLogin(system.id, async () => {
+      if (isEnded()) return { text: MSG.childGone, kind: 'ended' }; // waited for the lock while the session ended
+      if (reuse && current && current.alive && current.system.id === system.id) return { conn: current };
+      let prepared;
+      try {
+        const blocked = guard.blockedText(system, extra);
+        if (blocked) return { text: blocked, kind: 'blocked' };
+      } catch (e) {
+        return { text: prepareFailed(system, e), kind: 'state' };
+      }
+      try {
+        prepared = await prepare(system);
+      } catch (e) {
+        return { text: prepareFailed(system, e), kind: 'prepare' };
+      }
+      if (stop) await stopCurrent(stop.reason, { wait: stop.wait });
+      try {
+        return { conn: await startCurrent(prepared) };
+      } catch (e) {
+        const f = startFailed(system, e);
+        return f.blocked ? { text: guard.blockMessage(system), kind: 'start', nowBlocked: true } : { text: f.reason, kind: 'start' };
+      }
+    });
+  }
+
+  const BLOCKED_BY_KIND = { blocked: 'auth_blocked', state: 'state_error' };
+
+  /**
+   * Replace the connection by a new one to system (or, with reuse, keep a live one to it). Runs in the queue.
+   * @returns {Promise<{ conn: object } | { text: string, kept: boolean, blocked?: string }>} kept: the pre-checks
+   *   failed and the previous connection is still up
+   */
+  async function switchTo(system, { reuse = false } = {}) {
+    const r = await login(system, { reuse, stop: { reason: 'switch', wait: true } });
+    if (r.conn) return r;
+    return { text: r.text, kept: r.kind !== 'start', blocked: BLOCKED_BY_KIND[r.kind] };
   }
 
   async function connect(ref) {
@@ -211,6 +261,8 @@ export function createConnectionManager(deps) {
     } catch (e) {
       return keep(prepareFailed(system, e));
     }
+    // Outside the login lock: the hook may wait for another manager's queue.
+    if (deps.beforeConnect) await deps.beforeConnect(system);
     const r = await switchTo(system);
     if (r.text !== undefined) return r.kept ? keep(r.text) : toolResult(r.text, true);
     let msg = `${system.name} 연결됨 · ${sidClient(system)} · ${r.conn.readOnly ? '읽기 전용' : '쓰기 가능'}`;
@@ -236,22 +288,13 @@ export function createConnectionManager(deps) {
     }
     const system = conn.system;
     await stopCurrent('expired');
-    let prepared;
-    try {
-      const blocked = guard.blockedText(system, extra);
-      if (blocked) { notifyIfChanged(); return { text: blocked, retried: false }; }
-      prepared = await prepare(system);
-    } catch (e) {
-      prepareFailed(system, e);
-      notifyIfChanged();
-      return { text: MSG.reloginFailed, retried: true };
-    }
-    try {
-      return { conn: await startCurrent(prepared) };
-    } catch (e) {
-      const f = startFailed(system, e);
-      return { text: f.blocked ? guard.blockMessage(system) : MSG.reloginFailed, retried: true };
-    }
+    const r = await login(system);
+    if (r.conn) return r;
+    if (r.kind === 'start') return { text: r.nowBlocked ? r.text : MSG.reloginFailed, retried: true };
+    notifyIfChanged();
+    if (r.kind === 'ended') return { text: null, retried: false };
+    if (r.kind === 'blocked') return { text: r.text, retried: false };
+    return { text: MSG.reloginFailed, retried: true };
   }
 
   /** One forwarded call with the timeout; timeouts and a gone child become error results. */

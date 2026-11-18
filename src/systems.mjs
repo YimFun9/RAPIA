@@ -19,6 +19,16 @@ const FORBIDDEN_ARG_PREFIXES = [
   '--enable-transports', '--allow-transportable-edits', '--transport-choice',
 ];
 
+// The same prefixes in lower case, plus the single-dash spelling of every long option (vsp's flag parser
+// accepts both). Genuine short flags (-u, -p, -s) stay prefix matches as they are.
+const FORBIDDEN_ARG_MATCHERS = [...new Set(FORBIDDEN_ARG_PREFIXES.flatMap((p) => (p.startsWith('--') ? [p, p.slice(1)] : [p])))];
+
+/** The extraArgs elements that would override address, account, auth, mode or read-only (case-insensitive). */
+export function forbiddenExtraArgs(args) {
+  return (Array.isArray(args) ? args : []).filter((a) => typeof a === 'string'
+    && FORBIDDEN_ARG_MATCHERS.some((p) => a.toLowerCase().startsWith(p)));
+}
+
 function file() {
   return dataPath('systems.json');
 }
@@ -160,7 +170,7 @@ export function validateSystem(s) {
   if (!Array.isArray(args) || args.some((a) => typeof a !== 'string')) {
     problems.push('추가 옵션은 문자열 목록이어야 합니다.');
   } else {
-    const bad = args.filter((a) => FORBIDDEN_ARG_PREFIXES.some((p) => a.startsWith(p)));
+    const bad = forbiddenExtraArgs(args);
     if (bad.length > 0) problems.push(`추가 옵션에 허용되지 않는 값이 있습니다: ${bad.join(' ')}`);
   }
   return problems;

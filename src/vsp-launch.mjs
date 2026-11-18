@@ -1,6 +1,7 @@
 // How the vsp child process is launched for a registered SAP system.
 import fs from 'node:fs';
 import { callTimeoutSec } from './store.mjs';
+import { forbiddenExtraArgs } from './systems.mjs';
 
 // Confirmed on the real system: --expect SID.client works with SAML and a wrong pin is refused before logon.
 export const EXPECT_ENABLED = true;
@@ -55,6 +56,9 @@ export function buildLaunch(system, opts) {
   if (extra != null && !(Array.isArray(extra) && extra.every((x) => typeof x === 'string'))) {
     throw new Error('추가 옵션 형식이 올바르지 않습니다');
   }
+  // Checked on every launch, not only when a system is saved: systems.json can be edited by hand.
+  const forbidden = forbiddenExtraArgs(extra || []);
+  if (forbidden.length > 0) throw new Error(`추가 옵션에 허용되지 않는 값이 있습니다: ${forbidden.join(' ')}`);
   if ((system.auth === 'saml' || system.auth === 'basic') && (secret == null || secret === '')) {
     throw new Error('비번이 등록되지 않았습니다');
   }

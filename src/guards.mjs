@@ -27,6 +27,8 @@ export const MSG = Object.freeze({
   secondaryWrite: '보조 조회로는 읽기 도구만 부를 수 있습니다.',
   sameSystem: '이미 연결된 시스템입니다. 도구를 직접 부르세요.',
   unknownTool: (name) => `알 수 없는 도구입니다: ${name}. 도구 목록을 확인하세요.`,
+  systemsUnreadable: '시스템 목록(systems.json)을 읽지 못했습니다. 파일을 확인하세요.',
+  authStateUnreadable: '로그인 실패 기록(state/auth-fail.json)을 읽지 못했습니다. 파일을 확인하세요.',
 });
 
 const lower = (s) => String(s).toLowerCase();
@@ -75,14 +77,27 @@ export function refusalFor(name, unblocked = []) {
   return null;
 }
 
+/** The only tools the secondary connection forwards: names starting with a prefix, or equal to an exact name (any case). */
+export const SECONDARY_READ_TOOLS = Object.freeze({
+  prefixes: Object.freeze(['Get', 'Search', 'Grep', 'List', 'Find', 'Compare', 'Analyze', 'Check', 'UI5Get', 'UI5List']),
+  exact: Object.freeze(['SyntaxCheck', 'RunQuery', 'GitTypes', 'PrettyPrint']),
+});
+
+export function isSecondaryReadTool(name) {
+  if (typeof name !== 'string') return false;
+  const n = lower(name);
+  return SECONDARY_READ_TOOLS.prefixes.some((p) => n.startsWith(lower(p))) || SECONDARY_READ_TOOLS.exact.some((x) => lower(x) === n);
+}
+
 /**
- * What the read-only secondary connection may never call: write and delete tools, the universal SAP tool,
- * rapia_ names and every default-blocked tool (the unblockedTools setting does not apply here).
+ * What the read-only secondary connection refuses: everything outside the read allow-list, and as a second layer
+ * write and delete tools, the universal SAP tool, rapia_ names and every default-blocked tool (the
+ * unblockedTools setting does not apply here).
  * @returns {{ text: string, blocked: string } | null}
  */
 export function secondaryRefusal(name) {
   const n = lower(name);
-  if (isWriteTool(name) || isDeleteTool(name) || isUniversalTool(name) || n.startsWith('rapia_')
+  if (!isSecondaryReadTool(name) || isWriteTool(name) || isDeleteTool(name) || isUniversalTool(name) || n.startsWith('rapia_')
     || BLOCKED_TOOLS.some((b) => lower(b) === n)) {
     return { text: MSG.secondaryWrite, blocked: 'secondary_write' };
   }

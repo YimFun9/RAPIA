@@ -12,14 +12,15 @@ const IDLE_CHECK_MS = 30000;
  *   manager: ReturnType<typeof import('./primary.mjs').createConnectionManager>, the secondary manager
  *   primary: ReturnType<typeof import('./primary.mjs').createConnectionManager>, the main connection's manager
  *   guard: ReturnType<typeof import('./primary.mjs').createLoginGuard>,
- *   log: object, now: () => number, isEnded: () => boolean,
+ *   log: object, now: () => number, isEnded: () => boolean, switchWaitMs: number,
  *   callFields: (systemName: string | undefined, tool: string, args: any) => object,
  *   toolResult: (text: string, isError?: boolean) => object,
  * }} deps
  */
 export function createSecondary(deps) {
-  const { manager, primary, guard, log, now, isEnded, callFields, toolResult } = deps;
+  const { manager, primary, guard, log, now, isEnded, callFields, toolResult, switchWaitMs } = deps;
   let busy = 0; // rapia_read_other calls past the checks and not yet answered
+  let notBusy = []; // resolvers waiting for busy to reach 0
   let lastUsed = 0;
   let timer = null;
 
@@ -50,6 +51,28 @@ export function createSecondary(deps) {
     stopIdleTimer();
   }
 
+  /** Resolves when no rapia_read_other call is past its checks, or after limitMs. */
+  function whenNotBusy(limitMs) {
+    if (busy === 0) return Promise.resolve();
+    let timer;
+    return Promise.race([
+      new Promise((r) => { notBusy.push(r); }),
+      new Promise((r) => { timer = setTimeout(r, limitMs); }),
+    ]).finally(() => clearTimeout(timer));
+  }
+
+  /**
+   * Stop the secondary when it is on system (a main connect to that system), so one account does not hold two
+   * sessions on the same system. Calls already past their checks get up to switchWaitMs to finish.
+   * Runs in the main queue; it waits for the secondary queue, which never waits for the main queue.
+   */
+  async function stopIfOn(system) {
+    const on = () => manager.current && manager.current.system.id === system.id;
+    if (!on()) return;
+    await whenNotBusy(switchWaitMs);
+    await manager.enqueue(async () => { if (on()) await manager.stop('primary_connect', { wait: true }); });
+  }
+
   /** The -32602 message for a bad inner tool name or arguments, else null. */
   function validate(args) {
     return validateCallParams({ name: args.tool, arguments: args.arguments });
@@ -59,13 +82,14 @@ export function createSecondary(deps) {
     try { return findSystem(ref)?.name; } catch { return undefined; }
   }
 
-  /** The secondary connection to system: the live one when it is the same system, else a new one. */
+  /**
+   * The secondary connection to system: the live one when it is the same system, else a new one. The block check
+   * that counts happens inside the login lock (see login in primary.mjs).
+   */
   function ensure(system) {
     return manager.enqueue(async () => {
       if (isEnded()) return { text: MSG.childGone };
-      const cur = manager.current;
-      if (cur && cur.alive && cur.system.id === system.id) return { conn: cur };
-      return manager.switchTo(system);
+      return manager.switchTo(system, { reuse: true });
     });
   }
 
@@ -80,18 +104,29 @@ export function createSecondary(deps) {
 
     const refusal = secondaryRefusal(tool);
     if (refusal) return no(systemName(ref), refusal);
-    const system = findSystem(ref);
+    let system;
+    try {
+      system = findSystem(ref);
+    } catch {
+      return no(undefined, { text: MSG.systemsUnreadable, blocked: 'state_error' });
+    }
     if (!system) return no(undefined, { text: MSG.unknownSystem(ref), blocked: 'unknown_system' });
     await primary.idle(); // a main connect or switch in progress decides what "the same system" is
     if (primary.current && primary.current.system.id === system.id) return no(system.name, { text: MSG.sameSystem, blocked: 'same_system' });
-    const blocked = guard.blockedText(system, { secondary: true });
+    // A cheap early check; the one that counts runs again inside the login lock.
+    let blocked;
+    try {
+      blocked = guard.blockedText(system, { secondary: true });
+    } catch {
+      return no(system.name, { text: MSG.authStateUnreadable, blocked: 'state_error' });
+    }
     if (blocked) return no(system.name, { text: blocked, blocked: 'auth_blocked' });
 
     busy++;
     try {
       const r = await ensure(system);
       if (!r.conn) {
-        log.event('tool_call', { ...fields(system.name), ok: false });
+        log.event('tool_call', { ...fields(system.name), ok: false, ...(r.blocked ? { blocked: r.blocked } : {}) });
         return toolResult(r.text, true);
       }
       startIdleTimer();
@@ -102,6 +137,7 @@ export function createSecondary(deps) {
     } finally {
       busy--;
       lastUsed = now();
+      if (busy === 0) { const waiting = notBusy; notBusy = []; for (const r of waiting) r(); }
     }
   }
 
@@ -111,5 +147,5 @@ export function createSecondary(deps) {
     return conn ? `보조 연결: ${conn.system.name} (${sidClient(conn.system)})` : null;
   }
 
-  return { validate, readOther, stop, statusLine, tick: checkIdle };
+  return { validate, readOther, stop, stopIfOn, statusLine, tick: checkIdle };
 }

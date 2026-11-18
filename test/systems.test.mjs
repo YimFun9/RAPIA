@@ -133,3 +133,13 @@ test('a name made only of digits is invalid, and findSystemByName never reads a 
   assert.equal(findSystemByName('1'), null);
   assert.equal(findSystemByName('  alpha ').name, 'Alpha');
 });
+
+test('forbidden extra options are matched ignoring case and in their single-dash long form', async () => {
+  const { forbiddenExtraArgs } = await import('../src/systems.mjs');
+  const base = { id: 'x', name: 'n', customer: '', env: 'dev', url: 'https://n.example.invalid', client: '100', sid: '', language: '', auth: 'saml', user: 'u', cookieFile: '', readOnly: false };
+  for (const bad of ['--READ-ONLY=false', '-read-only', '--Url=x', '-url', '-Saml-user', '-mode', '-u', '-p', '-s'])
+    assert.equal(validateSystem({ ...base, extraArgs: [bad] }).length, 1, bad);
+  assert.deepEqual(forbiddenExtraArgs(['--allowed-packages', 'Z*', '--READ-ONLY=false', '--block-free-sql', '-url']), ['--READ-ONLY=false', '-url']);
+  assert.deepEqual(forbiddenExtraArgs(['--allowed-packages', 'Z*', '--block-free-sql', '--disallowed-ops', 'CA']), []);
+  assert.deepEqual(validateSystem({ ...base, extraArgs: ['--allowed-packages', 'Z*', '--block-free-sql', '--disallowed-ops', 'CA'] }), []);
+});

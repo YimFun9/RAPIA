@@ -304,3 +304,100 @@ test('F: callTimeoutSec is clamped to 1..3600 and buildLaunch passes the same va
     fs.writeFileSync(path.join(home, 'settings.json'), '{broken'); assert.equal(callTimeoutSec(), 600); assert.equal(arg(), '600');
   } finally { if (saved === undefined) delete process.env.RAPIA_HOME; else process.env.RAPIA_HOME = saved; }
 });
+
+// --- Fix round 1 ---
+
+const within = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error(`not done within ${ms} ms`)), ms))]);
+const failCount = (id) => readJson(dataPath('state', 'auth-fail.json'), {})[id]?.count ?? 0;
+
+test('C1: parallel secondary logins to one system are serialised and the block is checked when each login starts', async () => {
+  const h = await harness({ FAKE_VSP_MODE: 'probe-fail' }); await h.init(); const b = h.addSystem({ name: 'b' }, 'secret-b1');
+  const rs = await Promise.all(Array.from({ length: 6 }, () => readOther(h, 'b', 'GetSource')));
+  assert.ok(h.spawnCount <= 2, `spawnCount ${h.spawnCount}`); assert.equal(failCount(b.id), 2);
+  assert.ok(rs.every((r) => r.result && r.result.isError === true)); assert.equal(h.unmatched.length, 0);
+  const e = toolCalls(h); assert.equal(e.length, 6);
+  const refused = e.filter((x) => x.blocked === 'auth_blocked');
+  assert.equal(refused.length, 6 - h.spawnCount); assert.ok(refused.every((x) => x.secondary === true && x.ok === false));
+  assert.ok(rs.filter((r) => text(r) === BLOCK_MSG('b')).length >= 6 - h.spawnCount);
+});
+
+test('C1: logins are serialised across the main and the secondary connection', async () => {
+  const h = await harness({ FAKE_VSP_MODE: 'probe-fail' }); await h.init(); const b = h.addSystem({ name: 'b' }, 'secret-b1');
+  await connect(h, 'b'); assert.equal(failCount(b.id), 1); assert.equal(h.spawnCount, 1);
+  const [r1, r2] = await Promise.all([readOther(h, 'b', 'GetSource'), connect(h, 'b')]);
+  assert.ok(h.spawnCount <= 2, `spawnCount ${h.spawnCount}`); assert.equal(failCount(b.id), 2);
+  assert.equal(r1.result.isError, true); assert.equal(r2.result.isError, true);
+  assert.ok([text(r1), text(r2)].some((t) => t === BLOCK_MSG('b')));
+});
+
+test('C1: parallel main connect and secondary read on a healthy system both succeed, one child each', async () => {
+  const h = await harness(); await h.init(); const b = h.addSystem({ name: 'b' }, 'secret-b1');
+  const [r1, r2] = await Promise.all([readOther(h, 'b', 'GetSource', { name: 'ZCL_A' }), connect(h, 'b')]);
+  assert.match(text(r1), /^GetSource ok \{"name":"ZCL_A"\}/); assert.equal(text(r2), 'b 연결됨 · 100 · 쓰기 가능');
+  assert.equal(h.spawnCount, 2); assert.equal(failCount(b.id), 0);
+});
+
+test('C1: session end completes promptly while a login waits on the lock, and the waiter never spawns', async () => {
+  const h = await harness({ FAKE_VSP_MODE: 'probe-fail', FAKE_VSP_PROBE_DELAY_MS: '400' }); await h.init(); h.addSystem({ name: 'b' }, 'secret-b1');
+  const p1 = readOther(h, 'b', 'GetSource');
+  const p2 = connect(h, 'b');
+  await until(() => h.spawnCount === 1);
+  await within(h.close(), 3000);
+  const [r1, r2] = await within(Promise.all([p1, p2]), 500);
+  assert.equal(r1.result.isError, true); assert.equal(r2.result.isError, true);
+  assert.equal(h.spawnCount, 1);
+  assert.ok(h.events().some((e) => e.type === 'session_end'));
+});
+
+test('I1: a stored record with a forbidden extra option is refused at launch, nothing is spawned', async () => {
+  const h = await harness(); await h.init(); h.addSystem({ name: 'a' }, 'secret-a1'); h.addSystem({ name: 'b' }, 'secret-b1');
+  const file = path.join(h.home, 'systems.json');
+  const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+  data.systems.find((s) => s.name === 'b').extraArgs = ['--read-only=false'];
+  fs.writeFileSync(file, JSON.stringify(data));
+  const r = await readOther(h, 'b', 'GetSource');
+  assert.equal(r.result.isError, true); assert.equal(text(r), '추가 옵션에 허용되지 않는 값이 있습니다: --read-only=false');
+  assert.match(text(await connect(h, 'b')), /^추가 옵션에 허용되지 않는 값이 있습니다: --read-only=false/);
+  assert.equal(h.spawnCount, 0);
+});
+
+test('Ruling: the secondary forwards only allow-listed read tools', async () => {
+  const { isSecondaryReadTool, SECONDARY_READ_TOOLS } = await import('../src/guards.mjs');
+  assert.ok(Object.isFrozen(SECONDARY_READ_TOOLS));
+  for (const n of ['getSOURCE', 'SEARCHobject', 'grepObjects', 'LISTdumps', 'findDefinition', 'compareSource', 'ANALYZEcallGraph', 'checkThing', 'ui5getapp', 'UI5ListApps', 'syntaxcheck', 'RUNQUERY', 'gitTypes', 'PrettyPrint'])
+    assert.equal(isSecondaryReadTool(n), true, n);
+  const refusedNames = ['DebuggerAttach', 'DebuggerStep', 'RunUnitTests', 'RunATCCheck', 'ExportToFile', 'GitExport', 'TraceExecution', 'SetBreakpoint', 'RunReport', 'CallRFC', 'SyntaxCheckAll', 'RunQueryX', 'Activate', 'AMDPDebuggerStart'];
+  for (const n of refusedNames) assert.equal(isSecondaryReadTool(n), false, n);
+  const h = await harness({ FAKE_VSP_TOOLS: 'SearchObject,GetSource,GitTypes' }); await h.init(); h.addSystem({ name: 'b' }, 'secret-b1');
+  for (const n of refusedNames) assert.equal(text(await readOther(h, 'b', n)), READ_ONLY_TEXT, n);
+  assert.equal(h.spawnCount, 0);
+  assert.ok(toolCalls(h).every((x) => x.blocked === 'secondary_write'));
+  assert.equal((await callTool(h, 'rapia_read_other', { system: 'b', tool: 'GetSource ' })).error.code, -32602);
+  assert.match(text(await readOther(h, 'b', 'gitTypes')), /^GitTypes ok/);
+});
+
+test('Small: unreadable systems.json or failure state in the secondary checks is a logged refusal, not -32603', async () => {
+  const h = await harness(); await h.init(); h.addSystem({ name: 'b' }, 'secret-b1');
+  fs.mkdirSync(path.join(h.home, 'state'), { recursive: true });
+  fs.writeFileSync(path.join(h.home, 'state', 'auth-fail.json'), '{broken');
+  const s = await readOther(h, 'b', 'GetSource');
+  assert.equal(s.error, undefined); assert.equal(s.result.isError, true); assert.match(text(s), /로그인 실패 기록.*읽지 못했습니다/);
+  fs.writeFileSync(path.join(h.home, 'systems.json'), '{broken');
+  const r = await readOther(h, 'b', 'GetSource');
+  assert.equal(r.error, undefined); assert.equal(r.result.isError, true); assert.match(text(r), /시스템 목록.*읽지 못했습니다/);
+  const e = toolCalls(h); assert.equal(e.length, 2);
+  assert.ok(e.every((x) => x.blocked === 'state_error' && x.secondary === true && x.ok === false));
+  assert.equal(h.spawnCount, 0);
+});
+
+test('Small: rapia_connect to the system the secondary is on stops the secondary first', async () => {
+  const h = await harness(); await h.init(); h.addSystem({ name: 'b' }, 'secret-b1');
+  await readOther(h, 'b', 'GetSource');
+  assert.equal(text(await connect(h, 'b')), 'b 연결됨 · 100 · 쓰기 가능');
+  const ev = h.events();
+  const stop = ev.findIndex((e) => e.type === 'disconnect' && e.secondary === true && e.system === 'b');
+  const main = ev.findIndex((e) => e.type === 'connect' && !e.secondary);
+  assert.ok(stop >= 0 && stop < main, `stop ${stop} main ${main}`);
+  assert.equal(ev[stop].reason, 'primary_connect');
+  assert.doesNotMatch(text(await callTool(h, 'rapia_status')), /보조 연결/);
+});

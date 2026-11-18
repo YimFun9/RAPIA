@@ -34,8 +34,18 @@ function handleCall(msg) {
   if (process.env.FAKE_VSP_CALLS) fs.appendFileSync(process.env.FAKE_VSP_CALLS, JSON.stringify({ name, args }) + '\n');
   const send = (result) => writeMessage(process.stdout, { jsonrpc: '2.0', id: msg.id, result });
 
-  if (mode === 'probe-fail') return send(htmlResult());
-  if (callCount === 1) return send(ok()); // the relay's connect probe is always normal
+  if (mode === 'probe-fail' || callCount === 1) {
+    // The relay's connect probe is always normal except in probe-fail mode; its answer can be held back.
+    const result = mode === 'probe-fail' ? htmlResult() : ok();
+    const probeDelay = Number(process.env.FAKE_VSP_PROBE_DELAY_MS) || 0;
+    if (!probeDelay) return send(result);
+    held++;
+    return setTimeout(() => {
+      send(result);
+      held--;
+      if (closing && held === 0) process.exit(0);
+    }, probeDelay);
+  }
   const reply = !delayMs ? send : (result) => {
     held++;
     setTimeout(() => {

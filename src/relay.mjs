@@ -97,7 +97,8 @@ export function createRelay(deps) {
   const managerDeps = {
     log, env, now, switchWaitMs, resolveVsp, spawnLaunch, secrets, redact, redactAll, toolResult, guard, isEnded: () => ended,
   };
-  const mgr = createConnectionManager({ ...managerDeps, notifyIfChanged, sendNotification: send });
+  // A main connect to the system the secondary is on stops the secondary first (sec is defined below).
+  const mgr = createConnectionManager({ ...managerDeps, notifyIfChanged, sendNotification: send, beforeConnect: (s) => sec.stopIfOn(s) });
 
   function callFields(systemName, tool, args) {
     const fields = { system: systemName, tool, object: objectOf(args, tool), write: isWriteTool(tool) };
@@ -109,7 +110,7 @@ export function createRelay(deps) {
 
   const sec = createSecondary({
     manager: createConnectionManager({ ...managerDeps, secondary: true }),
-    primary: mgr, guard, log, now, isEnded: () => ended, callFields, toolResult,
+    primary: mgr, guard, log, now, isEnded: () => ended, callFields, toolResult, switchWaitMs,
   });
 
   /** A call the relay answers itself without forwarding; logged once. */
