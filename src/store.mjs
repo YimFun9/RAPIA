@@ -44,8 +44,17 @@ function settingsFile() {
   return dataPath('settings.json');
 }
 
-export function getSetting(key) {
+/** settings.json as an object; anything else (an array, a number, null) is a readable error. */
+function readSettings() {
   const saved = readJson(settingsFile(), {});
+  if (saved === null || typeof saved !== 'object' || Array.isArray(saved)) {
+    throw new Error(`설정 파일(settings.json)의 형식이 올바르지 않습니다. 파일을 확인하세요: ${settingsFile()}`);
+  }
+  return saved;
+}
+
+export function getSetting(key) {
+  const saved = readSettings();
   return Object.hasOwn(saved, key) ? saved[key] : DEFAULT_SETTINGS[key];
 }
 
@@ -70,7 +79,7 @@ export function secondaryIdleMin() {
 }
 
 export function setSetting(key, value) {
-  const saved = readJson(settingsFile(), {});
+  const saved = readSettings();
   saved[key] = value;
   writeJsonAtomic(settingsFile(), saved);
 }

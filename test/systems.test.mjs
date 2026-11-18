@@ -134,33 +134,41 @@ test('a name made only of digits is invalid, and findSystemByName never reads a 
   assert.equal(findSystemByName('  alpha ').name, 'Alpha');
 });
 
-test('forbidden extra options are matched ignoring case and in their single-dash long form', async () => {
-  const { forbiddenExtraArgs } = await import('../src/systems.mjs');
+// I8: the deny-list (forbiddenExtraArgs) became an allow-list (rejectedExtraArgs). Every spelling the old tests
+// pinned as forbidden is still rejected; underscores in values stay values.
+test('every spelling the old deny-list caught is rejected by the allow-list', async () => {
+  const { rejectedExtraArgs } = await import('../src/systems.mjs');
+  for (const bad of ['--READ-ONLY=false', '-read-only', '--Url=x', '-url', '-Saml-user', '-mode', '-u', '-p', '-s', '--read_only=false', '--allowed_ops',
+    '-read_only', '--Allowed_Ops=CRUD', '--saml_user', '--enable_transports', '--call-timeout=5', '-call-timeout', '--CALL_TIMEOUT=1', '-call_timeout']) {
+    assert.deepEqual(rejectedExtraArgs([bad]), [bad], bad);
+  }
+  assert.deepEqual(rejectedExtraArgs(['--allowed-packages', 'Z_PKG*', '--block-free-sql', '--disallowed-ops', 'CA', '--allowed_packages', 'Z*']), []);
+  assert.deepEqual(rejectedExtraArgs(['--allowed-packages=_S*', '--allowed_packages', '_U_']), []);
+  assert.deepEqual(rejectedExtraArgs(['--allowed-packages=--url_x']), ['--allowed-packages=--url_x']);
+});
+
+// --- Final review: I8 (allow-list) ---
+
+test('I8: rejectedExtraArgs accepts only --allowed-packages <v>, --block-free-sql and --disallowed-ops <letters>', async () => {
+  const { rejectedExtraArgs } = await import('../src/systems.mjs');
+  for (const ok of [[], ['--allowed-packages', 'Z*'], ['--allowed-packages=Z_PKG*'], ['--block-free-sql'], ['--disallowed-ops', 'CA'], ['--disallowed-ops=cu'],
+    ['--Allowed_Packages', '$TMP', '--BLOCK_FREE_SQL', '--disallowed_ops=X'], ['--allowed-packages', '_S*', '--disallowed-ops', 'D', '--disallowed-ops', 'A']]) {
+    assert.deepEqual(rejectedExtraArgs(ok), [], ok.join(' '));
+  }
+  const cases = [
+    [['--verbose'], ['--verbose']], [['--transport', 'http-streamable'], ['--transport', 'http-streamable']],
+    [['--feature-transport', 'on'], ['--feature-transport', 'on']], [['-vs', 'x'], ['-vs', 'x']], [['search'], ['search']],
+    [['--allowed-packages'], ['--allowed-packages']], [['--allowed-packages', '--block-free-sql'], ['--allowed-packages']],
+    [['--allowed-packages=-x'], ['--allowed-packages=-x']], [['--allowed-packages='], ['--allowed-packages=']],
+    [['--disallowed-ops', 'D1'], ['--disallowed-ops', 'D1']], [['--disallowed-ops=C!'], ['--disallowed-ops=C!']], [['--disallowed-ops'], ['--disallowed-ops']],
+    [['--block-free-sql=false'], ['--block-free-sql=false']], [['-allowed-packages', 'Z'], ['-allowed-packages', 'Z']],
+    [['--read-only=false'], ['--read-only=false']], [['--url', 'x'], ['--url', 'x']], [['--enable-transports'], ['--enable-transports']],
+  ];
+  for (const [args, bad] of cases) assert.deepEqual(rejectedExtraArgs(args), bad, args.join(' '));
+});
+
+test('I8: validateSystem uses the allow-list message', () => {
   const base = { id: 'x', name: 'n', customer: '', env: 'dev', url: 'https://n.example.invalid', client: '100', sid: '', language: '', auth: 'saml', user: 'u', cookieFile: '', readOnly: false };
-  for (const bad of ['--READ-ONLY=false', '-read-only', '--Url=x', '-url', '-Saml-user', '-mode', '-u', '-p', '-s'])
-    assert.equal(validateSystem({ ...base, extraArgs: [bad] }).length, 1, bad);
-  assert.deepEqual(forbiddenExtraArgs(['--allowed-packages', 'Z*', '--READ-ONLY=false', '--block-free-sql', '-url']), ['--READ-ONLY=false', '-url']);
-  assert.deepEqual(forbiddenExtraArgs(['--allowed-packages', 'Z*', '--block-free-sql', '--disallowed-ops', 'CA']), []);
-  assert.deepEqual(validateSystem({ ...base, extraArgs: ['--allowed-packages', 'Z*', '--block-free-sql', '--disallowed-ops', 'CA'] }), []);
-});
-
-test('forbidden extra options are matched with _ and - as the same character', async () => {
-  const { forbiddenExtraArgs } = await import('../src/systems.mjs');
-  const bad = ['--read_only=false', '--allowed_ops', '-read_only', '--Allowed_Ops=CRUD', '--saml_user', '--enable_transports'];
-  assert.deepEqual(forbiddenExtraArgs(bad), bad);
-  assert.deepEqual(forbiddenExtraArgs(['--allowed-packages', 'Z_PKG*', '--block-free-sql', '--disallowed-ops', 'CA', '--allowed_packages', 'Z*']), []);
-});
-
-test('_ is normalised only in option names, not in values', async () => {
-  const { forbiddenExtraArgs } = await import('../src/systems.mjs');
-  assert.deepEqual(forbiddenExtraArgs(['--allowed-packages', '_S*']), []);
-  assert.deepEqual(forbiddenExtraArgs(['--allowed-packages=_S*', '--allowed_packages', '_U_']), []);
-  assert.deepEqual(forbiddenExtraArgs(['--read_only=false', '--allowed_ops']), ['--read_only=false', '--allowed_ops']);
-  assert.deepEqual(forbiddenExtraArgs(['--allowed-packages=--url_x']), []);
-});
-
-test('--call-timeout is a forbidden extra option in every spelling', async () => {
-  const { forbiddenExtraArgs } = await import('../src/systems.mjs');
-  const bad = ['--call-timeout', '--call-timeout=5', '-call-timeout', '--CALL_TIMEOUT=1', '-call_timeout'];
-  assert.deepEqual(forbiddenExtraArgs(bad), bad);
+  assert.deepEqual(validateSystem({ ...base, extraArgs: ['--verbose', '--block-free-sql'] }),
+    ['허용되지 않는 추가 옵션입니다: --verbose. 쓸 수 있는 옵션: --allowed-packages <패키지>, --block-free-sql, --disallowed-ops <글자>']);
 });

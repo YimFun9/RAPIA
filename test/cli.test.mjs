@@ -36,7 +36,7 @@ const allLogs = () => {
 };
 
 test('system add stores the system and the password, and never echoes the password', async () => {
-  const io = fakeIo(['acme (dev)', 'acme', '', 'https://a.example.invalid', '080', 'abc', '', '', 'u@example.invalid', 'Pw-1!', 'Pw-1!']);
+  const io = ttyIo(['acme (dev)', 'acme', '', 'https://a.example.invalid', '080', 'abc', '', '', 'u@example.invalid', 'Pw-1!', 'Pw-1!']);
   assert.equal(await runCli(['system', 'add'], io), 0);
   const s = findSystem('acme (dev)');
   assert.equal(s.env, 'dev'); assert.equal(s.auth, 'saml'); assert.equal(s.language, 'KO'); assert.equal(getSecret(s.id), 'Pw-1!');
@@ -45,21 +45,21 @@ test('system add stores the system and the password, and never echoes the passwo
 });
 
 test('system add rejects mismatched passwords and stores nothing', async () => {
-  assert.equal(await runCli(['system', 'add'], fakeIo(['x', '', '', 'https://x.example.invalid', '100', '', '', '', 'u', 'a', 'b'])), 1);
+  assert.equal(await runCli(['system', 'add'], ttyIo(['x', '', '', 'https://x.example.invalid', '100', '', '', '', 'u', 'a', 'b'])), 1);
   assert.equal(findSystem('x'), null);
 });
 
 test('system add with cookie auth creates the default cookie file and prints its path', async () => {
-  const io = fakeIo(['c', '', '', 'https://c.example.invalid', '100', '', '', 'cookie', '']);
+  const io = ttyIo(['c', '', '', 'https://c.example.invalid', '100', '', '', 'cookie', '']);
   assert.equal(await runCli(['system', 'add'], io), 0);
   const s = findSystem('c');
   assert.equal(s.cookieFile, dataPath('cookies', s.id + '.txt')); assert.ok(fs.existsSync(s.cookieFile)); assert.ok(io.text().includes(s.cookieFile));
 });
 
 test('system add with an existing name updates it, empty answers keep values, empty passwords keep the password', async () => {
-  await runCli(['system', 'add'], fakeIo(['u1', 'cust', 'qa', 'https://u.example.invalid', '100', '', '', '', 'user1', 'Pw-A', 'Pw-A']));
+  await runCli(['system', 'add'], ttyIo(['u1', 'cust', 'qa', 'https://u.example.invalid', '100', '', '', '', 'user1', 'Pw-A', 'Pw-A']));
   const before = findSystem('u1');
-  const io = fakeIo(['u1', 'newcust', '', '', '', '', '', '', '', '', '']);
+  const io = ttyIo(['u1', 'newcust', '', '', '', '', '', '', '', '', '']);
   assert.equal(await runCli(['system', 'add'], io), 0);
   assert.match(io.text(), /갱신합니다/);
   const after = findSystem('u1');
@@ -68,50 +68,51 @@ test('system add with an existing name updates it, empty answers keep values, em
 });
 
 test('system add refuses a bad address before asking for a password', async () => {
-  const io = fakeIo(['bad', '', '', 'http://x.example.invalid', '100', '', '', '', 'u']);
+  const io = ttyIo(['bad', '', '', 'http://x.example.invalid', '100', '', '', '', 'u']);
   assert.equal(await runCli(['system', 'add'], io), 1);
   assert.equal(findSystem('bad'), null); assert.equal(io.text().includes('비밀번호:'), false);
 });
 
 test('system set-url asks for yes, shows both addresses and changes only the url', async () => {
   const s = upsertSystem({ name: 'w', url: 'https://old.example.invalid', client: '100', user: 'u' }).system;
-  const no = fakeIo(['no']);
+  const no = ttyIo(['no']);
   assert.equal(await runCli(['system', 'set-url', 'w', 'https://new.example.invalid'], no), 1);
   assert.equal(findSystem('w').url, 'https://old.example.invalid');
-  const io = fakeIo(['yes', 'Pw-N', 'Pw-N']); // I1: the password is entered again
+  const io = ttyIo(['yes', 'Pw-N', 'Pw-N']); // I1: the password is entered again
   assert.equal(await runCli(['system', 'set-url', '1', 'https://new.example.invalid/'], io), 0);
   assert.equal(findSystem('w').url, 'https://new.example.invalid'); assert.equal(findSystem('w').id, s.id);
   assert.match(io.text(), /주소를 바꾸면 저장된 비번이 새 주소로 전송됩니다/);
   assert.ok(io.text().includes('https://old.example.invalid') && io.text().includes('https://new.example.invalid'));
   const e = readEvents({}).find((x) => x.type === 'system_saved');
   assert.deepEqual(e.changed, ['url', 'password']);
-  assert.equal(await runCli(['system', 'set-url', 'w', 'http://plain.example.invalid'], fakeIo(['yes'])), 1);
+  assert.equal(await runCli(['system', 'set-url', 'w', 'http://plain.example.invalid'], ttyIo(['yes'])), 1);
 });
 
 test('readonly off on prd needs a typed yes', async () => {
   upsertSystem({ name: 'p', env: 'prd', url: 'https://p.example.invalid', client: '100', user: 'u' });
-  assert.equal(await runCli(['system', 'readonly', 'p', 'off'], fakeIo(['no'])), 1); assert.equal(findSystem('p').readOnly, true);
-  assert.equal(await runCli(['system', 'readonly', 'p', 'off'], fakeIo(['yes'])), 0); assert.equal(findSystem('p').readOnly, false);
-  assert.equal(await runCli(['system', 'readonly', 'p', 'on'], fakeIo([])), 0); assert.equal(findSystem('p').readOnly, true);
+  assert.equal(await runCli(['system', 'readonly', 'p', 'off'], ttyIo(['no'])), 1); assert.equal(findSystem('p').readOnly, true);
+  assert.equal(await runCli(['system', 'readonly', 'p', 'off'], ttyIo(['yes'])), 0); assert.equal(findSystem('p').readOnly, false);
+  assert.equal(await runCli(['system', 'readonly', 'p', 'on'], ttyIo([])), 0); assert.equal(findSystem('p').readOnly, true);
 });
 
 test('options stores extra args after -- and refuses forbidden ones', async () => {
   upsertSystem({ name: 'o', url: 'https://o.example.invalid', client: '100', user: 'u' });
-  assert.equal(await runCli(['system', 'options', 'o', '--', '--allowed-packages', 'Z*', '--disallowed-ops', 'D'], fakeIo([])), 0);
+  // I2: saving now shows old and new and needs a typed yes.
+  assert.equal(await runCli(['system', 'options', 'o', '--', '--allowed-packages', 'Z*', '--disallowed-ops', 'D'], ttyIo(['yes'])), 0);
   assert.deepEqual(findSystem('o').extraArgs, ['--allowed-packages', 'Z*', '--disallowed-ops', 'D']);
-  const bad = fakeIo([]);
+  const bad = ttyIo(['yes']);
   assert.equal(await runCli(['system', 'options', 'o', '--', '--password', 'x'], bad), 1);
   assert.deepEqual(findSystem('o').extraArgs, ['--allowed-packages', 'Z*', '--disallowed-ops', 'D']);
-  assert.match(bad.text(), /허용되지 않는 값/);
-  const show = fakeIo([]);
+  assert.match(bad.text(), /허용되지 않는 추가 옵션입니다/); // I8 message
+  const show = ttyIo([]);
   assert.equal(await runCli(['system', 'options', 'o'], show), 0); assert.match(show.text(), /--allowed-packages Z\*/);
-  assert.equal(await runCli(['system', 'options', 'o', '--'], fakeIo([])), 0); assert.deepEqual(findSystem('o').extraArgs, []);
+  assert.equal(await runCli(['system', 'options', 'o', '--'], ttyIo(['yes'])), 0); assert.deepEqual(findSystem('o').extraArgs, []);
 });
 
 test('set-password clears a login block and logs the field name only', async () => {
   const s = upsertSystem({ name: 's', url: 'https://s.example.invalid', client: '100', user: 'u' }).system;
   recordAuthFailure(s.id); recordAuthFailure(s.id);
-  assert.equal(await runCli(['system', 'set-password', 's'], fakeIo(['New-Pw-9', 'New-Pw-9'])), 0);
+  assert.equal(await runCli(['system', 'set-password', 's'], ttyIo(['New-Pw-9', 'New-Pw-9'])), 0);
   assert.equal(isAuthBlocked(s.id), false);
   const e = readEvents({}).find((x) => x.type === 'system_saved');
   assert.deepEqual(e.changed, ['password']); assert.equal(e.by, 'cli');
@@ -120,18 +121,18 @@ test('set-password clears a login block and logs the field name only', async () 
 
 test('set-password output never contains the password and mismatches store nothing', async () => {
   const s = upsertSystem({ name: 's2', url: 'https://s.example.invalid', client: '100', user: 'u' }).system;
-  const io = fakeIo(['Secret-Zed-7', 'Secret-Zed-7']);
+  const io = ttyIo(['Secret-Zed-7', 'Secret-Zed-7']);
   assert.equal(await runCli(['system', 'set-password', 's2'], io), 0);
   assert.equal(io.text().includes('Secret-Zed-7'), false);
-  assert.equal(await runCli(['system', 'set-password', 's2'], fakeIo(['a1', 'b2'])), 1);
+  assert.equal(await runCli(['system', 'set-password', 's2'], ttyIo(['a1', 'b2'])), 1);
   assert.equal(getSecret(s.id), 'Secret-Zed-7');
 });
 
 test('unblock needs a typed yes', async () => {
   const s = upsertSystem({ name: 'b', url: 'https://b.example.invalid', client: '100', user: 'u' }).system;
   recordAuthFailure(s.id); recordAuthFailure(s.id);
-  assert.equal(await runCli(['system', 'unblock', 'b'], fakeIo(['n'])), 1); assert.equal(isAuthBlocked(s.id), true);
-  assert.equal(await runCli(['system', 'unblock', 'b'], fakeIo(['yes'])), 0); assert.equal(isAuthBlocked(s.id), false);
+  assert.equal(await runCli(['system', 'unblock', 'b'], ttyIo(['n'])), 1); assert.equal(isAuthBlocked(s.id), true);
+  assert.equal(await runCli(['system', 'unblock', 'b'], ttyIo(['yes'])), 0); assert.equal(isAuthBlocked(s.id), false);
   assert.deepEqual(readEvents({}).find((x) => x.type === 'system_saved').changed, ['authBlock']);
 });
 
@@ -139,16 +140,16 @@ test('system list numbers systems and marks a blocked one', async () => {
   upsertSystem({ name: 'l1', url: 'https://l.example.invalid', client: '100', user: 'u' });
   const b = upsertSystem({ name: 'l2', url: 'https://l.example.invalid', client: '100', user: 'u' }).system;
   recordAuthFailure(b.id); recordAuthFailure(b.id);
-  const io = fakeIo([]);
+  const io = ttyIo([]);
   assert.equal(await runCli(['system', 'list'], io), 0);
   const lines = io.text().trim().split('\n');
   assert.match(lines[0], /^1\. l1/); assert.match(lines[1], /^2\. l2.*로그인 막힘$/);
 });
 
 test('remove deletes the system and its secret but not the cookie file', async () => {
-  await runCli(['system', 'add'], fakeIo(['c', '', '', 'https://c.example.invalid', '100', '', '', 'cookie', '']));
+  await runCli(['system', 'add'], ttyIo(['c', '', '', 'https://c.example.invalid', '100', '', '', 'cookie', '']));
   const f = findSystem('c').cookieFile;
-  assert.equal(await runCli(['system', 'remove', 'c'], fakeIo(['yes'])), 0);
+  assert.equal(await runCli(['system', 'remove', 'c'], ttyIo(['yes'])), 0);
   assert.equal(findSystem('c'), null); assert.ok(fs.existsSync(f));
   assert.ok(readEvents({}).some((x) => x.type === 'system_removed' && x.by === 'cli'));
 });
@@ -156,12 +157,12 @@ test('remove deletes the system and its secret but not the cookie file', async (
 test('export then import round-trips without secrets', async () => {
   const outFile = path.join(tmp, 'out.json');
   const s = upsertSystem({ name: 'e', url: 'https://e.example.invalid', client: '100', user: 'u' }).system; setSecret(s.id, 'Pw-Export');
-  assert.equal(await runCli(['system', 'export', outFile], fakeIo([])), 0);
+  assert.equal(await runCli(['system', 'export', outFile], ttyIo([])), 0);
   assert.equal(fs.readFileSync(outFile, 'utf8').includes('Pw-Export'), false);
   removeSystem('e');
-  assert.equal(await runCli(['system', 'import', outFile], fakeIo([])), 0);
+  assert.equal(await runCli(['system', 'import', outFile], ttyIo([])), 0);
   assert.equal(findSystem('e').url, 'https://e.example.invalid');
-  assert.equal(await runCli(['system', 'import', path.join(tmp, 'missing.json')], fakeIo([])), 1);
+  assert.equal(await runCli(['system', 'import', path.join(tmp, 'missing.json')], ttyIo([])), 1);
 });
 
 test('import-mcp proposes systems from an existing .mcp.json and never copies passwords', async () => {
@@ -170,7 +171,7 @@ test('import-mcp proposes systems from an existing .mcp.json and never copies pa
     basic: { command: 'vsp', env: { SAP_URL: 'https://b.example.invalid', SAP_CLIENT: '100', SAP_USER: 'DEV', SAP_PASSWORD: 'Leak-Me', SAP_COOKIE_STRING: 'Leak-Cookie' } },
     plain: { command: 'vsp', env: { SAP_URL: 'http://p.example.invalid', SAP_CLIENT: '100', SAP_USER: 'DEV' } } } }));
   const before = fs.readFileSync(mcpFile, 'utf8');
-  const io = fakeIo(['y', 'y']);
+  const io = ttyIo(['y', 'y']);
   assert.equal(await runCli(['system', 'import-mcp', mcpFile], io), 0);
   const a = findSystem('abap-adt (my123)');
   assert.equal(a.auth, 'cookie'); assert.equal(a.cookieFile, cookieFile); assert.equal(a.client, '080');
@@ -191,56 +192,56 @@ test('log command prints formatted events and honors --writes', async () => {
   const log = createLogger({ session: 'abcd1234' });
   log.event('tool_call', { system: 'a', tool: 'GetSource', object: 'ZCL_A', write: false, ok: true });
   log.event('tool_call', { system: 'a', tool: 'EditSource', object: 'ZCL_B', write: true, ok: true });
-  const io = fakeIo([]);
+  const io = ttyIo([]);
   assert.equal(await runCli(['log', '--writes'], io), 0);
   assert.ok(io.text().includes('ZCL_B')); assert.equal(io.text().includes('ZCL_A'), false);
-  const lim = fakeIo([]);
+  const lim = ttyIo([]);
   assert.equal(await runCli(['log', '--all', '--limit', '1'], lim), 0); assert.equal(lim.text().trim().split('\n').length, 1);
-  assert.equal(await runCli(['log', '--limit', 'x'], fakeIo([])), 2);
+  assert.equal(await runCli(['log', '--limit', 'x'], ttyIo([])), 2);
 });
 
 test('log verbose on writes the setting and warns about content', async () => {
-  const io = fakeIo([]);
+  const io = ttyIo([]);
   assert.equal(await runCli(['log', 'verbose', 'on'], io), 0);
   assert.equal(getSetting('verboseLog'), true); assert.match(io.text(), /고객사 소스와 데이터가 포함될 수 있습니다/);
-  assert.equal(await runCli(['log', 'verbose', 'off'], fakeIo([])), 0); assert.equal(getSetting('verboseLog'), false);
+  assert.equal(await runCli(['log', 'verbose', 'off'], ttyIo([])), 0); assert.equal(getSetting('verboseLog'), false);
 });
 
 test('unknown command prints usage listing every command and returns 2', async () => {
-  const io = fakeIo([]);
+  const io = ttyIo([]);
   assert.equal(await runCli(['nope'], io), 2);
   assert.match(io.text(), /사용법/);
   for (const c of ['system list', 'system add', 'set-password', 'set-url', 'readonly', 'options', 'unblock', 'remove', 'export', 'import-mcp', 'permissions migrate', 'tools list', 'tools unblock', 'tools block', 'vsp status', 'vsp install', 'vsp update', 'vsp rollback', 'log verbose', 'doctor']) {
     assert.ok(io.text().includes(c), c);
   }
-  assert.equal(await runCli([], fakeIo([])), 2);
-  assert.equal(await runCli(['system'], fakeIo([])), 2);
-  assert.equal(await runCli(['system', 'remove'], fakeIo([])), 2);
+  assert.equal(await runCli([], ttyIo([])), 2);
+  assert.equal(await runCli(['system'], ttyIo([])), 2);
+  assert.equal(await runCli(['system', 'remove'], ttyIo([])), 2);
 });
 
 test('tools list, unblock and block maintain unblockedTools in canonical spelling', async () => {
-  const list = fakeIo([]);
+  const list = ttyIo([]);
   assert.equal(await runCli(['tools', 'list'], list), 0);
   assert.match(list.text(), /SetTextElements\s+막힘/);
-  assert.equal(await runCli(['tools', 'unblock', 'settextelements'], fakeIo(['no'])), 1);
+  assert.equal(await runCli(['tools', 'unblock', 'settextelements'], ttyIo(['no'])), 1);
   assert.equal(getSetting('unblockedTools'), undefined);
-  const io = fakeIo(['yes']);
+  const io = ttyIo(['yes']);
   assert.equal(await runCli(['tools', 'unblock', 'settextelements'], io), 0);
   assert.match(io.text(), /CTS를 지정할 수 없는 쓰기 도구입니다. 정말 풉니까\? \(yes 입력\)/);
   assert.deepEqual(getSetting('unblockedTools'), ['SetTextElements']);
-  const after = fakeIo([]);
+  const after = ttyIo([]);
   await runCli(['tools', 'list'], after); assert.match(after.text(), /SetTextElements\s+풀림/); assert.match(after.text(), /CloneObject\s+막힘/);
-  assert.equal(await runCli(['tools', 'block', 'SETTEXTELEMENTS'], fakeIo([])), 0);
+  assert.equal(await runCli(['tools', 'block', 'SETTEXTELEMENTS'], ttyIo([])), 0);
   assert.deepEqual(getSetting('unblockedTools'), []);
 });
 
 test('tools rejects unknown names and treats a non-array setting as empty', async () => {
-  const io = fakeIo([]);
+  const io = ttyIo([]);
   assert.equal(await runCli(['tools', 'unblock', 'GetSource'], io), 1);
   assert.match(io.text(), /막을 수 있는 도구가 아닙니다: GetSource/);
-  assert.equal(await runCli(['tools', 'block', 'GetSource'], fakeIo([])), 1);
+  assert.equal(await runCli(['tools', 'block', 'GetSource'], ttyIo([])), 1);
   setSetting('unblockedTools', 'oops');
-  assert.equal(await runCli(['tools', 'unblock', 'CloneObject'], fakeIo(['yes'])), 0);
+  assert.equal(await runCli(['tools', 'unblock', 'CloneObject'], ttyIo(['yes'])), 0);
   assert.deepEqual(getSetting('unblockedTools'), ['CloneObject']);
 });
 
@@ -268,14 +269,14 @@ function fakeFetch(latest) {
 const vspEnv = () => ({ ...process.env, RAPIA_VSP_PATH: '' });
 
 test('vsp status with nothing installed says so and returns 0', async () => {
-  const io = fakeIo([]);
+  const io = ttyIo([]);
   assert.equal(await runCli(['vsp', 'status'], io, { vsp: { runVersion, env: vspEnv() } }), 0);
   assert.match(io.text(), /vsp가 설치돼 있지 않습니다/); assert.match(io.text(), /보관 중인 이전 버전: 없음/);
 });
 
 test('vsp install declined downloads nothing', async () => {
   const fetch = fakeFetch('v2.62.1');
-  const io = fakeIo(['no']);
+  const io = ttyIo(['no']);
   assert.equal(await runCli(['vsp', 'install'], io, { vsp: { fetch, runVersion, env: vspEnv() } }), 1);
   assert.match(io.text(), /vsp를 GitHub\(oisee\/vibing-steampunk\)에서 내려받습니다. 계속합니까\? \(yes 입력\)/);
   assert.equal(fetch.calls.length, 0); assert.equal(fs.existsSync(managedVspPath()), false);
@@ -283,26 +284,26 @@ test('vsp install declined downloads nothing', async () => {
 
 test('vsp install accepted installs through the fake fetch, logs it, then status and update work', async () => {
   const deps = { vsp: { fetch: fakeFetch('v2.62.1'), runVersion, env: vspEnv() } };
-  const io = fakeIo(['yes']);
+  const io = ttyIo(['yes']);
   assert.equal(await runCli(['vsp', 'install'], io, deps), 0);
   assert.ok(fs.existsSync(managedVspPath()));
   const e = readEvents({}).find((x) => x.type === 'vsp_install');
   assert.equal(e.ok, true); assert.equal(e.to, '2.62.1'); assert.equal(e.from, null); assert.equal(e.by, 'cli');
-  const st = fakeIo([]);
+  const st = ttyIo([]);
   assert.equal(await runCli(['vsp', 'status'], st, deps), 0);
   assert.match(st.text(), /v2\.62\.1/); assert.match(st.text(), /관리하는 사본/);
   const up = { vsp: { fetch: fakeFetch('v2.63.0'), runVersion, env: vspEnv() } };
-  assert.equal(await runCli(['vsp', 'update'], fakeIo(['yes']), up), 0);
+  assert.equal(await runCli(['vsp', 'update'], ttyIo(['yes']), up), 0);
   const ev = readEvents({}).filter((x) => x.type === 'vsp_update');
   assert.deepEqual([ev[0].from, ev[0].to, ev[0].ok], ['2.62.1', '2.63.0', true]);
-  const st2 = fakeIo([]);
+  const st2 = ttyIo([]);
   await runCli(['vsp', 'status'], st2, up); assert.match(st2.text(), /보관 중인 이전 버전: v2\.62\.1/);
-  assert.equal(await runCli(['vsp', 'rollback'], fakeIo([]), up), 0);
+  assert.equal(await runCli(['vsp', 'rollback'], ttyIo([]), up), 0);
   assert.ok(readEvents({}).some((x) => x.type === 'vsp_rollback' && x.ok === true));
 });
 
 test('vsp rollback with nothing kept prints the error and returns 1', async () => {
-  const io = fakeIo([]);
+  const io = ttyIo([]);
   assert.equal(await runCli(['vsp', 'rollback'], io, { vsp: { runVersion, env: vspEnv() } }), 1);
   assert.match(io.text(), /보관된 이전 버전이 없습니다/);
   const e = readEvents({}).find((x) => x.type === 'vsp_rollback'); assert.equal(e.ok, false); assert.match(e.reason, /보관된 이전 버전/);
@@ -338,11 +339,11 @@ test('runCli returns 130 when a hidden prompt is aborted', async () => {
   input.isTTY = true; input.setRawMode = () => {}; input.pause = () => {};
   input.resume = () => setImmediate(() => input.emit('data', '\u0003'));
   const output = new Writable({ write(_c, _e, cb) { cb(); } });
-  assert.equal(await runCli(['system', 'set-password', 'k'], { input, output }), 130);
+  assert.equal(await runCli(['system', 'set-password', 'k'], { input, output, isTTY: true }), 130); // I2: a terminal
 });
 
 test('ask reads consecutive lines from one stream without losing any', async () => {
-  const io = fakeIo(['one', 'two', 'three']);
+  const io = ttyIo(['one', 'two', 'three']);
   assert.equal(await ask('a: ', io), 'one'); assert.equal(await ask('b: ', io), 'two'); assert.equal(await ask('c: ', io), 'three');
   assert.equal(await ask('d: ', io), '');
 });
@@ -356,7 +357,7 @@ const systemCount = () => JSON.parse(fs.readFileSync(dataPath('systems.json'), '
 
 test('system add with a numeric name is rejected, stores nothing and never reads it as a list number', async () => {
   seed('first'); seed('second');
-  const io = fakeIo(['2', '', '', 'https://x.example.invalid', '100', '', '', '', 'u', 'pw', 'pw']);
+  const io = ttyIo(['2', '', '', 'https://x.example.invalid', '100', '', '', '', 'u', 'pw', 'pw']);
   assert.equal(await runCli(['system', 'add'], io), 1);
   assert.match(io.text(), /이름을 숫자만으로 지을 수 없습니다/);
   assert.equal(io.text().includes('이미 있는 이름입니다'), false);
@@ -415,7 +416,7 @@ const CONFIRMS = [
   },
   {
     name: 'vsp update',
-    setup: async () => { await runCli(['vsp', 'install'], fakeIo(['yes']), { vsp: { fetch: fakeFetch('v2.62.1'), runVersion, env: vspEnv() } }); },
+    setup: async () => { await runCli(['vsp', 'install'], ttyIo(['yes']), { vsp: { fetch: fakeFetch('v2.62.1'), runVersion, env: vspEnv() } }); },
     argv: ['vsp', 'update'], lines: [], vsp: true, latest: 'v2.63.0',
     unchanged: () => assert.match(fs.readFileSync(managedVspPath(), 'utf8'), /2\.62\.1/),
     changed: () => assert.match(fs.readFileSync(managedVspPath(), 'utf8'), /2\.63\.0/),
@@ -428,7 +429,7 @@ for (const c of CONFIRMS) {
       await c.setup();
       const fetch = c.vsp ? noFetch() : null;
       const lines = answer === null ? c.lines : [...c.lines, answer];
-      const io = fakeIo(lines);
+      const io = ttyIo(lines);
       const code = await runCli(c.argv, io, c.vsp ? { vsp: { fetch, runVersion, env: vspEnv() } } : {});
       assert.notEqual(code, 0);
       c.unchanged();
@@ -438,7 +439,7 @@ for (const c of CONFIRMS) {
   test(`${c.name} accepted with yes`, async () => {
     await c.setup();
     const fetch = c.vsp ? fakeFetch(c.latest ?? 'v2.62.1') : null;
-    const io = fakeIo([...c.lines, 'yes', ...(c.tail ?? [])]);
+    const io = ttyIo([...c.lines, 'yes', ...(c.tail ?? [])]);
     assert.equal(await runCli(c.argv, io, c.vsp ? { vsp: { fetch, runVersion, env: vspEnv() } } : {}), 0);
     c.changed();
   });
@@ -447,10 +448,10 @@ for (const c of CONFIRMS) {
 test('system add moving an existing system from dev to qa or prd turns read-only on and says so', async () => {
   for (const env of ['qa', 'prd']) {
     const s = seed('m-' + env, { env: 'dev', readOnly: false }); setSecret(s.id, 'Pw');
-    const io = fakeIo(['m-' + env, '', env, '', '', '', '', '', '', '', '']);
+    const io = ttyIo(['m-' + env, '', env, '', '', '', '', '', '', '', '']);
     assert.equal(await runCli(['system', 'add'], io), 0);
     assert.equal(findSystemByName('m-' + env).env, env); assert.equal(findSystemByName('m-' + env).readOnly, true);
-    assert.ok(io.text().includes(`환경이 ${env}로 바뀌어 읽기 전용으로 설정했습니다. 쓰기를 허용하려면 rapia system readonly m-${env} off를 실행하세요.`));
+    assert.ok(io.text().includes(`환경이 ${env}로 바뀌어 읽기 전용으로 설정했습니다. 쓰기를 허용하려면 rapia system readonly "m-${env}" off를 실행하세요.`));
     assert.ok(readEvents({}).some((e) => e.type === 'system_saved' && e.system === 'm-' + env && e.changed.includes('readOnly')));
   }
 });
@@ -458,7 +459,7 @@ test('system add moving an existing system from dev to qa or prd turns read-only
 test('cookie system creation removes the placeholder when the second registry write cannot happen', async () => {
   fs.mkdirSync(process.env.RAPIA_HOME, { recursive: true });
   fs.writeFileSync(dataPath('cookies'), 'a file where the folder should be');
-  const io = fakeIo(['ck', '', '', 'https://c.example.invalid', '100', '', '', 'cookie', '']);
+  const io = ttyIo(['ck', '', '', 'https://c.example.invalid', '100', '', '', 'cookie', '']);
   assert.equal(await runCli(['system', 'add'], io), 1);
   assert.equal(findSystemByName('ck'), null);
 });
@@ -467,7 +468,7 @@ test('updating a system rolls the registry back when the password cannot be stor
   const s = seed('rb', { customer: 'old' }); setSecret(s.id, 'Pw-Keep');
   fs.rmSync(dataPath('secrets'), { recursive: true, force: true });
   fs.writeFileSync(dataPath('secrets'), 'a file where the folder should be');
-  const io = fakeIo(['rb', 'changed', '', '', '', '', '', '', '', 'Pw-New', 'Pw-New']);
+  const io = ttyIo(['rb', 'changed', '', '', '', '', '', '', '', 'Pw-New', 'Pw-New']);
   assert.equal(await runCli(['system', 'add'], io), 1);
   assert.equal(findSystemByName('rb').customer, 'old');
 });
@@ -478,12 +479,12 @@ test('import-mcp skips userinfo urls and cookie-string-only servers, and registe
     ui: { env: { SAP_URL: 'https://leakuser:leakpw@h.example.invalid', SAP_CLIENT: '100', SAP_USER: 'u' } },
     cs: { env: { SAP_URL: 'https://cs.example.invalid', SAP_CLIENT: '100', SAP_COOKIE_STRING: 'Leak-Cookie-Str' } },
     ok: { env: { SAP_URL: 'https://ok.example.invalid', SAP_CLIENT: '100', SAP_USER: 'u' } } } }));
-  const io = fakeIo(['y', 'y', 'y']);
+  const io = ttyIo(['y', 'y', 'y']);
   assert.equal(await runCli(['system', 'import-mcp', mcpFile], io), 0);
   assert.equal(findSystemByName('ui (h)'), null); assert.equal(findSystemByName('cs (cs)'), null);
   const s = findSystemByName('ok (ok)'); assert.equal(s.env, 'dev'); assert.equal(s.readOnly, true);
   assert.equal(/leakuser|leakpw|Leak-Cookie-Str|h\.example\.invalid/.test(io.text()), false);
-  assert.match(io.text(), /가져온 시스템은 읽기 전용으로 등록했습니다\. 개발 시스템이면 rapia system readonly <이름> off로 푸세요\./);
+  assert.match(io.text(), /가져온 시스템은 읽기 전용으로 등록했습니다\. 개발 시스템이면 rapia system readonly "<이름>" off로 푸세요\./);
 });
 
 const within = (p, ms = 1000) => Promise.race([p, new Promise((_r, rej) => setTimeout(() => rej(new Error('prompt hung')), ms))]);
@@ -566,3 +567,104 @@ test('M10: set-password shows address, environment, auth and writability before 
   for (const w of ['https://old.example.invalid', 'qa', 'saml', '읽기 전용']) assert.ok(before.includes(w), w);
   assert.deepEqual(await recordOf(s.id), { password: 'Pw-Q', url: s.url, user: 'u' });
 });
+
+// ---- final review: I2 (terminal only), I8, M9, M11, deferred 2 and 33, show-before-connect ----
+
+const TTY_ONLY = '이 명령은 사용자가 터미널에서 직접 실행해야 합니다.';
+const snapshot = () => ['systems.json', 'settings.json', 'secrets', 'state', 'vsp'].map((f) => {
+  const p = dataPath(f);
+  if (!fs.existsSync(p)) return null;
+  return fs.statSync(p).isDirectory() ? fs.readdirSync(p).join(',') : fs.readFileSync(p, 'utf8');
+}).join('|');
+
+test('I2: commands that lift a protection or change secrets refuse without a terminal and change nothing', async () => {
+  const s = seed('t1', { env: 'qa' }); recordAuthFailure(s.id); recordAuthFailure(s.id);
+  const exp = path.join(tmp, 'exp.json'); fs.writeFileSync(exp, JSON.stringify({ rapiaExport: 1, systems: [] }));
+  const mcp = path.join(tmp, 'm.json'); fs.writeFileSync(mcp, JSON.stringify({ mcpServers: {} }));
+  const perm = path.join(tmp, 'perm.json'); fs.writeFileSync(perm, JSON.stringify({ permissions: { allow: ['mcp__abap-adt__GetSource'] } }));
+  const cases = [
+    ['system', 'add'], ['system', 'set-password', 't1'], ['system', 'set-url', 't1', NEWURL], ['system', 'readonly', 't1', 'off'],
+    ['system', 'options', 't1', '--', '--block-free-sql'], ['system', 'unblock', 't1'], ['system', 'remove', 't1'],
+    ['system', 'import', exp], ['system', 'import-mcp', mcp], ['tools', 'unblock', 'CloneObject'],
+    ['vsp', 'install'], ['vsp', 'update'], ['vsp', 'rollback'], ['permissions', 'migrate', perm, '--apply'], ['log', 'verbose', 'on'],
+  ];
+  const before = snapshot(); const permBefore = fs.readFileSync(perm, 'utf8');
+  for (const argv of cases) {
+    const fetch = noFetch();
+    const io = fakeIo(['yes', 'yes', 'pw', 'pw', 'yes']);
+    assert.equal(await runCli(argv, io, { vsp: { fetch, runVersion, env: vspEnv() } }), 1, argv.join(' '));
+    assert.equal(io.text().trim(), TTY_ONLY, argv.join(' '));
+    assert.equal(fetch.calls, 0);
+  }
+  assert.equal(snapshot(), before); assert.equal(fs.readFileSync(perm, 'utf8'), permBefore);
+  assert.equal(isAuthBlocked(s.id), true);
+});
+
+test('I2: read-only commands work without a terminal', async () => {
+  seed('t2');
+  const out = path.join(tmp, 'out2.json');
+  const perm = path.join(tmp, 'perm2.json'); fs.writeFileSync(perm, JSON.stringify({ permissions: { allow: ['mcp__abap-adt__GetSource'] } }));
+  for (const argv of [['system', 'list'], ['system', 'options', 't2'], ['system', 'export', out], ['tools', 'list'], ['tools', 'block', 'CloneObject'],
+    ['permissions', 'migrate', perm], ['log'], ['log', 'verbose', 'off'], ['tools', 'show-before-connect', 'on']]) {
+    const io = fakeIo([]);
+    assert.equal(await runCli(argv, io), 0, argv.join(' ')); assert.equal(io.text().includes(TTY_ONLY), false, argv.join(' '));
+  }
+  assert.equal(await runCli(['vsp', 'status'], fakeIo([]), { vsp: { runVersion, env: vspEnv() } }), 0);
+});
+
+test('I2: system options shows old and new and needs a typed yes; M11 tells that live sessions need a reconnect', async () => {
+  seed('op', { extraArgs: ['--block-free-sql'] });
+  const no = ttyIo(['no']);
+  assert.equal(await runCli(['system', 'options', 'op', '--', '--allowed-packages', 'Z*'], no), 1);
+  assert.ok(no.text().includes('현재: --block-free-sql')); assert.ok(no.text().includes('새 값: --allowed-packages Z*'));
+  assert.deepEqual(findSystemByName('op').extraArgs, ['--block-free-sql']);
+  const yes = ttyIo(['yes']);
+  assert.equal(await runCli(['system', 'options', 'op', '--', '--allowed-packages', 'Z*'], yes), 0);
+  assert.deepEqual(findSystemByName('op').extraArgs, ['--allowed-packages', 'Z*']);
+  assert.ok(yes.text().includes('이미 연결된 세션에는 다시 연결한 뒤에 적용됩니다.'));
+  const ro = ttyIo([]);
+  assert.equal(await runCli(['system', 'readonly', 'op', 'on'], ro), 0);
+  assert.ok(ro.text().includes('이미 연결된 세션에는 다시 연결한 뒤에 적용됩니다.'));
+});
+
+test('I8: system options accepts only the allow-listed options and names the allowed ones', async () => {
+  seed('o8');
+  for (const bad of [['--verbose'], ['--transport', 'http-streamable'], ['--feature-transport', 'on'], ['-vs', 'x'], ['search'], ['--allowed-packages'], ['--disallowed-ops', 'D1']]) {
+    const io = ttyIo(['yes']);
+    assert.equal(await runCli(['system', 'options', 'o8', '--', ...bad], io), 1, bad.join(' '));
+    assert.match(io.text(), /허용되지 않는 추가 옵션입니다: .+\. 쓸 수 있는 옵션: --allowed-packages <패키지>, --block-free-sql, --disallowed-ops <글자>/);
+    assert.deepEqual(findSystemByName('o8').extraArgs, []);
+  }
+});
+
+test('M9: suggested commands quote the system name', async () => {
+  const s = seed('m 9', { env: 'dev', readOnly: false }); setSecret(s.id, 'Pw', { url: s.url, user: s.user });
+  const io = ttyIo(['m 9', '', 'qa', '', '', '', '', '', '', '', '']);
+  assert.equal(await runCli(['system', 'add'], io), 0);
+  assert.ok(io.text().includes('rapia system readonly "m 9" off'));
+});
+
+test('deferred 2: a settings.json that is not an object gives a readable error in the terminal command', async () => {
+  fs.mkdirSync(process.env.RAPIA_HOME, { recursive: true }); fs.writeFileSync(dataPath('settings.json'), '[1,2]');
+  const io = ttyIo(['yes']);
+  assert.equal(await runCli(['tools', 'unblock', 'CloneObject'], io), 1);
+  assert.match(io.text(), /설정 파일\(settings\.json\)의 형식이 올바르지 않습니다/); assert.equal(io.text().includes('TypeError'), false);
+});
+
+test('deferred 33: import-mcp says which existing systems it switched to read-only', async () => {
+  seed('k (h)', { url: 'https://h.example.invalid', readOnly: false });
+  const mcpFile = path.join(tmp, '.mcp.json');
+  fs.writeFileSync(mcpFile, JSON.stringify({ mcpServers: { k: { env: { SAP_URL: 'https://h.example.invalid', SAP_CLIENT: '100', SAP_USER: 'u' } } } }));
+  const io = ttyIo(['y']);
+  assert.equal(await runCli(['system', 'import-mcp', mcpFile], io), 0);
+  assert.ok(io.text().includes('k (h): 기존 시스템을 읽기 전용으로 바꿨습니다.'));
+});
+
+test('tools show-before-connect on|off sets showToolsBeforeConnect without a terminal', async () => {
+  assert.equal(await runCli(['tools', 'show-before-connect', 'on'], fakeIo([])), 0);
+  assert.equal(getSetting('showToolsBeforeConnect'), true);
+  assert.equal(await runCli(['tools', 'show-before-connect', 'off'], fakeIo([])), 0);
+  assert.equal(getSetting('showToolsBeforeConnect'), false);
+  assert.equal(await runCli(['tools', 'show-before-connect', 'x'], fakeIo([])), 2);
+});
+

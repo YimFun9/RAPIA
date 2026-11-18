@@ -5,7 +5,7 @@ import { dataPath } from './paths.mjs';
 import { getSetting, setSetting } from './store.mjs';
 import {
   listSystems, findSystem, findSystemByName, upsertSystem, removeSystem, validateSystem, maskUser,
-  describeSystem, exportSystems, importSystems, previewImport,
+  describeSystem, exportSystems, importSystems, previewImport, rejectedExtraArgs, extraArgsMessage,
 } from './systems.mjs';
 import { setSecret, deleteSecret, secretBackend } from './secrets.mjs';
 import { clearAuthFailures, isAuthBlocked } from './authguard.mjs';
@@ -26,6 +26,7 @@ export const USAGE = [
   '  rapia system set-url <이름|번호> <https://...>  주소 변경(저장된 비번이 새 주소로 전송됨)',
   '  rapia system readonly <이름|번호> on|off        읽기 전용 켜기/끄기',
   '  rapia system options <이름|번호> [-- <옵션...>]  vsp 추가 옵션 보기/저장(-- 뒤가 비면 비움)',
+  '      쓸 수 있는 옵션: --allowed-packages <패키지>, --block-free-sql, --disallowed-ops <글자>',
   '  rapia system unblock <이름|번호>                로그인 막힘 해제',
   '  rapia system remove <이름|번호>                 시스템과 비밀번호 삭제',
   '  rapia system export <파일>                      시스템 목록 내보내기(비번 제외)',
@@ -37,6 +38,9 @@ export const USAGE = [
   '  rapia tools list                                쓰기 도구 차단 상태',
   '  rapia tools unblock <도구 이름>                 차단된 도구 풀기',
   '  rapia tools block <도구 이름>                   도구 다시 막기',
+  '  rapia tools show-before-connect on|off          연결 전에도 vsp 도구 목록 보이기(Cursor 등)',
+  '',
+  '보호를 풀거나 비번과 설정을 바꾸는 명령은 사용자가 터미널에서 직접 실행해야 합니다.',
   '',
   'vsp',
   '  rapia vsp status                                vsp 위치, 버전, 최신 버전',
@@ -53,6 +57,26 @@ export const USAGE = [
 const WARN_URL = '주소를 바꾸면 저장된 비번이 새 주소로 전송됩니다. 계속합니까? (yes 입력)';
 const WARN_UNBLOCK_TOOL = '이 도구는 CTS를 지정할 수 없는 쓰기 도구입니다. 정말 풉니까? (yes 입력)';
 const WARN_VSP_DOWNLOAD = 'vsp를 GitHub(oisee/vibing-steampunk)에서 내려받습니다. 계속합니까? (yes 입력)';
+const RECONNECT_NOTE = '이미 연결된 세션에는 다시 연결한 뒤에 적용됩니다.';
+const TTY_ONLY = '이 명령은 사용자가 터미널에서 직접 실행해야 합니다.';
+
+/**
+ * Commands that lift a protection or change secrets. They run only when the input is a real terminal (io.isTTY),
+ * so an agent's shell, which is not one, cannot run them even by piping answers in.
+ */
+function needsTerminal(argv) {
+  const [cmd, sub, ...rest] = argv;
+  switch (cmd) {
+    case 'system':
+      return ['add', 'set-password', 'set-url', 'readonly', 'unblock', 'remove', 'import', 'import-mcp'].includes(sub)
+        || (sub === 'options' && rest.includes('--'));
+    case 'tools': return sub === 'unblock';
+    case 'vsp': return ['install', 'update', 'rollback'].includes(sub);
+    case 'permissions': return sub === 'migrate' && rest.includes('--apply');
+    case 'log': return sub === 'verbose' && String(rest[0] ?? '').toLowerCase() === 'on';
+    default: return false;
+  }
+}
 
 class Usage extends Error {}
 const usage = () => new Usage('usage');
@@ -223,7 +247,7 @@ async function systemAdd(ctx) {
     ctx.log('system_saved', { system: system.name, created: r.created, changed });
   }
   ctx.out(`${r.created ? '등록했습니다' : '갱신했습니다'}: ${system.name}${system.readOnly ? ' (읽기 전용)' : ''}`);
-  if (envLocked) ctx.out(`환경이 ${env}로 바뀌어 읽기 전용으로 설정했습니다. 쓰기를 허용하려면 rapia system readonly ${system.name} off를 실행하세요.`);
+  if (envLocked) ctx.out(`환경이 ${env}로 바뀌어 읽기 전용으로 설정했습니다. 쓰기를 허용하려면 rapia system readonly "${system.name}" off를 실행하세요.`);
   if (auth === 'cookie') ctx.out(`쿠키 파일 위치: ${system.cookieFile} (브라우저에서 받은 쿠키를 이 파일에 저장하세요)`);
   if (password) secretNotice(ctx);
   return 0;
@@ -304,21 +328,29 @@ async function systemReadonly(ctx, args) {
   const r = upsertSystem({ name: s.name, readOnly }, { allowProtected: true });
   if (r.changed.length > 0) ctx.log('system_saved', { system: s.name, created: false, changed: r.changed });
   ctx.out(`${s.name}: 읽기 전용 ${readOnly ? '켬' : '끔'}`);
+  ctx.out(RECONNECT_NOTE);
   return 0;
 }
 
-function systemOptions(ctx, args) {
+async function systemOptions(ctx, args) {
   const s = needSystem(ctx, args[0]);
   if (!s) return 1;
+  const current = Array.isArray(s.extraArgs) ? s.extraArgs : [];
   const dash = args.indexOf('--');
   if (dash < 0) {
-    ctx.out(s.extraArgs.length ? `추가 옵션: ${s.extraArgs.join(' ')}` : '추가 옵션이 없습니다.');
+    ctx.out(current.length ? `추가 옵션: ${current.join(' ')}` : '추가 옵션이 없습니다.');
     return 0;
   }
   const extraArgs = args.slice(dash + 1);
+  const rejected = rejectedExtraArgs(extraArgs);
+  if (rejected.length > 0) { ctx.out(extraArgsMessage(rejected)); ctx.out('저장하지 않았습니다.'); return 1; }
+  ctx.out(`현재: ${current.length ? current.join(' ') : '(없음)'}`);
+  ctx.out(`새 값: ${extraArgs.length ? extraArgs.join(' ') : '(없음)'}`);
+  if (!(await ctx.yes('추가 옵션을 바꿉니까? (yes 입력)'))) { ctx.out('취소했습니다.'); return 1; }
   const r = upsertSystem({ name: s.name, extraArgs }, { allowProtected: true });
   if (r.changed.length > 0) ctx.log('system_saved', { system: s.name, created: false, changed: r.changed });
   ctx.out(extraArgs.length ? `추가 옵션을 저장했습니다: ${extraArgs.join(' ')}` : '추가 옵션을 비웠습니다.');
+  ctx.out(RECONNECT_NOTE);
   return 0;
 }
 
@@ -469,13 +501,14 @@ async function systemImportMcp(ctx, args) {
       registered++;
       ctx.log('system_saved', { system: r.system.name, created: r.created, changed: r.changed, via: 'import-mcp' });
       ctx.out(`${r.created ? '등록' : '갱신'}했습니다: ${r.system.name} (환경 ${r.system.env})`);
+      if (!r.created && r.changed.includes('readOnly')) ctx.out(`${r.system.name}: 기존 시스템을 읽기 전용으로 바꿨습니다.`);
       if (r.system.auth !== 'cookie') ctx.out(`    비밀번호는 rapia system set-password "${r.system.name}" 으로 등록하세요.`);
     } catch (e) {
       failed++;
       ctx.out(`등록하지 못했습니다: ${c.name} - ${e.message}`);
     }
   }
-  if (registered > 0) ctx.out('가져온 시스템은 읽기 전용으로 등록했습니다. 개발 시스템이면 rapia system readonly <이름> off로 푸세요.');
+  if (registered > 0) ctx.out('가져온 시스템은 읽기 전용으로 등록했습니다. 개발 시스템이면 rapia system readonly "<이름>" off로 푸세요.');
   return failed > 0 ? 1 : 0;
 }
 
@@ -558,6 +591,16 @@ async function toolsCommand(ctx, args) {
   if (sub === 'list') {
     const open = unblockedList().map((x) => x.toLowerCase());
     for (const b of BLOCKED_TOOLS) ctx.out(`${b}  ${open.includes(b.toLowerCase()) ? '풀림' : '막힘'}`);
+    return 0;
+  }
+  if (sub === 'show-before-connect') {
+    // Only changes what is listed before a connect; it lifts no protection, so no terminal is needed.
+    const mode = String(name ?? '').toLowerCase();
+    if (mode !== 'on' && mode !== 'off') throw usage();
+    setSetting('showToolsBeforeConnect', mode === 'on');
+    ctx.out(mode === 'on'
+      ? '연결 전에도 마지막으로 받은 vsp 도구 목록을 보여줍니다. 새 세션부터 적용됩니다.'
+      : '연결 전에는 RAPIA 도구만 보여줍니다. 새 세션부터 적용됩니다.');
     return 0;
   }
   if (sub !== 'unblock' && sub !== 'block') throw usage();
@@ -682,6 +725,10 @@ async function doctorCommand(ctx) {
 /** Run one command. Never throws and never exits the process; returns the exit code. */
 export async function runCli(argv, io, deps = {}) {
   const ctx = makeCtx(io, deps);
+  if (needsTerminal(argv) && io.isTTY !== true) {
+    try { ctx.out(TTY_ONLY); } catch { /* output gone */ }
+    return 1;
+  }
   try {
     const [cmd, ...rest] = argv;
     switch (cmd) {
@@ -721,5 +768,7 @@ function isDirectRun() {
 }
 
 if (isDirectRun()) {
-  process.exitCode = await runCli(process.argv.slice(2), { input: process.stdin, output: process.stdout, env: process.env });
+  process.exitCode = await runCli(process.argv.slice(2), {
+    input: process.stdin, output: process.stdout, env: process.env, isTTY: process.stdin.isTTY === true,
+  });
 }

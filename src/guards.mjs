@@ -62,7 +62,7 @@ export const MSG = Object.freeze({
   childGone: 'vsp가 종료됐습니다. 다시 연결하세요.',
   cookieExpired: (file) => `쿠키가 만료됐습니다. 이 파일을 갱신한 뒤 다시 연결하세요: ${file}`,
   reloginFailed: '세션이 만료됐고 다시 로그인하지 못했습니다. 비번이 바뀌었는지 확인한 뒤 다시 연결하세요.',
-  authBlocked: (name) => `로그인이 2번 연속 실패해 이 시스템의 연결을 막았습니다(SAP 계정 잠금 방지). 터미널에서 rapia system set-password ${name}으로 비번을 다시 등록하거나, 비번이 맞다면 rapia system unblock ${name}을 실행한 뒤 다시 연결하세요.`,
+  authBlocked: (name) => `로그인이 2번 연속 실패해 이 시스템의 연결을 막았습니다(SAP 계정 잠금 방지). 터미널에서 rapia system set-password "${name}"으로 비번을 다시 등록하거나, 비번이 맞다면 rapia system unblock "${name}"을 실행한 뒤 다시 연결하세요.`,
   keepConnection: (name) => `기존 연결(${name})은 그대로입니다.`,
   ctsNotConnected: '연결된 시스템이 없습니다. 먼저 rapia_connect로 연결하세요.',
   ctsReadOnly: '이 시스템은 읽기 전용이라 CTS를 만들 수 없습니다.',

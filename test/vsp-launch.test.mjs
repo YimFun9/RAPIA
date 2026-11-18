@@ -42,14 +42,15 @@ test('a user-supplied --disallowed-ops is merged with D and cannot remove it', (
   assert.equal(l.args.filter((x) => x === '--disallowed-ops').length, 1); assert.equal(l.args[l.args.indexOf('--disallowed-ops') + 1], 'DCA');
   assert.deepEqual(l.args.slice(-1), ['--block-free-sql']);
 });
-test('multiple, duplicate and trailing --disallowed-ops are merged; inputs are not mutated', () => {
-  const extraArgs = ['--disallowed-ops', 'CDA', '--x', '--disallowed-ops', 'AU', '--disallowed-ops'];
+// I8: inputs outside the allow-list (an unknown --x, a bare trailing option) are now refused, so the merge cases use allowed ones.
+test('multiple and duplicate --disallowed-ops are merged; inputs are not mutated', () => {
+  const extraArgs = ['--disallowed-ops', 'CDA', '--block-free-sql', '--disallowed-ops', 'AU'];
   const sys = { ...base, extraArgs };
   const l = buildLaunch(sys, { vspPath: 'v', secret: 'p', baseEnv: {} });
   assert.equal(l.args.filter((x) => x === '--disallowed-ops').length, 1);
   assert.equal(l.args[l.args.indexOf('--disallowed-ops') + 1], 'DCAU');
-  assert.deepEqual(l.args.slice(-1), ['--x']);
-  assert.deepEqual(extraArgs, ['--disallowed-ops', 'CDA', '--x', '--disallowed-ops', 'AU', '--disallowed-ops']);
+  assert.deepEqual(l.args.slice(-1), ['--block-free-sql']);
+  assert.deepEqual(extraArgs, ['--disallowed-ops', 'CDA', '--block-free-sql', '--disallowed-ops', 'AU']);
   assert.deepEqual(sys.extraArgs, extraArgs);
 });
 test('parent SAP_ and VSP_ variables are dropped case-insensitively', () => {
@@ -75,19 +76,17 @@ const onlyOnePair = (a) => assert.equal(a.filter((x) => /disallowed-ops/i.test(x
 test('every spelling of --disallowed-ops is merged into the single emitted option', () => {
   const cases = [
     [['--disallowed-ops=CA'], 'DCA'],
-    [['--disallowed-ops='], 'D'],
-    [['-disallowed-ops', 'u'], 'DU'],
+    [['--disallowed-ops', 'u'], 'DU'],
     [['--DISALLOWED-OPS=x'], 'DX'],
-    [['--disallowed-ops=c', '-Disallowed-Ops', 'ab', '--disallowed-ops', 'C1!'], 'DCAB'],
+    [['--disallowed-ops=c', '--Disallowed-Ops', 'ab', '--disallowed-ops', 'C'], 'DCAB'],
   ];
   for (const [extra, want] of cases) {
     const a = L(extra);
     assert.equal(opsOf(a), want); onlyOnePair(a);
   }
 });
-test('a flag after a bare --disallowed-ops is not swallowed as its value', () => {
-  const a = L(['--disallowed-ops', '--block-free-sql']);
-  assert.equal(opsOf(a), 'D'); assert.ok(a.includes('--block-free-sql')); onlyOnePair(a);
+test('a bare --disallowed-ops followed by a flag is refused (I8: an option missing its value), never read as a value', () => {
+  assert.throws(() => L(['--disallowed-ops', '--block-free-sql']), /허용되지 않는 추가 옵션입니다: --disallowed-ops./);
 });
 test('malformed extraArgs, empty secret and unknown auth are rejected', () => {
   for (const bad of ['--read-only', { a: 1 }, ['--x', 5]]) assert.throws(() => L(bad), /추가 옵션 형식이 올바르지 않습니다/);
@@ -99,7 +98,7 @@ test('malformed extraArgs, empty secret and unknown auth are rejected', () => {
 test('buildLaunch refuses forbidden extra options on every launch, read-only or not', () => {
   for (const sys of [{ ...base, extraArgs: ['--read-only=false'] }, { ...base, readOnly: true, extraArgs: ['--read-only=false'] }]) {
     for (const forceReadOnly of [false, true]) {
-      assert.throws(() => buildLaunch(sys, { vspPath: 'v', secret: 'p', baseEnv: {}, forceReadOnly }), { message: '추가 옵션에 허용되지 않는 값이 있습니다: --read-only=false' });
+      assert.throws(() => buildLaunch(sys, { vspPath: 'v', secret: 'p', baseEnv: {}, forceReadOnly }), { message: '허용되지 않는 추가 옵션입니다: --read-only=false. 쓸 수 있는 옵션: --allowed-packages <패키지>, --block-free-sql, --disallowed-ops <글자>' });
     }
   }
   assert.throws(() => buildLaunch({ ...base, extraArgs: ['x', '--URL=https://other.example.invalid'] }, { vspPath: 'v', secret: 'p', baseEnv: {} }), /--URL=https:\/\/other\.example\.invalid/);
@@ -111,8 +110,8 @@ test('underscore spellings of --disallowed-ops are merged like the hyphen ones',
   const cases = [
     [['--disallowed_ops', 'ca'], 'DCA'],
     [['--disallowed_ops=X'], 'DX'],
-    [['-disallowed_ops', 'u'], 'DU'],
-    [['-Disallowed_Ops=b', '--disallowed-ops', 'c'], 'DBC'],
+    [['--DISALLOWED_ops', 'u'], 'DU'],
+    [['--Disallowed_Ops=b', '--disallowed-ops', 'c'], 'DBC'],
   ];
   for (const [extra, want] of cases) {
     const a = L(extra);
@@ -129,4 +128,10 @@ test('I3: only readOnly exactly false launches writable', () => {
     assert.ok(a.includes('--read-only'), String(readOnly)); assert.equal(a.includes('--allow-transportable-edits'), false);
   }
   assert.equal(buildLaunch(base, { vspPath: 'v', secret: 'p', baseEnv: {} }).args.includes('--read-only'), false);
+});
+
+test('I8: buildLaunch refuses anything outside the allow-list, with the same message', () => {
+  for (const extra of [['--verbose'], ['search'], ['-vs', 'x'], ['--allowed-packages']]) {
+    assert.throws(() => L(extra), (e) => e.message.startsWith('허용되지 않는 추가 옵션입니다: ') && e.message.endsWith('쓸 수 있는 옵션: --allowed-packages <패키지>, --block-free-sql, --disallowed-ops <글자>'), extra.join(' '));
+  }
 });

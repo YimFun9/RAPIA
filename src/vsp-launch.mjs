@@ -1,7 +1,7 @@
 // How the vsp child process is launched for a registered SAP system.
 import fs from 'node:fs';
 import { callTimeoutSec } from './store.mjs';
-import { forbiddenExtraArgs } from './systems.mjs';
+import { rejectedExtraArgs, extraArgsMessage, optionName } from './systems.mjs';
 
 // Confirmed on the real system: --expect SID.client works with SAML and a wrong pin is refused before logon.
 export const EXPECT_ENABLED = true;
@@ -13,11 +13,10 @@ export const TRANSPORT_CHOICE = 'off';
 export const PROBE = { name: 'SearchObject', arguments: { query: 'CL_ABAP_TYPEDESCR', maxResults: 1 } };
 
 const OPT = '--disallowed-ops';
-const OPT_RE = /^--?disallowed[-_]ops(=|$)/i; // vsp may read _ like -: every spelling is merged
 
 /**
- * Splits extraArgs into the remaining args and the merged disallowed-ops letters.
- * Every spelling of the option (--x, -x, --x=LETTERS, any case, _ for -) is consumed here.
+ * Splits extraArgs (already checked against the allow-list) into the remaining args and the merged
+ * disallowed-ops letters. Every spelling of the option (--x LETTERS, --x=LETTERS, any case, _ for -) is consumed.
  * D always comes first; other letters are upper-cased, ASCII only, first-seen order, no duplicates.
  */
 function splitDisallowedOps(extraArgs) {
@@ -27,13 +26,13 @@ function splitDisallowedOps(extraArgs) {
     for (const ch of text.toUpperCase()) if (/^[A-Z]$/.test(ch) && !letters.includes(ch)) letters.push(ch);
   };
   for (let i = 0; i < extraArgs.length; i++) {
-    const m = OPT_RE.exec(extraArgs[i]);
-    if (!m) {
-      rest.push(extraArgs[i]);
+    const a = extraArgs[i];
+    if (!a.startsWith('--') || optionName(a) !== OPT) {
+      rest.push(a);
       continue;
     }
-    if (m[1] === '=') {
-      add(extraArgs[i].slice(m[0].length));
+    if (a.includes('=')) {
+      add(a.slice(a.indexOf('=') + 1));
     } else if (i + 1 < extraArgs.length && !extraArgs[i + 1].startsWith('-')) {
       add(extraArgs[i + 1]);
       i++; // the value belongs to the option
@@ -57,8 +56,8 @@ export function buildLaunch(system, opts) {
     throw new Error('추가 옵션 형식이 올바르지 않습니다');
   }
   // Checked on every launch, not only when a system is saved: systems.json can be edited by hand.
-  const forbidden = forbiddenExtraArgs(extra || []);
-  if (forbidden.length > 0) throw new Error(`추가 옵션에 허용되지 않는 값이 있습니다: ${forbidden.join(' ')}`);
+  const rejected = rejectedExtraArgs(extra || []);
+  if (rejected.length > 0) throw new Error(extraArgsMessage(rejected));
   if ((system.auth === 'saml' || system.auth === 'basic') && (secret == null || secret === '')) {
     throw new Error('비번이 등록되지 않았습니다');
   }

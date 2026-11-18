@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { migratePermissions } from '../src/permissions.mjs';
 import { runCli } from '../src/cli.mjs';
-import { fakeIo } from '../test-support/cli-io.mjs';
+import { ttyIo } from '../test-support/cli-io.mjs';
 
 let saved;
 let tmp;
@@ -39,15 +39,15 @@ test('migratePermissions keeps a parenthesised suffix, handles ask, and tolerate
 
 test('permissions migrate is a dry run unless --apply, and --apply keeps a .bak', async () => {
   fs.writeFileSync(setFile, JSON.stringify({ permissions: { allow: ['mcp__abap-adt__GetSource'] } })); const before = fs.readFileSync(setFile, 'utf8');
-  const io = fakeIo([]); assert.equal(await runCli(['permissions', 'migrate', setFile], io), 0); assert.equal(fs.readFileSync(setFile, 'utf8'), before); assert.match(io.text(), /미리 보기/);
-  assert.equal(await runCli(['permissions', 'migrate', setFile, '--apply'], fakeIo([])), 0);
+  const io = ttyIo([]); assert.equal(await runCli(['permissions', 'migrate', setFile], io), 0); assert.equal(fs.readFileSync(setFile, 'utf8'), before); assert.match(io.text(), /미리 보기/);
+  assert.equal(await runCli(['permissions', 'migrate', setFile, '--apply'], ttyIo([])), 0);
   assert.ok(JSON.parse(fs.readFileSync(setFile, 'utf8')).permissions.allow.includes('mcp__plugin_rapia_sap__GetSource')); assert.equal(fs.readFileSync(setFile + '.bak', 'utf8'), before);
 });
 
 test('--apply never overwrites an earlier backup and keeps the indentation style', async () => {
   const original = JSON.stringify({ permissions: { allow: ['mcp__abap-adt__GetSource(*)'] } }, null, 4) + '\n';
   fs.writeFileSync(setFile, original); fs.writeFileSync(setFile + '.bak', 'older');
-  assert.equal(await runCli(['permissions', 'migrate', setFile, '--apply'], fakeIo([])), 0);
+  assert.equal(await runCli(['permissions', 'migrate', setFile, '--apply'], ttyIo([])), 0);
   assert.equal(fs.readFileSync(setFile + '.bak', 'utf8'), 'older'); assert.equal(fs.readFileSync(setFile + '.bak2', 'utf8'), original);
   const text = fs.readFileSync(setFile, 'utf8');
   assert.match(text, /\n {4}"permissions"/); assert.ok(text.endsWith('\n'));
@@ -55,17 +55,17 @@ test('--apply never overwrites an earlier backup and keeps the indentation style
 });
 
 test('a missing or invalid settings file prints an error, returns 1 and writes nothing', async () => {
-  const missing = fakeIo([]);
+  const missing = ttyIo([]);
   assert.equal(await runCli(['permissions', 'migrate', setFile, '--apply'], missing), 1);
   assert.equal(fs.existsSync(setFile), false); assert.equal(fs.existsSync(setFile + '.bak'), false);
   fs.writeFileSync(setFile, '{ not json');
-  assert.equal(await runCli(['permissions', 'migrate', setFile, '--apply'], fakeIo([])), 1);
+  assert.equal(await runCli(['permissions', 'migrate', setFile, '--apply'], ttyIo([])), 1);
   assert.equal(fs.readFileSync(setFile, 'utf8'), '{ not json'); assert.equal(fs.existsSync(setFile + '.bak'), false);
 });
 
 test('nothing to add writes nothing even with --apply', async () => {
   fs.writeFileSync(setFile, JSON.stringify({ permissions: { allow: ['Bash(ls:*)'] } }));
-  assert.equal(await runCli(['permissions', 'migrate', setFile, '--apply'], fakeIo([])), 0);
+  assert.equal(await runCli(['permissions', 'migrate', setFile, '--apply'], ttyIo([])), 0);
   assert.equal(fs.existsSync(setFile + '.bak'), false);
 });
 
@@ -74,7 +74,7 @@ const withNoLeftovers = () => fs.readdirSync(tmp).filter((f) => f.endsWith('.tmp
 test('a BOM file migrates and keeps its BOM', async () => {
   const text = '﻿' + JSON.stringify({ permissions: { allow: ['mcp__abap-adt__GetSource'] } }, null, 2) + '\n';
   fs.writeFileSync(setFile, text, 'utf8');
-  assert.equal(await runCli(['permissions', 'migrate', setFile, '--apply'], fakeIo([])), 0);
+  assert.equal(await runCli(['permissions', 'migrate', setFile, '--apply'], ttyIo([])), 0);
   const out = fs.readFileSync(setFile, 'utf8');
   assert.equal(out.charCodeAt(0), 0xFEFF);
   assert.ok(JSON.parse(out.slice(1)).permissions.allow.includes('mcp__plugin_rapia_sap__GetSource'));
@@ -83,7 +83,7 @@ test('a BOM file migrates and keeps its BOM', async () => {
 test('a CRLF file stays CRLF and no temp file is left behind', async () => {
   const text = JSON.stringify({ permissions: { allow: ['mcp__abap-adt__GetSource'] } }, null, 2).replace(/\n/g, '\r\n') + '\r\n';
   fs.writeFileSync(setFile, text, 'utf8');
-  assert.equal(await runCli(['permissions', 'migrate', setFile, '--apply'], fakeIo([])), 0);
+  assert.equal(await runCli(['permissions', 'migrate', setFile, '--apply'], ttyIo([])), 0);
   const out = fs.readFileSync(setFile, 'utf8');
   assert.equal(/[^\r]\n/.test(out), false); assert.ok(out.includes('\r\n'));
   assert.deepEqual(withNoLeftovers(), []);
@@ -93,7 +93,7 @@ test('a failing write leaves the original byte-identical and no temp file (injec
   const text = JSON.stringify({ permissions: { allow: ['mcp__abap-adt__GetSource'] } }) + '\n';
   fs.writeFileSync(setFile, text, 'utf8');
   const failing = { ...fs, writeFileSync: (f, ...rest) => { if (String(f).endsWith('.tmp')) { fs.writeFileSync(f, 'partial'); throw new Error('disk full'); } return fs.writeFileSync(f, ...rest); } };
-  const io = fakeIo([]);
+  const io = ttyIo([]);
   assert.equal(await runCli(['permissions', 'migrate', setFile, '--apply'], io, { fs: failing }), 1);
   assert.equal(fs.readFileSync(setFile, 'utf8'), text); assert.deepEqual(withNoLeftovers(), []);
 });

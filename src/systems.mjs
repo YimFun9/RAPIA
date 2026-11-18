@@ -16,35 +16,60 @@ const SYSTEM_KEYS = ['id', 'name', 'customer', 'env', 'url', 'client', 'sid', 'l
 const ENVS = ['dev', 'qa', 'prd'];
 const AUTHS = ['saml', 'basic', 'cookie'];
 
-// extraArgs elements starting with one of these change address, account, auth, mode, read-only or the call
-// timeout the relay sets (a second --call-timeout after it would override it).
-const FORBIDDEN_ARG_PREFIXES = [
-  '--url', '--service', '--client', '--user', '-u', '--password', '--pass', '-p',
-  '--saml-', '--cookie-', '--sso', '--browser-auth', '--credential-cmd',
-  '--transport-cmd', '--transport-arg', '--mode', '--read-only', '--insecure',
-  '--system', '-s', '--expect', '--language', '--allowed-ops',
-  '--enable-transports', '--allow-transportable-edits', '--transport-choice', '--call-timeout',
-];
-
-// The same prefixes in lower case, plus the single-dash spelling of every long option (vsp's flag parser
-// accepts both). Genuine short flags (-u, -p, -s) stay prefix matches as they are.
-const FORBIDDEN_ARG_MATCHERS = [...new Set(FORBIDDEN_ARG_PREFIXES.flatMap((p) => (p.startsWith('--') ? [p, p.slice(1)] : [p])))];
-
-/** An option element in lower case with _ read as - in its name (up to the first =); values stay as they are. */
-function normalisedOption(a) {
-  const l = a.toLowerCase();
-  if (!l.startsWith('-')) return l;
+/**
+ * The name of an option element: lower case, _ read as -, without an =value part. Shared by the extra-option
+ * check here and the --disallowed-ops merge in vsp-launch.mjs.
+ */
+export function optionName(a) {
+  const l = String(a).toLowerCase();
   const eq = l.indexOf('=');
-  return eq < 0 ? l.replace(/_/g, '-') : l.slice(0, eq).replace(/_/g, '-') + l.slice(eq);
+  return (eq < 0 ? l : l.slice(0, eq)).replace(/_/g, '-');
+}
+
+// The extra vsp options a user may add (an allow-list): each takes the value its check accepts, or none.
+const EXTRA_OPTIONS = {
+  '--allowed-packages': (v) => v !== '' && !v.startsWith('-'),
+  '--disallowed-ops': (v) => /^[A-Za-z]+$/.test(v),
+  '--block-free-sql': null,
+};
+
+export const EXTRA_ARGS_ALLOWED = '쓸 수 있는 옵션: --allowed-packages <패키지>, --block-free-sql, --disallowed-ops <글자>';
+
+/** The refusal for the rejected extra options. */
+export function extraArgsMessage(bad) {
+  return `허용되지 않는 추가 옵션입니다: ${bad.join(' ')}. ${EXTRA_ARGS_ALLOWED}`;
 }
 
 /**
- * The extraArgs elements that would override address, account, auth, mode, read-only or the call timeout
- * (case-insensitive, and _ counts as - in option names so --read_only is caught like --read-only).
+ * The extraArgs elements outside the allow-list: --allowed-packages <value> or =<value> (value not starting with -),
+ * --block-free-sql, --disallowed-ops <letters> or =<letters> (ASCII letters). Names match ignoring case, with _ read
+ * as -. Everything else is rejected: other options, single-dash and short flags, bare words, a missing value.
+ * An option with a bad separate value is reported together with that value.
  */
-export function forbiddenExtraArgs(args) {
-  return (Array.isArray(args) ? args : []).filter((a) => typeof a === 'string'
-    && FORBIDDEN_ARG_MATCHERS.some((p) => normalisedOption(a).startsWith(p)));
+export function rejectedExtraArgs(args) {
+  const list = Array.isArray(args) ? args : [];
+  const bad = [];
+  for (let i = 0; i < list.length; i++) {
+    const a = list[i];
+    if (typeof a !== 'string') { bad.push(String(a)); continue; }
+    const name = optionName(a);
+    if (!a.startsWith('--') || !Object.hasOwn(EXTRA_OPTIONS, name)) { bad.push(a); continue; }
+    const check = EXTRA_OPTIONS[name];
+    const eq = a.indexOf('=');
+    if (!check) {
+      if (eq >= 0) bad.push(a);
+      continue;
+    }
+    if (eq >= 0) {
+      if (!check(a.slice(eq + 1))) bad.push(a);
+      continue;
+    }
+    const next = list[i + 1];
+    if (typeof next !== 'string' || next.startsWith('-')) { bad.push(a); continue; }
+    i++; // the value belongs to the option
+    if (!check(next)) bad.push(a, next);
+  }
+  return bad;
 }
 
 function file() {
@@ -188,8 +213,8 @@ export function validateSystem(s) {
   if (!Array.isArray(args) || args.some((a) => typeof a !== 'string')) {
     problems.push('추가 옵션은 문자열 목록이어야 합니다.');
   } else {
-    const bad = forbiddenExtraArgs(args);
-    if (bad.length > 0) problems.push(`추가 옵션에 허용되지 않는 값이 있습니다: ${bad.join(' ')}`);
+    const bad = rejectedExtraArgs(args);
+    if (bad.length > 0) problems.push(extraArgsMessage(bad));
   }
   return problems;
 }

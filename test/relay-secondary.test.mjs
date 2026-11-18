@@ -19,7 +19,7 @@ afterEach(cleanupHarnesses);
 
 const READ_ONLY_TEXT = '보조 조회로는 읽기 도구만 부를 수 있습니다.';
 const SAME_TEXT = '이미 연결된 시스템입니다. 도구를 직접 부르세요.';
-const BLOCK_MSG = (name) => `로그인이 2번 연속 실패해 이 시스템의 연결을 막았습니다(SAP 계정 잠금 방지). 터미널에서 rapia system set-password ${name}으로 비번을 다시 등록하거나, 비번이 맞다면 rapia system unblock ${name}을 실행한 뒤 다시 연결하세요.`;
+const BLOCK_MSG = (name) => `로그인이 2번 연속 실패해 이 시스템의 연결을 막았습니다(SAP 계정 잠금 방지). 터미널에서 rapia system set-password "${name}"으로 비번을 다시 등록하거나, 비번이 맞다면 rapia system unblock "${name}"을 실행한 뒤 다시 연결하세요.`;
 const SESSION_BLOCK = '로그인 실패를 기록하지 못해 이번 세션에서는 이 시스템의 연결을 막았습니다. 원인을 해결한 뒤 새 세션에서 다시 연결하세요.';
 const toolCalls = (h) => h.events().filter((e) => e.type === 'tool_call');
 const connect = (h, system) => h.call('tools/call', { name: 'rapia_connect', arguments: { system } });

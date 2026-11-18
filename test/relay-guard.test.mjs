@@ -18,7 +18,7 @@ beforeEach(() => {
 afterEach(cleanupHarnesses);
 
 const NO_CTS = 'CTS 번호가 없습니다. 임의로 고르지 말고 사용자에게 "사용할 CTS가 있습니까?"라고 물으세요. 있으면 번호를 받아 transport 인자로 넘기고, 없으면 새 CTS의 설명을 받아 rapia_cts_create로 만든 뒤 그 번호를 넘기세요. 로컬($TMP) 오브젝트라면 transport에 "$TMP"를 넘기세요.';
-const BLOCK_MSG = (name) => `로그인이 2번 연속 실패해 이 시스템의 연결을 막았습니다(SAP 계정 잠금 방지). 터미널에서 rapia system set-password ${name}으로 비번을 다시 등록하거나, 비번이 맞다면 rapia system unblock ${name}을 실행한 뒤 다시 연결하세요.`;
+const BLOCK_MSG = (name) => `로그인이 2번 연속 실패해 이 시스템의 연결을 막았습니다(SAP 계정 잠금 방지). 터미널에서 rapia system set-password "${name}"으로 비번을 다시 등록하거나, 비번이 맞다면 rapia system unblock "${name}"을 실행한 뒤 다시 연결하세요.`;
 const toolCalls = (h) => h.events().filter((e) => e.type === 'tool_call');
 const connect = (h, system) => h.call('tools/call', { name: 'rapia_connect', arguments: { system } });
 const callTool = (h, name, args = {}) => h.call('tools/call', { name, arguments: args });
