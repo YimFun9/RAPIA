@@ -57,3 +57,21 @@ test('follow-up K: the README and the cts skill name every default-blocked tool 
   assert.equal(t.includes('임의 프로그램 실행은 막는'), false);
   assert.equal(t.includes('셸로만 실행하는 에이전트에게는 남음'), false);
 });
+
+test('cts create: README and the cts skill describe the separate short login and the remaining limit', () => {
+  const t = docs['README.md'];
+  const cts = read('skills/cts/SKILL.md');
+  for (const [name, text] of [['README.md', t], ['skills/cts', cts]]) {
+    for (const s of ['따로 짧게 로그인', '약 2초', 'CTS를 바꾸거나 릴리즈하는 기능', '아직 확인해야 합니다']) assert.ok(text.includes(s), `${name}: ${s}`);
+    assert.equal(text.includes('꺼져 있습니다'), false, name);
+  }
+  assert.ok(t.includes('CTS를 바꿀 수 있는 vsp 프로세스'));
+  assert.ok(t.includes('RAPIA 자신의 코드만 닿으며'));
+  assert.equal(t.includes('`rapia_cts_create`로 CTS를 만드는 동작과'), false);
+});
+
+test('cts create release: plugin.json and package.json carry the same version 0.2.1', () => {
+  const pkg = JSON.parse(read('package.json'));
+  const plugin = JSON.parse(read('.claude-plugin/plugin.json'));
+  assert.equal(pkg.version, '0.2.1'); assert.equal(plugin.version, pkg.version);
+});
