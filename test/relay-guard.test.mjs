@@ -374,8 +374,8 @@ test('a malformed line gets -32700, a request without id gets no answer', async 
 
 test('an internal error is answered with -32603 and logged as relay_error', async () => {
   const h = await harness(); await h.init();
-  fs.writeFileSync(path.join(h.home, 'systems.json'), '{broken');
-  const r = await h.call('tools/call', { name: 'rapia_systems', arguments: {} });
+  // M1 made a broken systems.json a readable refusal; a system reference that cannot become text still is internal.
+  const r = await h.call('tools/call', { name: 'rapia_connect', arguments: { system: { toString: 'x', valueOf: 'y' } } });
   assert.equal(r.error.code, -32603); assert.ok(h.events().some((e) => e.type === 'relay_error' && e.method === 'tools/call'));
 });
 
@@ -663,4 +663,69 @@ test('I5: a $TMP write whose result shows a transport gets a warning line; other
     else assert.deepEqual(c.slice(1), ['[RAPIA] 대상 시스템: s (100)'], resultText);
     await h.close();
   }
+});
+
+// --- Follow-up: B (I7 remainder for basic), D (start failures), I (clear failure logged) ---
+
+test('B: basic connections read the shared block before forwarding, so three windows make at most two rejected attempts', async () => {
+  const env = { FAKE_VSP_MODE: 'error', FAKE_VSP_ERROR_TEXT: 'HTTP 401 Unauthorized', FAKE_VSP_CALLS: callsFile };
+  const h1 = await harness(env); await h1.init(); const s = h1.addSystem({ name: 'b', auth: 'basic' }, 'pw');
+  const h2 = await harness(env, { home: h1.home }); await h2.init();
+  const h3 = await harness(env, { home: h1.home }); await h3.init();
+  for (const h of [h1, h2, h3]) assert.match(text(await connect(h, 'b')), /b 연결됨/);
+  assert.equal(text(await callTool(h1, 'GetSource', { name: 'X' })), REJECTED);
+  assert.equal(text(await callTool(h2, 'GetSource', { name: 'X' })), `${REJECTED}\n${BLOCK_MSG('b')}`);
+  const r3 = await callTool(h3, 'GetSource', { name: 'X' });
+  assert.equal(r3.result.isError, true); assert.equal(text(r3), BLOCK_MSG('b'));
+  const e = toolCalls(h3).pop(); assert.equal(e.tool, 'GetSource'); assert.equal(e.ok, false); assert.equal(e.blocked, 'auth_blocked');
+  assert.equal(callsNamed('GetSource'), 2); assert.equal(failsOf(s.id), 2);
+  assert.match(text(await callTool(h3, 'rapia_systems')), /현재: 연결 없음/);
+  assert.equal(h1.spawnCount + h2.spawnCount + h3.spawnCount, 3);
+});
+
+test('B: a basic re-login after expiry is not tried while another window blocked the system', async () => {
+  const h = await harness({ FAKE_VSP_MODE: 'expired-after-probe', FAKE_VSP_CALLS: callsFile }); await h.init(); const s = h.addSystem({ name: 'b', auth: 'basic' }, 'pw');
+  await connect(h, 'b');
+  recordAuthFailure(s.id); recordAuthFailure(s.id); // two other windows failed meanwhile
+  const r = await callTool(h, 'GetSource');
+  assert.equal(text(r), BLOCK_MSG('b')); assert.equal(h.spawnCount, 1); assert.equal(callsNamed('GetSource'), 0);
+  assert.match(text(await callTool(h, 'rapia_systems')), /현재: 연결 없음/);
+});
+
+test('D: a start failure that is not a login rejection gives the reservation back', async () => {
+  const cases = [
+    ['exit-at-start', { FAKE_VSP_STDERR: 'flag provided but not defined: -BLOCK_FREE_SQL' }],
+    ['exit-at-start', { FAKE_VSP_STDERR: 'panic: something unexpected' }],
+    ['probe-fail', { FAKE_VSP_PROBE_TEXT: 'search failed: internal server error 500' }],
+  ];
+  for (const [mode, extra] of cases) {
+    const h = await harness({ FAKE_VSP_MODE: mode, ...extra }); await h.init(); const s = h.addSystem({ name: 's' }, 'pw');
+    for (let i = 0; i < 3; i++) assert.equal((await connect(h, 's')).result.isError, true);
+    assert.equal(failsOf(s.id), 0, JSON.stringify(extra)); assert.equal(h.spawnCount, 3, JSON.stringify(extra));
+    assert.ok(h.events().filter((e) => e.type === 'connect_failed').every((e) => e.authFailure === false));
+    await h.close();
+  }
+});
+
+test('D: a start failure that looks like a login rejection, or an exit with nothing to read, stays counted', async () => {
+  const cases = [
+    ['exit-at-start', { FAKE_VSP_STDERR: 'Error: 401 Unauthorized\nexiting' }], // not the last line
+    ['exit-at-start', { FAKE_VSP_STDERR: '' }], // cannot tell: kept
+    ['probe-fail', {}], // the login page instead of data right after the login
+    ['probe-fail', { FAKE_VSP_PROBE_TEXT: 'authentication failed' }],
+  ];
+  for (const [mode, extra] of cases) {
+    const h = await harness({ FAKE_VSP_MODE: mode, ...extra }); await h.init(); const s = h.addSystem({ name: 's' }, 'pw');
+    for (let i = 0; i < 3; i++) await connect(h, 's');
+    assert.equal(failsOf(s.id), 2, JSON.stringify(extra)); assert.equal(h.spawnCount, 2, JSON.stringify(extra));
+    await h.close();
+  }
+});
+
+test('I: a failure to clear the login failures after a successful connect is logged, and the connection stays', async () => {
+  const h = await harness(); await h.init(); h.addSystem({ name: 'c', auth: 'cookie', cookieFile }, null);
+  fs.mkdirSync(dataPath('state', 'auth-fail.json.lock'), { recursive: true }); // a lock that cannot be taken
+  assert.match(text(await connect(h, 'c')), /c 연결됨/);
+  assert.ok(h.events().some((e) => e.type === 'relay_error' && e.method === 'clearAuthFailures' && e.system === 'c'));
+  assert.match(text(await callTool(h, 'GetSource', { name: 'Z' })), /^GetSource ok/);
 });

@@ -74,7 +74,7 @@ export const MSG = Object.freeze({
   secondaryWrite: '보조 조회로는 읽기 도구만 부를 수 있습니다.',
   sameSystem: '이미 연결된 시스템입니다. 도구를 직접 부르세요.',
   unknownTool: (name) => `알 수 없는 도구입니다: ${name}. 도구 목록을 확인하세요.`,
-  systemsUnreadable: '시스템 목록(systems.json)을 읽지 못했습니다. 파일을 확인하세요.',
+  systemsUnreadable: '시스템 목록 파일을 읽지 못했습니다. 터미널에서 rapia doctor로 확인하세요.',
   authStateUnreadable: '로그인 실패 기록(state/auth-fail.json)을 읽지 못했습니다. 파일을 확인하세요.',
   arbitraryExec: (name) => `${name}는 임의의 프로그램이나 함수를 실행하는 도구라 RAPIA에서 막아 두었습니다. 필요하면 사용자에게 알리세요.`,
   transportChange: 'CTS를 바꾸는 도구는 RAPIA에서 막혀 있습니다. CTS 릴리즈와 정리는 사용자가 직접 합니다.',

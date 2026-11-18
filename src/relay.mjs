@@ -6,7 +6,7 @@ import { isMainModule } from './is-main.mjs';
 import { createLineReader, writeMessage } from './jsonrpc.mjs';
 import { dataPath } from './paths.mjs';
 import { readJson, getSetting } from './store.mjs';
-import { listSystems, upsertSystem, describeSystem, PROTECTED_FIELDS } from './systems.mjs';
+import { listSystems, upsertSystem, describeSystem, PROTECTED_FIELDS, SYSTEMS_UNREADABLE } from './systems.mjs';
 import { createLogger, readEvents, formatEvent, objectOf } from './log.mjs';
 import { startVspChild, redactText } from './vsp-child.mjs';
 import { createConnectionManager, createLoginGuard, VERBOSE_MAX } from './primary.mjs';
@@ -140,7 +140,13 @@ export function createRelay(deps) {
   }
 
   function systemsTool() {
-    const systems = listSystems();
+    let systems;
+    try {
+      systems = listSystems();
+    } catch (e) {
+      if (e && e.code === SYSTEMS_UNREADABLE) return toolResult(MSG.systemsUnreadable, true);
+      throw e;
+    }
     if (systems.length === 0) {
       return toolResult('등록된 시스템이 없습니다. 터미널에서 rapia system add 명령으로 등록하세요.');
     }
@@ -184,6 +190,7 @@ export function createRelay(deps) {
     try {
       r = upsertSystem(input);
     } catch (e) {
+      if (e && e.code === SYSTEMS_UNREADABLE) return toolResult(MSG.systemsUnreadable, true);
       return toolResult(authGiven ? `${e.message}\n${AUTH_NOTE}` : e.message, true);
     }
     const lines = [];

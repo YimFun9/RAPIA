@@ -300,3 +300,26 @@ test('M7: the verbose log keeps args and result, each cut to 2000 characters', a
   assert.equal(call.args.length, 2000); assert.ok(call.args.startsWith('{"query":"QQQ'));
   assert.equal(call.result.length, 2000); assert.ok(call.result.includes('SearchObject ok'));
 });
+
+// --- Follow-up: M1 ---
+
+const UNREADABLE = '시스템 목록 파일을 읽지 못했습니다. 터미널에서 rapia doctor로 확인하세요.';
+
+test('M1: an unreadable or malformed systems.json is a readable refusal from every own tool that reads it; nothing spawned', async () => {
+  for (const content of ['{broken', 'null', '[1]', '{"systems":"x"}', '{"systems":[null]}']) {
+    const h = await harness(); await h.init();
+    fs.writeFileSync(path.join(h.home, 'systems.json'), content);
+    const calls = [
+      ['rapia_systems', {}], ['rapia_connect', { system: 's' }], ['rapia_read_other', { system: 's', tool: 'GetSource' }],
+      ['rapia_system_save', { name: 's', user: 'x@example.invalid' }],
+    ];
+    for (const [name, args] of calls) {
+      const r = await h.call('tools/call', { name, arguments: args });
+      assert.equal(r.error, undefined, `${content} ${name}`); assert.equal(r.result.isError, true); assert.equal(text(r), UNREADABLE, `${content} ${name}`);
+    }
+    // rapia_status does not read the registry and keeps working.
+    assert.equal((await h.call('tools/call', { name: 'rapia_status', arguments: {} })).result.isError, undefined);
+    assert.equal(h.spawnCount, 0); assert.equal(fs.readFileSync(path.join(h.home, 'systems.json'), 'utf8'), content);
+    await h.close();
+  }
+});

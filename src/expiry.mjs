@@ -22,6 +22,11 @@ export function isAuthRejected(result) {
   return errorTexts(result).some((t) => AUTH_REJECTED_RE.test(t));
 }
 
+/** The expired-session test for a bare text (a probe failure or a stderr line). */
+export function isExpiredText(text) {
+  return typeof text === 'string' && EXPIRED_RE.test(text);
+}
+
 /** The same test for a bare text (a probe failure). */
 export function isAuthRejectedText(text) {
   return typeof text === 'string' && AUTH_REJECTED_RE.test(text);

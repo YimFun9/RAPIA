@@ -13,6 +13,7 @@ const NETWORK_RE = /ENOTFOUND|ECONNREFUSED|ECONNRESET|ETIMEDOUT|EAI_AGAIN|no suc
 const LOCK_WAIT_MS = 500; // how long to wait for another process's lock
 const LOCK_STALE_MS = 5000; // a lock older than this was left by a process that died
 const LOCK_RETRY_MS = 20;
+const LOCK_BUSY_CODES = ['EPERM', 'EBUSY', 'EACCES'];
 
 export function checkId(id) {
   if (typeof id !== 'string' || !ID_RE.test(id)) throw new Error('시스템 ID 형식이 올바르지 않습니다.');
@@ -38,6 +39,12 @@ function withStateLock(fn) {
       fs.writeFileSync(lock, String(process.pid), { flag: 'wx' });
       break;
     } catch (e) {
+      // On Windows a lock file being deleted by another process can give EPERM, EBUSY or EACCES: wait as for EEXIST.
+      if (LOCK_BUSY_CODES.includes(e.code)) {
+        if (Date.now() > end) throw new Error('로그인 실패 기록(state/auth-fail.json)을 잠그지 못했습니다.');
+        sleepSync(LOCK_RETRY_MS);
+        continue;
+      }
       if (e.code !== 'EEXIST') throw e;
     }
     let stale = false;

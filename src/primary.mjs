@@ -3,13 +3,13 @@
 // connection and the read-only secondary connection. Login-failure accounting is shared by both (same account).
 import { dataPath } from './paths.mjs';
 import { writeJsonAtomic } from './store.mjs';
-import { findSystem } from './systems.mjs';
+import { findSystem, SYSTEMS_UNREADABLE } from './systems.mjs';
 import { prepareConnection, startConnection, callTimeoutSec } from './connection.mjs';
 import {
   recordAuthFailure, clearAuthFailures, isAuthBlocked, isNetworkError, MAX_AUTH_FAILURES, reserveAttempt, releaseAttempt,
   authFailureCount,
 } from './authguard.mjs';
-import { isExpired, isAuthRejected, isAuthRejectedText } from './expiry.mjs';
+import { isExpired, isExpiredText, isAuthRejected, isAuthRejectedText } from './expiry.mjs';
 import { MSG, decorateResult, sidClient, tmpTransportWarning } from './guards.mjs';
 
 /** The longest stderr tail, verbose args and verbose result kept in one log line. */
@@ -25,9 +25,32 @@ const NOT_LOGIN_FAILURE_RE = /identity pin refused|spawn\S* .*(ENOENT|EACCES|EPE
  */
 export function failureText(e) {
   if (e && typeof e.probeText === 'string') return e.probeText;
-  const lines = String((e && e.stderrTail) || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const lines = stderrLines(e);
   if (lines.length) return lines[lines.length - 1];
   return e && typeof e.message === 'string' ? e.message : '';
+}
+
+function stderrLines(e) {
+  return String((e && e.stderrTail) || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+}
+
+/** A text that says the login did not work: SAP refused it (401, logon failed, ...) or answered with its login page. */
+const saysLoginRejected = (t) => isAuthRejectedText(t) || isExpiredText(t);
+
+/**
+ * Whether a start failure of a reserved attempt (network errors and a refused identity pin are checked before this)
+ * stays counted as a failed login. It stays only when:
+ *   - the probe failed and its text says the login was rejected or shows the SAP login page, or
+ *   - there is no probe text and some stderr line says so, or
+ *   - there is no probe text, no stderr at all, and vsp ended (code 'exit'): nothing tells a refused login apart
+ *     from anything else, so it stays counted (safe side).
+ * Everything else (an unknown option, a timeout, an RPC error, any text not recognised) gives the attempt back.
+ */
+export function isLoginRejection(e) {
+  if (e && typeof e.probeText === 'string') return saysLoginRejected(e.probeText);
+  const lines = stderrLines(e);
+  if (lines.some(saysLoginRejected)) return true;
+  return lines.length === 0 && Boolean(e) && e.code === 'exit';
 }
 
 /**
@@ -96,12 +119,13 @@ export function createLoginGuard({ log, redact }) {
   }
 
   /**
-   * After a reserved attempt failed: a network error, a refused identity pin or a vsp that could not start gives
-   * the attempt back; a rejected login keeps it as the failure. Returns { failures, blocked } or null when the
-   * failure was not a rejected login.
+   * After a reserved attempt failed (e: the start error): only a failure that looks like a rejected login (see
+   * isLoginRejection) keeps the attempt as the failure; a network error, a refused identity pin and every other
+   * start failure give it back. Returns { failures, blocked } or null when the failure was not counted.
    */
-  function settleFailedAttempt(system, reason, extra = {}) {
-    if (isNetworkError(reason) || NOT_LOGIN_FAILURE_RE.test(reason)) {
+  function settleFailedAttempt(system, e, extra = {}) {
+    const reason = failureText(e);
+    if (isNetworkError(reason) || NOT_LOGIN_FAILURE_RE.test(reason) || !isLoginRejection(e)) {
       try { releaseAttempt(system.id); } catch (e) { relayError(system, 'releaseAttempt', e, extra); }
       return null;
     }
@@ -230,11 +254,17 @@ export function createConnectionManager(deps) {
       await conn.stop();
       const err = new Error(`vsp가 종료되었습니다.\n${conn.stderrTail()}`);
       err.stderrTail = conn.stderrTail();
+      err.code = 'exit';
       throw err;
     }
     current = conn;
     writeCache(conn);
-    try { clearAuthFailures(prepared.system.id); } catch { /* state file problem; the next failure reports it */ }
+    try {
+      clearAuthFailures(prepared.system.id);
+    } catch (e) {
+      // The login worked and the connection stays; the reservation may still be counted, so the log says so.
+      event('relay_error', { system: prepared.system.name, method: 'clearAuthFailures', reason: redact(String(e && e.message)).slice(0, 300) });
+    }
     event('connect', { system: prepared.system.name, auth: prepared.system.auth, readOnly: conn.readOnly, vspVersion: conn.vspVersion, ms: now() - started });
     notifyIfChanged();
     return conn;
@@ -246,7 +276,7 @@ export function createConnectionManager(deps) {
    */
   function startFailed(system, e, reserved) {
     const reason = redact(e && e.message ? e.message : String(e));
-    const counted = reserved ? guard.settleFailedAttempt(system, failureText(e), extra) : null;
+    const counted = reserved ? guard.settleFailedAttempt(system, e, extra) : null;
     event('connect_failed', { system: system.name, auth: system.auth, reason: reason.slice(0, 500), authFailure: Boolean(counted) });
     notifyIfChanged();
     const rejected = Boolean(counted) && isAuthRejectedText(e && e.probeText);
@@ -319,7 +349,13 @@ export function createConnectionManager(deps) {
   async function connect(ref) {
     // Cheap checks first: when one fails, the current connection stays up.
     const keep = (textValue) => toolResult(current ? `${textValue}\n${MSG.keepConnection(current.system.name)}` : textValue, true);
-    const system = findSystem(ref);
+    let system;
+    try {
+      system = findSystem(ref);
+    } catch (e) {
+      if (e && e.code === SYSTEMS_UNREADABLE) return keep(MSG.systemsUnreadable);
+      throw e;
+    }
     if (!system) return keep(MSG.unknownSystem(ref));
     try {
       const blocked = guard.blockedText(system, extra);
@@ -435,11 +471,29 @@ export function createConnectionManager(deps) {
   }
 
   /**
+   * The refusal for a call on a connection whose system is blocked now (the connection is stopped), else null.
+   * An unreadable state counts as blocked (isBlockedNow fails closed).
+   */
+  async function blockedBeforeForward(conn, fields) {
+    if (!guard.isBlockedNow(conn.system)) return null;
+    event('auth_blocked', { system: conn.system.name, failures: MAX_AUTH_FAILURES });
+    event('tool_call', { ...fields, ok: false, blocked: 'auth_blocked' });
+    if (!isEnded()) await enqueue(async () => { if (current === conn) { await stopCurrent('auth_blocked'); notifyIfChanged(); } });
+    return toolResult(guard.blockMessage(conn.system), true);
+  }
+
+  /**
    * Forward a call with timeout, expiry handling, redaction, hint and result line; one tool_call event.
    * tmp: the call was sent with transport "$TMP" removed (see tmpTransportWarning).
    */
   async function guardedCall(conn, { params, fields, write, tmp = false }) {
     const started = now();
+    // A basic connection sends the password with every call: once any window has blocked the system, nothing more
+    // is sent (I7). Read fresh from the shared state before each call.
+    if (conn.system.auth === 'basic') {
+      const refused = await blockedBeforeForward(conn, fields);
+      if (refused) return refused;
+    }
     let result = await attempt(conn, params, fields.tool);
     const counted = conn.system.auth === 'saml' || conn.system.auth === 'basic';
     if (counted && isAuthRejected(result)) result = await afterAuthRejected(conn, fields.tool);

@@ -76,9 +76,33 @@ function file() {
   return dataPath('systems.json');
 }
 
+/** Code of the error thrown when systems.json cannot be read or does not have the expected shape. */
+export const SYSTEMS_UNREADABLE = 'SYSTEMS_UNREADABLE';
+
+const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+
+function unreadable(message) {
+  const e = new Error(message);
+  e.code = SYSTEMS_UNREADABLE;
+  return e;
+}
+
+/**
+ * The registry's systems. Throws an error with code SYSTEMS_UNREADABLE when the file cannot be read, is not JSON,
+ * or is not { systems: [ {...}, ... ] } (a missing systems key is an empty list).
+ */
 function load() {
-  const data = readJson(file(), { systems: [] });
-  return Array.isArray(data.systems) ? data.systems : [];
+  let data;
+  try {
+    data = readJson(file(), { systems: [] });
+  } catch (e) {
+    throw unreadable(e && e.message ? e.message : String(e));
+  }
+  const bad = () => unreadable(`${file()} 파일의 형식이 올바르지 않습니다.`);
+  if (!isPlainObject(data)) throw bad();
+  if (data.systems === undefined) return [];
+  if (!Array.isArray(data.systems) || !data.systems.every(isPlainObject)) throw bad();
+  return data.systems;
 }
 
 function save(systems) {

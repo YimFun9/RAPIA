@@ -112,3 +112,34 @@ test('M5: a state file of the wrong shape counts as blocked, not as zero', async
     assert.equal(isAuthBlocked('0a1b2c3d'), true, bad); assert.deepEqual(reserveAttempt('0a1b2c3d'), { ok: false }, bad);
   }
 });
+
+// --- Follow-up: I (lock robustness) ---
+
+/** Replaces fs.writeFileSync so that creating the lock file fails with code for the first `times` tries. */
+function failLockCreate(code, times) {
+  const orig = fs.writeFileSync;
+  let left = times;
+  fs.writeFileSync = function patched(f, ...rest) {
+    if (String(f).endsWith('.lock') && left > 0) {
+      left--;
+      const e = new Error(`${code}: lock busy`); e.code = code; throw e;
+    }
+    return orig.call(this, f, ...rest);
+  };
+  return () => { fs.writeFileSync = orig; };
+}
+
+test('I: creating the lock file retries on EPERM, EBUSY and EACCES as on EEXIST', async () => {
+  const { reserveAttempt, releaseAttempt } = await import('../src/authguard.mjs');
+  for (const code of ['EPERM', 'EBUSY', 'EACCES']) {
+    const restore = failLockCreate(code, 2);
+    try { assert.deepEqual(reserveAttempt('0a1b2c3d'), { ok: true }, code); } finally { restore(); }
+    releaseAttempt('0a1b2c3d');
+  }
+});
+
+test('I: a lock that keeps failing with EPERM gives up within the bounded wait', async () => {
+  const { reserveAttempt } = await import('../src/authguard.mjs');
+  const restore = failLockCreate('EPERM', Infinity);
+  try { assert.throws(() => reserveAttempt('0a1b2c3d'), /잠그지 못했습니다/); } finally { restore(); }
+});
