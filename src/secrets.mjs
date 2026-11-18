@@ -28,8 +28,11 @@ export function powershellPath(env = process.env) {
   return path.win32.join(env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
 }
 
-/** Run a DPAPI script. Data goes through stdin only; the script text holds no secret. */
-function runPs(script, inputB64, failMsg) {
+/**
+ * Run a Windows PowerShell script (DPAPI here, the user Path in shim.mjs). Data goes through stdin only; the script
+ * text holds no secret. Returns the trimmed output; throws failMsg on any failure or an empty output.
+ */
+export function runPowerShell(script, inputB64, failMsg) {
   // Absolute path and a neutral cwd: a bare name could resolve to a planted file in the working folder.
   const exe = powershellPath();
   if (!fs.existsSync(exe)) throw new Error(failMsg);
@@ -77,11 +80,11 @@ export function decodeSecret(text) {
 }
 
 function protect(plain) {
-  return runPs(PS_PROTECT, Buffer.from(plain, 'utf8').toString('base64'), '비밀번호를 암호화하지 못했습니다.');
+  return runPowerShell(PS_PROTECT, Buffer.from(plain, 'utf8').toString('base64'), '비밀번호를 암호화하지 못했습니다.');
 }
 
 function unprotect(stored) {
-  return Buffer.from(runPs(PS_UNPROTECT, stored.trim(), '저장된 비밀번호를 복호화하지 못했습니다.'), 'base64').toString('utf8');
+  return Buffer.from(runPowerShell(PS_UNPROTECT, stored.trim(), '저장된 비밀번호를 복호화하지 못했습니다.'), 'base64').toString('utf8');
 }
 
 function ensureDir() {

@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import path from 'node:path';
 import crypto from 'node:crypto';
 import { isMainModule } from './is-main.mjs';
 import { dataPath } from './paths.mjs';
@@ -16,6 +17,9 @@ import { resolveVsp, checkUpdate, installVsp, updateVsp, rollbackVsp, keptVspVer
 import { migratePermissions, detectIndent } from './permissions.mjs';
 import { doctorReport } from './doctor.mjs';
 import { ask, askHidden, isAbort } from './prompt.mjs';
+import {
+  ensureShim, shimDir, pathHasDir, withDirAdded, withDirRemoved, realPathSetup,
+} from './shim.mjs';
 
 export const USAGE = [
   '사용법: rapia <명령> [인자]',
@@ -54,6 +58,9 @@ export const USAGE = [
   '  rapia log [--today] [--all] [--errors] [--writes] [--system <이름>] [--limit <수>]',
   '  rapia log verbose on|off                        자세한 로그 켜기/끄기',
   '  rapia doctor                                    환경 점검',
+  '',
+  '설정',
+  '  rapia setup path [--remove]                     rapia 명령 폴더를 사용자 PATH에 등록(또는 빼기)',
 ].join('\n');
 
 const WARN_URL = '주소를 바꾸면 비번을 다시 입력해 새 주소로 보내게 됩니다. 새 주소가 맞습니까? (yes 입력)';
@@ -76,6 +83,7 @@ function needsTerminal(argv) {
     case 'vsp': return ['install', 'update', 'rollback'].includes(sub);
     case 'permissions': return sub === 'migrate' && rest.includes('--apply');
     case 'log': return sub === 'verbose' && String(rest[0] ?? '').toLowerCase() === 'on';
+    case 'setup': return sub === 'path';
     default: return false;
   }
 }
@@ -969,23 +977,122 @@ function logCommand(ctx, args) {
 }
 
 async function doctorCommand(ctx) {
-  const r = await doctorReport({ vspDeps: ctx.vspDeps, ...(ctx.deps.doctor ?? {}) });
+  const ps = ctx.io.pathSetup;
+  const fromIo = ps ? { processPath: ps.processPath ?? '', platform: ps.platform } : {};
+  const r = await doctorReport({ vspDeps: ctx.vspDeps, ...fromIo, ...(ctx.deps.doctor ?? {}) });
   for (const line of r.lines) ctx.out(line);
   return r.ok ? 0 : 1;
 }
 
+// ---------- setup path ----------
+
+const PATH_OFFER = 'rapia를 어디서나 쓸 수 있게 PATH에 등록할까요? (yes 입력, 다시 묻지 않으려면 no)';
+const NOT_CHANGED = '아무것도 바꾸지 않았습니다.';
+
+/** The user's PATH access from io.pathSetup (the real one only from the direct-run entry), or null. */
+function pathAccess(ctx) {
+  const ps = ctx.io.pathSetup;
+  return ps && typeof ps === 'object' ? ps : null;
+}
+
+/**
+ * Put the shim folder on the user Path (Windows) or print the line to add (elsewhere).
+ * @returns {boolean} true when it is registered, or the line was given
+ */
+function registerPath(ctx, remove = false) {
+  const ps = pathAccess(ctx);
+  const dir = shimDir();
+  if (!ps) { ctx.out(`이 환경에서는 PATH를 확인할 수 없습니다. ${NOT_CHANGED}`); return false; }
+  if (ps.platform !== 'win32') {
+    // No shell profile is edited: the user adds (or removes) the line.
+    if (remove) ctx.out(`셸 설정 파일에 넣은 다음 줄을 지우세요: export PATH="${dir}:$PATH"`);
+    else {
+      ctx.out('셸 설정 파일은 RAPIA가 고치지 않습니다. 다음 한 줄을 직접 넣으세요(보통 ~/.bashrc 또는 ~/.zshrc 끝, macOS는 ~/.zprofile).');
+      ctx.out(`export PATH="${dir}:$PATH"`);
+      ctx.out('넣은 뒤 터미널을 새로 열면 rapia만 입력해도 됩니다.');
+    }
+    return true;
+  }
+  if (typeof ps.readUserPath !== 'function' || typeof ps.writeUserPath !== 'function') {
+    ctx.out(`이 환경에서는 사용자 PATH를 바꿀 수 없습니다. ${NOT_CHANGED}`);
+    return false;
+  }
+  if (!remove && !fs.existsSync(path.join(dir, 'rapia.cmd'))) {
+    ctx.out(`rapia 명령 파일을 만들지 못해 PATH에 등록하지 않았습니다: ${dir}`);
+    return false;
+  }
+  let current;
+  try { current = ps.readUserPath(); } catch { current = null; }
+  if (typeof current !== 'string') { ctx.out(`사용자 PATH를 읽지 못해 ${NOT_CHANGED}`); return false; }
+  const next = remove ? withDirRemoved(current, dir, 'win32') : withDirAdded(current, dir, 'win32');
+  if (next.changed) {
+    try {
+      ps.writeUserPath(next.value);
+    } catch (e) {
+      ctx.out(`사용자 PATH를 쓰지 못했습니다: ${e?.message ?? e}`);
+      return false;
+    }
+    ctx.log('path_changed', { added: !remove, removed: remove });
+  }
+  if (remove) ctx.out(next.changed ? '뺐습니다. 새로 여는 터미널부터 적용됩니다.' : '사용자 PATH에 이 폴더가 없습니다.');
+  else ctx.out('등록했습니다. 터미널을 새로 열면 rapia만 입력해도 됩니다.');
+  return true;
+}
+
+async function setupCommand(ctx, args) {
+  const [sub, ...rest] = args;
+  if (sub !== 'path' || rest.some((a) => a !== '--remove')) throw usage();
+  const remove = rest.includes('--remove');
+  ctx.out(`rapia 명령 폴더: ${shimDir()}`);
+  const question = remove ? '이 폴더를 사용자 PATH에서 뺄까요? (yes 입력)' : '이 폴더를 사용자 PATH에 등록할까요? (yes 입력)';
+  if (!(await ctx.yes(question))) { ctx.out('취소했습니다.'); return 1; }
+  if (!registerPath(ctx, remove)) return 1;
+  try { setSetting('pathOffer', remove ? 'declined' : 'done'); } catch { /* asked again next time */ }
+  return 0;
+}
+
+/** Once, before a terminal-only command on a real terminal: offer to put the shim folder on PATH. */
+async function offerPath(ctx) {
+  const ps = pathAccess(ctx);
+  if (!ps) return;
+  let state;
+  try { state = getSetting('pathOffer'); } catch { return; }
+  if (state === 'declined' || state === 'done') return;
+  if (pathHasDir(ps.processPath ?? '', shimDir(), ps.platform)) return;
+  const answer = (await ask(PATH_OFFER + ' ', ctx.io)).trim().toLowerCase();
+  try {
+    if (answer === 'yes') {
+      if (registerPath(ctx)) setSetting('pathOffer', 'done');
+    } else if (answer === 'no') {
+      setSetting('pathOffer', 'declined');
+    }
+  } catch { /* the command still runs */ }
+}
+
 // ---------- entry ----------
 
-/** Run one command. Never throws and never exits the process; returns the exit code. */
+/**
+ * Run one command. Never throws and never exits the process; returns the exit code.
+ * io: { input, output, env?, isTTY?, pathSetup? } where pathSetup = { platform, processPath, readUserPath, writeUserPath }
+ * is the user's PATH access (the real one only from the direct-run entry; without it nothing touches the PATH).
+ */
 export async function runCli(argv, io, deps = {}) {
   const ctx = makeCtx(io, deps);
-  if (needsTerminal(argv) && io.isTTY !== true) {
+  // The shim follows this plugin copy; a failure never stops the command.
+  try {
+    const shim = ensureShim();
+    if (shim.error) ctx.log('shim_error', { reason: shim.error.slice(0, 300) });
+  } catch { /* ignore */ }
+  const terminalOnly = needsTerminal(argv);
+  if (terminalOnly && io.isTTY !== true) {
     try { ctx.out(TTY_ONLY); } catch { /* output gone */ }
     return 1;
   }
   try {
+    if (terminalOnly && argv[0] !== 'setup') await offerPath(ctx);
     const [cmd, ...rest] = argv;
     switch (cmd) {
+      case 'setup': return await setupCommand(ctx, rest);
       case 'system': return await systemCommand(ctx, rest);
       case 'permissions': return await permissionsCommand(ctx, rest);
       case 'tools': return await toolsCommand(ctx, rest);
@@ -1015,5 +1122,6 @@ export async function runCli(argv, io, deps = {}) {
 if (isMainModule(import.meta.url)) {
   process.exitCode = await runCli(process.argv.slice(2), {
     input: process.stdin, output: process.stdout, env: process.env, isTTY: process.stdin.isTTY === true,
+    pathSetup: realPathSetup(),
   });
 }

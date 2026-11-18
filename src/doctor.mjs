@@ -7,6 +7,7 @@ import { listSystems } from './systems.mjs';
 import { hasSecret, secretSelfTest, secretBackend } from './secrets.mjs';
 import { isAuthBlocked } from './authguard.mjs';
 import { resolveVsp, checkUpdate, keptVspVersion } from './vsp-manager.mjs';
+import { shimDir, pathHasDir, pathValueOf, terminalCommandPath } from './shim.mjs';
 
 /**
  * Working folder for the shell commands: the Windows system folder (cmd looks in the current folder first, and
@@ -126,6 +127,14 @@ export async function doctorReport(deps = {}) {
   await check('풀린 도구', () => {
     const list = getSetting('unblockedTools');
     if (Array.isArray(list) && list.length) add('주의', `풀려 있는 쓰기 도구: ${list.join(', ')} (rapia tools list)`);
+  });
+
+  await check('PATH 등록', () => {
+    // A hint, never a failure: the full path always works.
+    const platform = deps.platform ?? process.platform;
+    const current = deps.processPath ?? pathValueOf(process.env);
+    if (pathHasDir(current, shimDir(), platform)) add('OK', `PATH 등록: 됨 (${shimDir()})`);
+    else add('주의', `PATH 등록: 안 됨. rapia만 입력해 쓰려면 터미널에서 "${terminalCommandPath(platform)}" setup path`);
   });
 
   await check('openwiki', async () => {

@@ -19,6 +19,7 @@ import {
   ctsTargetLine, isTaskOwnerRefusal, onSeparateLines, ownersOf, targetsOf,
 } from './cts-create.mjs';
 import { OWN_TOOLS, OWN_NAMES, LOG_LIMIT_MAX } from './own-tools.mjs';
+import { ensureShim, shimDir, terminalCommandPath, pathHasDir, pathValueOf } from './shim.mjs';
 import { vspFunctions, createVspTool, VSP_CHECK_MS } from './vsp-tool.mjs';
 import {
   MSG, refusalFor, applyTransportRule, validateCallParams, unblockedFrom, visibleChildTools,
@@ -36,10 +37,6 @@ const PROTECTED_NOTE = '주소, SID, 클라이언트, 인증 방식, 쿠키 파�
 const AUTH_NOTE = '인증 방식은 대화로 정할 수 없습니다. 대화로 만든 시스템은 saml 방식으로 등록됩니다. basic이나 cookie 시스템은 터미널에서 rapia system add로 등록하세요.';
 const LOG_LIMIT_DEFAULT = 50;
 const SWITCH_WAIT_MS = 10000;
-
-function terminalCommand() {
-  return path.join(ROOT, 'bin', process.platform === 'win32' ? 'rapia.cmd' : 'rapia');
-}
 
 /**
  * @param {{
@@ -198,7 +195,10 @@ export function createRelay(deps) {
     const secondaryLine = sec.statusLine();
     if (secondaryLine) lines.push(secondaryLine);
     lines.push(`vsp 버전: ${vspVersion}`);
-    lines.push(`터미널 명령: ${terminalCommand()}`);
+    const command = terminalCommandPath();
+    lines.push(`터미널 명령: ${command}`);
+    // Judged from this relay process's own PATH.
+    lines.push(pathHasDir(pathValueOf(env), shimDir()) ? 'PATH 등록: 됨' : `PATH 등록: 안 됨 (터미널에서 "${command}" setup path)`);
     return toolResult(lines.join('\n'));
   }
 
@@ -459,6 +459,11 @@ export function createRelay(deps) {
     let v = null;
     try { v = vspTool.knownVersion(); } catch { /* omitted */ }
     log.event('session_start', { rapiaVersion: RAPIA_VERSION, ...(v ? { vspVersion: v } : {}) });
+    // The shim follows this plugin copy; a failure is logged and never fails the session.
+    try {
+      const shim = ensureShim();
+      if (shim.error) log.event('shim_error', { reason: redact(shim.error).slice(0, 300) });
+    } catch { /* ignore */ }
   }
 
   async function handleMessage(msg) {
