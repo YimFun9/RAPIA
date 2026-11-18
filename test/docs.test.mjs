@@ -70,10 +70,23 @@ test('cts create: README and the cts skill describe the separate short login and
   assert.equal(t.includes('`rapia_cts_create`로 CTS를 만드는 동작과'), false);
 });
 
-test('cts owner release: plugin.json and package.json carry the same version 0.2.2', () => {
+test('cts target release: plugin.json and package.json carry the same version 0.2.3', () => {
   const pkg = JSON.parse(read('package.json'));
   const plugin = JSON.parse(read('.claude-plugin/plugin.json'));
-  assert.equal(pkg.version, '0.2.2'); assert.equal(plugin.version, pkg.version);
+  assert.equal(pkg.version, '0.2.3'); assert.equal(plugin.version, pkg.version);
+});
+
+test('cts target: README and the skills say the target is found from existing requests, asked otherwise, local only on request', () => {
+  const t = docs['README.md'];
+  const cts = read('skills/cts/SKILL.md');
+  const systems = read('skills/systems/SKILL.md');
+  for (const [name, text] of [['README.md', t], ['skills/cts', cts]]) {
+    for (const s of ['CTS 대상', '기존 CTS에서', '기억합니다', '사용자에게 CTS 대상을 묻습니다', '사용자가 로컬 요청을 원할 때만']) assert.ok(text.includes(s), `${name}: ${s}`);
+  }
+  for (const [name, text] of [['README.md', t], ['skills/systems', systems]]) {
+    for (const s of ['`transportTarget`', '`sapUser`', 'CTS 대상']) assert.ok(text.includes(s), `${name}: ${s}`);
+  }
+  assert.ok(t.includes('CTS 대상 (예: /XXX_ATO/, 모르면 비워 둠)'));
 });
 
 test('cts owner: README and the skills describe the package lookup and sapUser', () => {

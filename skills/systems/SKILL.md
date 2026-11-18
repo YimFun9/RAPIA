@@ -19,6 +19,7 @@ description: 시스템 등록, 비번 설정, 주소 변경, 읽기 전용 켜�
 - 새 시스템은 `https://`로 시작하는 `url`, 3자리 `client`, `env`(dev, qa, prd 중 하나)가 필요하고, 영숫자 3자 `sid`는 선택입니다. 인증 방식은 대화로 정할 수 없어 항상 saml, 즉 기본 인증 방식으로 등록됩니다. basic이나 cookie 시스템은 아래처럼 터미널에서 등록합니다.
 - 새 시스템의 비번은 등록 뒤 터미널에서 설정합니다.
 - `sapUser`는 SAP 사용자 ID입니다. RAPIA가 만드는 CTS의 작업(task) 소유자로만 쓰고 로그인에는 쓰지 않습니다. SAML 로그인 아이디(이메일 주소)와 다른 값입니다(영문, 숫자, 밑줄 12자 이내). 보통은 RAPIA가 사용자의 기존 CTS에서 스스로 찾아 저장하므로 묻지 않습니다. `rapia_cts_create`가 "CTS 소유자로 쓸 SAP 사용자 ID를 알 수 없습니다"라고 답할 때만 사용자에게 SAP 사용자 ID(예: ADT의 Transport Organizer에 보이는 소유자)를 물어 `rapia_system_save`의 `sapUser`로 저장합니다. 지어내지 않습니다.
+- `transportTarget`은 CTS 대상(RAPIA가 만드는 CTS가 놓이는 이관 대상, 예: `/XXX_ATO/`, 30자 이내)입니다. `sapUser`처럼 보통은 RAPIA가 사용자의 기존 CTS에서 스스로 찾아 저장하므로 묻지 않습니다. `rapia_cts_create`가 "CTS 대상을 알 수 없습니다"라고 답할 때만 사용자에게 CTS 대상(ADT의 Transport Organizer에서 요청이 놓이는 폴더 이름)을 물어 `rapia_system_save`의 `transportTarget`으로 저장합니다. 빈 값을 넘기면 지웁니다. 지어내지 않습니다.
 
 ## 터미널에서만 하는 것
 

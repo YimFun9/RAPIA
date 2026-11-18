@@ -13,6 +13,8 @@ description: WriteSource, EditSource, CreateTable, CreatePackage, ImportFromFile
 4. 없다고 하면 새 CTS의 설명만 사용자에게 묻습니다(설명은 CTS의 이름입니다). 설명을 지어내지 않습니다. 사용자에게 패키지를 묻지 않습니다. 고치려는 오브젝트의 패키지를 `SearchObject`로 조회해 `package`로 넘깁니다(필수, 지어내지 않습니다). 그다음 `rapia_cts_create`를 부르고, 돌려받은 번호를 `transport`로 씁니다. 이 도구는 연결된, 읽기 전용이 아닌 시스템이 있어야 합니다.
    - CTS 작업(task) 소유자는 등록된 SAP 사용자 ID(`sapUser`)이며, 없으면 RAPIA가 사용자의 기존 CTS에서 찾아 저장합니다. `CTS 소유자로 쓸 SAP 사용자 ID를 알 수 없습니다` 응답이면 사용자에게 SAP 사용자 ID를 물어 `rapia_system_save`의 `sapUser`로 저장한 뒤 다시 부릅니다. 지어내지 않습니다.
    - 결과에 `SAP가 CTS 작업(task) 소유자를 받아들이지 않았습니다` 줄이 붙으면 등록된 SAP 사용자 ID가 맞는지 사용자에게 확인합니다.
+   - CTS 대상(새 CTS가 놓이는 이관 대상, 예: `/XXX_ATO/`)은 RAPIA가 사용자의 기존 CTS에서 찾아 `transportTarget`으로 기억합니다. `CTS 대상을 알 수 없습니다` 응답이면 사용자에게 CTS 대상을 묻습니다(ADT의 Transport Organizer에서 요청이 놓이는 폴더 이름). 답을 `rapia_system_save`의 `transportTarget`으로 저장한 뒤 다시 부릅니다. 지어내지 않습니다. 사용자가 대상을 직접 말했으면 `target`으로 넘깁니다. 대상 없는 로컬 요청(이관할 수 없음)은 사용자가 로컬 요청을 원할 때만 `local: true`로 만듭니다.
+   - 결과의 `대상: <값>` 줄이 새 CTS의 대상입니다. 사용자에게 번호와 함께 알립니다.
    - RAPIA는 이 생성 한 번만을 위해 따로 짧게 로그인한 vsp(약 2초)로 CTS를 만들고 바로 끝냅니다. 평소 연결에는 CTS를 바꾸거나 릴리즈하는 기능이 없습니다. 이 방식으로 CTS가 실제로 만들어지는지는 시스템마다 아직 확인해야 합니다.
    - 결과에 `CTS 생성이 이 vsp 버전에서 지원되지 않습니다` 안내가 붙거나 생성이 실패하면, 다른 방법을 찾지 말고 사용자에게 ADT에서 직접 만든 뒤 번호를 알려 달라고 요청합니다.
    - 시간 초과로 끝나면 CTS가 만들어졌을 수 있으니 다시 만들지 말고 사용자에게 ADT에서 확인해 달라고 합니다.
