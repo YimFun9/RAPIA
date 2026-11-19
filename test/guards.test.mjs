@@ -9,8 +9,18 @@ const schema = (name, transport) => ({ name, inputSchema: { type: 'object', prop
 const TOOLS = [schema('EditSource', true), schema('GetTransport', true), schema('GetSource'), schema('WriteSource', true)];
 const NO_CTS = 'CTS 번호가 없습니다. 임의로 고르지 말고 사용자에게 "사용할 CTS가 있습니까?"라고 물으세요. 있으면 번호를 받아 transport 인자로 넘기고, 없으면 새 CTS의 설명을 받아 rapia_cts_create로 만든 뒤 그 번호를 넘기세요. 로컬($TMP) 오브젝트라면 transport에 "$TMP"를 넘기세요.';
 
-test('BLOCKED_TOOLS lists the write tools without a transport parameter', () => {
-  assert.deepEqual(BLOCKED_TOOLS, ['SetTextElements', 'CloneObject', 'MoveObject', 'DeployZip', 'InstallZADTVSP', 'InstallAbapGit', 'InstallDummyTest']);
+test('BLOCKED_TOOLS lists the default-blocked tools: write tools without a transport parameter, and CreatePackage', () => {
+  assert.deepEqual(BLOCKED_TOOLS, ['SetTextElements', 'CloneObject', 'MoveObject', 'DeployZip', 'InstallZADTVSP', 'InstallAbapGit', 'InstallDummyTest', 'CreatePackage']);
+});
+
+test('CreatePackage is default-blocked with its own text in any case and can be unblocked', () => {
+  const text = '패키지 생성은 RAPIA에서 지원하지 않습니다. vsp가 전송 계층을 보내지 못해 SAP가 거절합니다. 사용자에게 ADT에서 직접 만들어 달라고 요청하세요. 다른 방법으로 만들지 마세요.';
+  for (const n of ['CreatePackage', 'createpackage', 'CREATEPACKAGE']) {
+    assert.deepEqual(refusalFor(n, []), { text, blocked: 'unsupported' }, n);
+    assert.equal(refusalFor(n, ['createPackage']), null, n);
+  }
+  assert.deepEqual(visibleChildTools([schema('CreatePackage'), schema('GetSource')], []).map((t) => t.name), ['GetSource']);
+  assert.deepEqual(visibleChildTools([schema('CreatePackage')], ['createpackage']).map((t) => t.name), ['CreatePackage']);
 });
 
 test('H: InstallAbapGit, InstallDummyTest and InstallZADTVSP are default-blocked in any case and can be unblocked', () => {

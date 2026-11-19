@@ -49,16 +49,27 @@ export function isTransportChangeTool(name) {
   return n.includes('transport') && !TRANSPORT_READ_TOOLS.some((x) => x.toLowerCase() === n);
 }
 
-/** Write tools that take no transport, so the CTS rule cannot protect them. Blocked until verified (any case). */
+/**
+ * Tools blocked by default (any case), liftable with the unblockedTools setting. Most are write tools that take no
+ * transport, so the CTS rule cannot protect them. CreatePackage is here for another reason (UNSUPPORTED_TOOLS).
+ */
 export const BLOCKED_TOOLS = Object.freeze([
   'SetTextElements', 'CloneObject', 'MoveObject', 'DeployZip', 'InstallZADTVSP', 'InstallAbapGit', 'InstallDummyTest',
+  'CreatePackage',
 ]);
+
+/**
+ * Default-blocked tools that are blocked because they do not work, not because of the CTS rule.
+ * CreatePackage: vsp always sends an empty transport layer, so SAP refuses a transportable package.
+ */
+const UNSUPPORTED_TOOLS = Object.freeze(['CreatePackage']);
 
 export const MSG = Object.freeze({
   sapRefused: '범용 SAP 도구는 RAPIA에서 사용할 수 없습니다. 개별 도구를 사용하세요.',
   unknownRapia: (name) => `알 수 없는 RAPIA 도구입니다: ${name}`,
   deleteRefused: '오브젝트 삭제는 RAPIA에서 막혀 있습니다. 삭제가 필요하면 사용자가 ADT에서 직접 해야 합니다. 다른 방법으로 삭제를 시도하지 마세요.',
   blockedTool: (name) => `${name}는 CTS를 지정할 수 없는 쓰기 도구라 RAPIA에서 막아 두었습니다. 필요하면 사용자에게 알리세요.`,
+  packageUnsupported: '패키지 생성은 RAPIA에서 지원하지 않습니다. vsp가 전송 계층을 보내지 못해 SAP가 거절합니다. 사용자에게 ADT에서 직접 만들어 달라고 요청하세요. 다른 방법으로 만들지 마세요.',
   noTransport: 'CTS 번호가 없습니다. 임의로 고르지 말고 사용자에게 "사용할 CTS가 있습니까?"라고 물으세요. 있으면 번호를 받아 transport 인자로 넘기고, 없으면 새 CTS의 설명을 받아 rapia_cts_create로 만든 뒤 그 번호를 넘기세요. 로컬($TMP) 오브젝트라면 transport에 "$TMP"를 넘기세요.',
   timeout: (tool, sec) => `${tool}가 ${sec}초 안에 끝나지 않았습니다. 대상 범위를 줄여 다시 시도하세요.`,
   childGone: 'vsp가 종료됐습니다. 다시 연결하세요.',
@@ -156,7 +167,10 @@ export function refusalFor(name, unblocked = []) {
   if (lower(name).startsWith('rapia_')) return { text: MSG.unknownRapia(name), blocked: 'unknown_rapia' };
   const always = alwaysRefused(name);
   if (always) return always;
-  if (isBlockedTool(name, unblocked)) return { text: MSG.blockedTool(name), blocked: 'no_transport_param' };
+  if (isBlockedTool(name, unblocked)) {
+    if (UNSUPPORTED_TOOLS.some((u) => lower(u) === lower(name))) return { text: MSG.packageUnsupported, blocked: 'unsupported' };
+    return { text: MSG.blockedTool(name), blocked: 'no_transport_param' };
+  }
   return null;
 }
 

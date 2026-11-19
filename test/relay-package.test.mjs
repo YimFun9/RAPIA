@@ -1,9 +1,11 @@
 // CreatePackage on the main connection: the software component the system remembers is filled in for transportable
 // packages; without one the call is refused instead of letting SAP answer with its error.
+// CreatePackage is blocked by default (vsp sends no transport layer); these tests run with the block lifted.
 import test, { afterEach, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { setSetting } from '../src/store.mjs';
 import { harness, cleanupHarnesses, tempDir, text } from '../test-support/harness.mjs';
 
 let callsFile;
@@ -20,6 +22,9 @@ const TR = 'TSTK900001'; // a made-up transport request
 const env = (extra = {}) => ({
   FAKE_VSP_TOOLS: 'SearchObject,GetSource,CreatePackage', FAKE_VSP_TRANSPORT_TOOLS: 'CreatePackage', FAKE_VSP_CALLS: callsFile, ...extra,
 });
+const UNSUPPORTED = '패키지 생성은 RAPIA에서 지원하지 않습니다. vsp가 전송 계층을 보내지 못해 SAP가 거절합니다. 사용자에게 ADT에서 직접 만들어 달라고 요청하세요. 다른 방법으로 만들지 마세요.';
+/** A harness with the default CreatePackage block lifted, like rapia tools unblock CreatePackage. */
+const open = async (extra) => { const h = await harness(env(extra)); setSetting('unblockedTools', ['CreatePackage']); return h; };
 const lines = (f) => (fs.existsSync(f) ? fs.readFileSync(f, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
 const pkgCalls = () => lines(callsFile).filter((c) => typeof c.name === 'string' && c.name.toLowerCase() === 'createpackage');
 const connect = (h, system) => h.call('tools/call', { name: 'rapia_connect', arguments: { system } });
@@ -29,8 +34,26 @@ const savedEvents = (h) => h.events().filter((e) => e.type === 'software_compone
 const pkgEvents = (h) => h.events().filter((e) => e.type === 'tool_call' && String(e.tool).toLowerCase() === 'createpackage');
 const lastText = (r) => r.result.content.at(-1).text;
 
+test('CreatePackage is blocked by default: hidden, refused without forwarding, for local packages too, until unblocked', async () => {
+  const h = await harness(env()); await h.init(); h.addSystem({ name: 's', softwareComponent: SC }, 'pw');
+  await connect(h, 's');
+  const names = () => h.call('tools/list', {}).then((r) => r.result.tools.map((t) => t.name));
+  assert.equal((await names()).includes('CreatePackage'), false);
+  for (const [name, args] of [['CreatePackage', pkgArgs()], ['createpackage', pkgArgs()], ['CreatePackage', { name: '$ZLOCAL', description: 'local', transport: '$TMP' }]]) {
+    const r = await createPackage(h, args, name);
+    assert.equal(r.result.isError, true); assert.equal(text(r), UNSUPPORTED);
+  }
+  assert.deepEqual(pkgCalls(), []);
+  const ev = pkgEvents(h);
+  assert.equal(ev.length, 3); assert.ok(ev.every((e) => e.ok === false && e.blocked === 'unsupported'));
+  setSetting('unblockedTools', ['createpackage']);
+  assert.ok((await names()).includes('CreatePackage'));
+  const ok = await createPackage(h, pkgArgs());
+  assert.equal(ok.result.isError, undefined, text(ok)); assert.equal(lastText(ok), FILLED);
+});
+
 test('software component: a call that gives one is forwarded unchanged and the value is learned on success, once', async () => {
-  const h = await harness(env()); await h.init(); h.addSystem({ name: 's' }, 'pw');
+  const h = await open(); await h.init(); h.addSystem({ name: 's' }, 'pw');
   await connect(h, 's');
   const r = await createPackage(h, pkgArgs({ software_component: 'zcustom_development' }));
   assert.equal(r.result.isError, undefined, text(r));
@@ -46,7 +69,7 @@ test('software component: a call that gives one is forwarded unchanged and the v
 });
 
 test('software component: nothing is learned when the creation fails', async () => {
-  const h = await harness(env({ FAKE_VSP_PACKAGE_MODE: 'error' })); await h.init(); h.addSystem({ name: 's' }, 'pw');
+  const h = await open({ FAKE_VSP_PACKAGE_MODE: 'error' }); await h.init(); h.addSystem({ name: 's' }, 'pw');
   await connect(h, 's');
   const r = await createPackage(h, pkgArgs({ software_component: SC }));
   assert.equal(r.result.isError, true);
@@ -55,7 +78,7 @@ test('software component: nothing is learned when the creation fails', async () 
 });
 
 test('software component: the remembered value is filled in and the answer says so', async () => {
-  const h = await harness(env()); await h.init(); h.addSystem({ name: 's', softwareComponent: SC }, 'pw');
+  const h = await open(); await h.init(); h.addSystem({ name: 's', softwareComponent: SC }, 'pw');
   await connect(h, 's');
   for (const given of [undefined, '', '   ']) {
     const args = given === undefined ? pkgArgs() : pkgArgs({ software_component: given });
@@ -70,7 +93,7 @@ test('software component: the remembered value is filled in and the answer says 
 });
 
 test('software component: a value saved after the connect is used at once', async () => {
-  const h = await harness(env()); await h.init(); h.addSystem({ name: 's' }, 'pw');
+  const h = await open(); await h.init(); h.addSystem({ name: 's' }, 'pw');
   await connect(h, 's');
   await h.call('tools/call', { name: 'rapia_system_save', arguments: { name: 's', softwareComponent: SC } });
   const r = await createPackage(h, pkgArgs());
@@ -79,7 +102,7 @@ test('software component: a value saved after the connect is used at once', asyn
 });
 
 test('software component: unknown value refuses without forwarding and logs one blocked tool_call', async () => {
-  const h = await harness(env()); await h.init(); h.addSystem({ name: 's' }, 'pw');
+  const h = await open(); await h.init(); h.addSystem({ name: 's' }, 'pw');
   await connect(h, 's');
   const r = await createPackage(h, pkgArgs());
   assert.equal(r.result.isError, true); assert.equal(text(r), UNKNOWN);
@@ -92,7 +115,7 @@ test('software component: unknown value refuses without forwarding and logs one 
 
 test('software component: local $ packages are forwarded exactly as before, never filled nor refused', async () => {
   for (const record of [{}, { softwareComponent: SC }]) {
-    const h = await harness(env()); await h.init(); h.addSystem({ name: 's', ...record }, 'pw');
+    const h = await open(); await h.init(); h.addSystem({ name: 's', ...record }, 'pw');
     await connect(h, 's');
     const r = await createPackage(h, { name: '$ZLOCAL', description: 'local', transport: '$TMP' });
     assert.equal(r.result.isError, undefined, text(r));
@@ -105,7 +128,7 @@ test('software component: local $ packages are forwarded exactly as before, neve
 });
 
 test('software component: the tool name is compared ignoring case', async () => {
-  const h = await harness(env()); await h.init(); h.addSystem({ name: 's' }, 'pw');
+  const h = await open(); await h.init(); h.addSystem({ name: 's' }, 'pw');
   await connect(h, 's');
   const refused = await createPackage(h, pkgArgs(), 'createpackage');
   assert.equal(text(refused), UNKNOWN); assert.deepEqual(pkgCalls(), []);
@@ -116,7 +139,7 @@ test('software component: the tool name is compared ignoring case', async () => 
 });
 
 test('software component: the earlier rules come first (CTS rule, read-only, secondary connection)', async () => {
-  const h = await harness(env()); await h.init();
+  const h = await open(); await h.init();
   h.addSystem({ name: 's' }, 'pw'); h.addSystem({ name: 'p', env: 'prd', softwareComponent: SC }, 'pw');
   await connect(h, 's');
   // No transport: the CTS refusal, not the software component one.
@@ -135,7 +158,7 @@ test('software component: the earlier rules come first (CTS rule, read-only, sec
 });
 
 test('software component: rapia_system_save sets and clears it and refuses a bad one; rapia_status shows it when set', async () => {
-  const h = await harness(env()); await h.init(); h.addSystem({ name: 's' }, 'pw');
+  const h = await open(); await h.init(); h.addSystem({ name: 's' }, 'pw');
   await connect(h, 's');
   const status = async () => text(await h.call('tools/call', { name: 'rapia_status', arguments: {} }));
   assert.equal((await status()).includes('소프트웨어 컴포넌트'), false);
