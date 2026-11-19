@@ -37,31 +37,22 @@ export function markBusy(io) {
 }
 
 /**
- * Read and drop whatever a terminal has already buffered: the keys sit in the OS console buffer (or in the stream
- * while paused) until something reads them. Raw mode is switched on for the short window so even a half-typed line
- * without Enter is taken, then switched back.
+ * Start reading and drop what arrives for a short window, WITHOUT stopping the read afterwards: the caller attaches
+ * its own listener right away and keeps using the same running read. Stopping a console read that is in progress
+ * (pause, or a raw/cooked switch) hangs the next read on Windows, so nothing is stopped or switched back here.
+ * raw: the hidden prompt follows, so raw mode is switched on first and stays on for it.
  */
-function drainTty(input, ms = DRAIN_MS) {
+function drainTty(input, raw, ms = DRAIN_MS) {
   return new Promise((resolve) => {
-    let raw = false;
     const onData = () => { /* dropped */ };
-    const onEnd = () => finish();
-    let timer = null;
-    function finish() {
-      if (timer) clearTimeout(timer);
-      input.removeListener('data', onData);
-      input.removeListener('end', onEnd);
-      if (raw) { try { input.setRawMode(false); } catch { /* ignore */ } }
-      if (typeof input.pause === 'function') input.pause();
-      resolve();
-    }
-    try {
-      if (typeof input.setRawMode === 'function' && !input.isRaw) { input.setRawMode(true); raw = true; }
-    } catch { /* keep the mode */ }
+    if (raw) { try { if (typeof input.setRawMode === 'function') input.setRawMode(true); } catch { /* keep the mode */ } }
     input.on('data', onData);
-    input.on('end', onEnd);
     if (typeof input.resume === 'function') input.resume();
-    timer = setTimeout(finish, ms);
+    const timer = setTimeout(() => {
+      input.removeListener('data', onData);
+      resolve();
+    }, ms);
+    if (typeof timer.unref === 'function') timer.unref();
   });
 }
 
@@ -69,7 +60,7 @@ function drainTty(input, ms = DRAIN_MS) {
  * Before a question: on a terminal input, discard pending input when the command did not read input for more than
  * BUSY_MS (or a slow step marked it busy). io.discardPending replaces the terminal drain (tests); io.now the clock.
  */
-async function beforePrompt(io) {
+async function beforePrompt(io, raw = false) {
   const input = io.input;
   if (input.isTTY !== true) return;
   const r = readerFor(input);
@@ -78,7 +69,7 @@ async function beforePrompt(io) {
   if (!busy) return;
   r.buf = '';
   if (typeof io.discardPending === 'function') await io.discardPending();
-  else await drainTty(input);
+  else await drainTty(input, raw);
   r.buf = '';
 }
 
@@ -141,7 +132,7 @@ export async function ask(question, io) {
 export async function askHidden(question, io) {
   const input = io.input;
   if (!input.isTTY) return ask(question, io);
-  await beforePrompt(io);
+  await beforePrompt(io, true);
   io.output.write(question);
   return new Promise((resolve, reject) => {
     let value = '';
