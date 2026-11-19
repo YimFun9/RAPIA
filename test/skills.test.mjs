@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { USAGE } from '../src/cli.mjs';
 
-const names = ['connect', 'systems', 'doctor', 'cts'];
+const names = ['connect', 'systems', 'doctor', 'cts', 'list'];
 const read = (n) => fs.readFileSync(new URL(`../skills/${n}/SKILL.md`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 const has = (n, ...parts) => { for (const p of parts) assert.ok(read(n).includes(p), `${n}: ${p}`); };
 const desc = (n) => read(n).match(/\ndescription: (.+)/)[1];
@@ -155,4 +155,11 @@ test('0.3.1: the skills write full-path commands in the PowerShell form and expl
     assert.equal(/(?<!& )"<전체 경로>"/.test(t), false, name);
   }
   has('systems', '$env:Path += ";<폴더>"', '에디터를 완전히 종료했다가 다시 켜야', '이 프로그램을 다시 시작하면 적용');
+});
+
+test('list skill only shows the list; connect takes a number or name written in the request and otherwise asks', () => {
+  has('list', '`rapia_systems`를 부릅니다', '그대로 보여줍니다', '/rapia:connect <번호>', '`rapia_connect`를 부르지 않습니다', '묻거나 권하지 않습니다');
+  assert.ok(desc('list').includes('목록') && !desc('list').includes(': '));
+  has('connect', '`/rapia:connect 2`', '`/rapia:list`', '목록을 보여주거나 묻지 않고 바로 3번으로', '사용자의 답을 기다립니다',
+    '대상을 짐작하지 않습니다', '등록된 시스템이 하나뿐이어도 묻습니다', '사용자가 적은 그대로 넘깁니다');
 });

@@ -1,6 +1,6 @@
 {
   "name": "rapia",
-  "version": "0.3.5",
+  "version": "0.3.6",
   "description": "SAP RAP 바이브코딩을 위한 Claude Code 플러그인",
   "license": "MIT"
 }
