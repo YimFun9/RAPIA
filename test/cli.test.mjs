@@ -785,3 +785,24 @@ test('software component: system add asks for it after the CTS target, stores it
   assert.equal(await runCli(['system', 'add'], ck), 0);
   assert.equal(findSystem('scc').softwareComponent, 'HOME');
 });
+
+test('system add checks an answer when it is typed and asks the same field again', async () => {
+  // env, address, client and system id are each answered wrongly once.
+  const io = ttyIo(['q1', '', 'test', 'qa', 'http://q.example.invalid', 'https://q.example.invalid', 'ABC', '100', 'ABCD', 'abc', '', 'cookie', '']);
+  assert.equal(await runCli(['system', 'add'], io), 0);
+  const s = findSystem('q1');
+  assert.equal(s.env, 'qa'); assert.equal(s.url, 'https://q.example.invalid'); assert.equal(s.client, '100'); assert.equal(s.sid.toLowerCase(), 'abc');
+  const t = io.text();
+  for (const m of ['환경은 dev, qa, prd 중 하나여야 합니다.', '주소는 https:// 로 시작해야 합니다.', '클라이언트는 숫자 3자리여야 합니다.', 'SID는 비우거나 영숫자 3자여야 합니다.']) {
+    assert.equal(t.split(m).length - 1, 1, m);
+  }
+  assert.equal(t.split('클라이언트 (숫자 3자리, 예: 100): ').length - 1, 2);
+});
+
+test('system add gives up on a field after three wrong answers and stores nothing', async () => {
+  const io = ttyIo(['q2', '', '', 'https://q.example.invalid', 'ABC', 'DEF', 'GHI', '', '', 'cookie', '']);
+  assert.equal(await runCli(['system', 'add'], io), 1);
+  assert.equal(findSystem('q2'), null);
+  assert.equal(io.text().split('클라이언트 (숫자 3자리, 예: 100): ').length - 1, 3);
+  assert.ok(io.text().includes('아무것도 저장하지 않았습니다.'));
+});

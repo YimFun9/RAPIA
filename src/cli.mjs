@@ -160,6 +160,12 @@ function systemList(ctx) {
 
 const KEEP_OR_CLEAR = '(비우면 유지, - 입력 시 지움)';
 
+// A record that passes validateSystem: one field at a time is put into it to check an answer right when it is typed.
+const VALID_SAMPLE = Object.freeze({ name: 'x', url: 'https://x', client: '000', env: 'dev', auth: 'cookie', cookieFile: 'x', readOnly: true });
+const fieldProblems = (key, value) => validateSystem({ ...VALID_SAMPLE, [key]: value });
+// A wrong answer is asked again this many times at most; after that the final check refuses the whole record.
+const FIELD_TRIES = 3;
+
 async function systemAdd(ctx) {
   const io = ctx.io;
   const field = async (label, current, fallback = '', shownAs) => {
@@ -167,6 +173,17 @@ async function systemAdd(ctx) {
     const label2 = shown ? ` [${shownAs ?? shown}]` : '';
     const answer = (await ask(`${label}${label2}: `, io)).trim();
     return answer || shown;
+  };
+  // Like field, but a value that fails the check for its key is reported and asked again at once.
+  const checked = async (key, label, current, fallback = '') => {
+    let value = '';
+    for (let i = 0; i < FIELD_TRIES; i += 1) {
+      value = await field(label, current, fallback);
+      const problems = fieldProblems(key, value);
+      if (problems.length === 0) break;
+      ctx.out(problems.join('\n'));
+    }
+    return value;
   };
   // The user sees what is registered before choosing a name.
   const registered = listSystems();
@@ -205,11 +222,11 @@ async function systemAdd(ctx) {
   };
   const e = existing ?? {};
   const customer = await field('고객사', e.customer);
-  const env = await field('환경 (dev/qa/prd)', e.env, 'dev');
-  const url = await field('주소 (https://...)', e.url);
-  const client = await field('클라이언트 (3자리)', e.client);
-  const sid = await field('시스템 ID (비워도 됨)', e.sid);
-  const language = (await field('언어', e.language, 'KO')).toUpperCase();
+  const env = await checked('env', '환경 (dev/qa/prd)', e.env, 'dev');
+  const url = await checked('url', '주소 (https://...)', e.url);
+  const client = await checked('client', '클라이언트 (숫자 3자리, 예: 100)', e.client);
+  const sid = await checked('sid', '시스템 ID (영문과 숫자 3자, 예: ABC, 비워도 됨)', e.sid);
+  const language = (await checked('language', '언어', e.language, 'KO')).toUpperCase();
   const auth = await field('인증 방식 (saml/basic/cookie)', e.auth, 'saml');
 
   let user = existing?.user ?? '';

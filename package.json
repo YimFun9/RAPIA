@@ -1,6 +1,6 @@
 {
   "name": "rapia",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "description": "SAP RAP 바이브코딩을 위한 Claude Code 플러그인",
   "type": "module",
   "private": true,
