@@ -6,8 +6,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { dataPath } from './paths.mjs';
-import { spawn } from 'node:child_process';
-import { runPowerShellAsync, powershellPath } from './secrets.mjs';
+import { runPowerShellAsync } from './secrets.mjs';
 
 /** The terminal command of this plugin copy. */
 export const CLI_PATH = fileURLToPath(new URL('./cli.mjs', import.meta.url));
@@ -140,8 +139,8 @@ export function withDirRemoved(value, dir, platform = process.platform, env = pr
 // The user Path is read raw (not expanded) with its value kind and written back with the same kind through the
 // registry provider. Values travel as base64 of UTF-8 on stdin, so nothing user-given is put into the script text
 // and no console code page can change a character. The settings-change broadcast (a throwaway user variable set and
-// removed, which announces the change so newly opened programs see the new Path) is slow, so it runs in a separate
-// detached PowerShell that nobody waits for.
+// removed, which announces the change so newly opened programs see the new Path) is slow, so it is its own step
+// that the command waits for under a progress line.
 const PATH_KINDS = ['String', 'ExpandString'];
 
 export function buildReadUserPathScript() {
@@ -162,31 +161,23 @@ export function buildWriteUserPathScript() {
     "[Console]::Out.Write('OK')";
 }
 
-/** The broadcast step alone: set and remove a throwaway user variable. Failures are ignored. */
+/** The broadcast step alone: set and remove a throwaway user variable, then print OK. */
 export function buildBroadcastScript() {
-  return "try{[Environment]::SetEnvironmentVariable('RAPIA_PATH_REFRESH','1','User');" +
-    "[Environment]::SetEnvironmentVariable('RAPIA_PATH_REFRESH',$null,'User')}catch{}";
+  return "$ErrorActionPreference='Stop';" +
+    "[Environment]::SetEnvironmentVariable('RAPIA_PATH_REFRESH','1','User');" +
+    "[Environment]::SetEnvironmentVariable('RAPIA_PATH_REFRESH',$null,'User');" +
+    "[Console]::Out.Write('OK')";
 }
 
 /**
- * Start the broadcast in a detached, hidden PowerShell with a neutral working folder, and do not wait for it.
- * spawnFn is injectable (tests). Never throws.
- * @returns {boolean} true when the process was started
+ * Run the broadcast and wait until it ended (it can take some twenty seconds). A detached broadcast nobody waited
+ * for did not reach the running programs on a real system, so an editor started later still had the old Path.
+ * run is injectable (tests). Rejects when the broadcast did not end with OK.
  */
-export function startPathBroadcast(spawnFn = spawn, env = process.env) {
-  try {
-    const child = spawnFn(powershellPath(env), ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', buildBroadcastScript()], {
-      cwd: path.win32.join(env.SystemRoot || 'C:\\Windows', 'System32'),
-      detached: true,
-      windowsHide: true,
-      stdio: 'ignore',
-    });
-    if (child && typeof child.on === 'function') child.on('error', () => { /* ignored */ });
-    if (child && typeof child.unref === 'function') child.unref();
-    return true;
-  } catch {
-    return false;
-  }
+export async function runPathBroadcast(run = runPowerShellAsync) {
+  const out = await run(buildBroadcastScript(), '', '변경을 알리지 못했습니다.');
+  if (out !== 'OK') throw new Error('변경을 알리지 못했습니다.');
+  return {};
 }
 
 /** The parsed output of the read script: { value, kind }. Throws unless it is a string value of a known kind. */
@@ -238,7 +229,7 @@ export function pasteCommand(file, args, platform = process.platform) {
 /**
  * The real PATH access, used only by the direct-run entry of the terminal command (and the relay entry for the
  * read). Tests inject their own. readUserPath resolves { value, kind }; writeUserPath(value, kind) resolves after the
- * registry write; startBroadcast() starts the detached settings broadcast. All null where RAPIA does not change the
+ * registry write; broadcast() resolves after the settings broadcast ended. All null where RAPIA does not change the
  * PATH itself (not Windows). env expands %NAME% entries when looking for the folder.
  */
 export function realPathSetup() {
@@ -249,6 +240,6 @@ export function realPathSetup() {
     env: process.env,
     readUserPath: win ? readUserPathWindows : null,
     writeUserPath: win ? writeUserPathWindows : null,
-    startBroadcast: win ? () => startPathBroadcast() : null,
+    broadcast: win ? () => runPathBroadcast() : null,
   };
 }

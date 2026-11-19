@@ -1073,11 +1073,17 @@ async function registerPathSteps(ctx, remove) {
     return { changed: next.changed };
   });
   if (step.error) { ctx.out(step.error); return false; }
+  let announced = !step.changed;
   if (step.changed) {
-    // The settings-change broadcast runs detached; nobody waits for it and its failure changes nothing.
-    let started = false;
-    try { if (typeof ps.startBroadcast === 'function') { ps.startBroadcast(); started = true; } } catch { /* ignored */ }
-    ctx.log('path_changed', { added: !remove, removed: remove, broadcast: started });
+    // The settings-change broadcast: waited for, because running programs (the shell that starts editors) only
+    // hand the new Path on after it arrived. Its failure does not undo the registration.
+    if (typeof ps.broadcast === 'function') {
+      try {
+        await withProgress(ctx.io, '실행 중인 프로그램에 알리는 중 (20초쯤 걸릴 수 있습니다)', async () => ps.broadcast());
+        announced = true;
+      } catch { /* told below */ }
+    }
+    ctx.log('path_changed', { added: !remove, removed: remove, broadcast: announced });
   }
   if (remove) {
     ctx.out(step.changed ? '뺐습니다. 이미 열려 있는 터미널에는 남아 있습니다.' : '사용자 PATH에 이 폴더가 없습니다.');
@@ -1086,6 +1092,7 @@ async function registerPathSteps(ctx, remove) {
     ctx.out(`- 지금 이 터미널에서 바로 쓰려면: $env:Path += ";${dir}"   (cmd에서는: set "PATH=%PATH%;${dir}")`);
     ctx.out('- 그 밖에는 터미널 프로그램을 새로 열면 됩니다. 에디터(Cursor, VS Code) 안의 터미널은 에디터를 완전히 종료했다가 다시 켜야 적용됩니다.');
   }
+  if (!announced) ctx.out('- 실행 중인 프로그램에 변경을 알리지 못했습니다. 새로 연 터미널이나 다시 켠 에디터에도 적용되지 않으면 Windows에서 로그아웃했다가 다시 로그인하세요.');
   return true;
 }
 
@@ -1129,7 +1136,7 @@ async function offerPath(ctx) {
 /**
  * Run one command. Never throws and never exits the process; returns the exit code.
  * io: { input, output, env?, isTTY?, pathSetup?, timers?, now?, discardPending? } where pathSetup = { platform,
- * processPath, env, readUserPath, writeUserPath, startBroadcast } is the user's PATH access (the real one only from
+ * processPath, env, readUserPath, writeUserPath, broadcast } is the user's PATH access (the real one only from
  * the direct-run entry; without it nothing touches the PATH). timers drive the progress indicator, now and
  * discardPending the discarding of keys typed while the command was busy (src/progress.mjs, src/prompt.mjs).
  */

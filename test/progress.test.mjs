@@ -89,7 +89,7 @@ test('H: setup path shows its label while the registry step is slow', async () =
     platform: 'win32', processPath: 'C:\\Windows', env: {},
     readUserPath: () => ({ value: 'C:\\Tools', kind: 'String' }),
     writeUserPath: async () => { io.timers.tick(); return {}; },
-    startBroadcast: () => {},
+    broadcast: () => {},
   };
   assert.equal(await runCli(['setup', 'path'], io), 0);
   assert.ok(io.text().includes('PATH에 등록하는 중\n'), io.text());

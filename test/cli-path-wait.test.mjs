@@ -13,7 +13,7 @@ import { upsertSystem } from '../src/systems.mjs';
 import { doctorReport } from '../src/doctor.mjs';
 import { ask } from '../src/prompt.mjs';
 import {
-  shimDir, shimCommand, ensureShim, buildWriteUserPathScript, buildBroadcastScript, startPathBroadcast, realPathSetup,
+  shimDir, shimCommand, ensureShim, buildWriteUserPathScript, buildBroadcastScript, runPathBroadcast, realPathSetup,
   pasteCommand,
 } from '../src/shim.mjs';
 import { ttyIo, scriptedTty } from '../test-support/cli-io.mjs';
@@ -36,7 +36,7 @@ function pathSetup({ user = 'C:\\Tools', processPath = 'C:\\Windows', platform =
     platform, processPath, env: {}, user, writes: [], broadcasts: 0, reads: 0,
     readUserPath: () => { ps.reads++; if (onRead) onRead(); if (ps.user === null) throw new Error('cannot read'); return { value: ps.user, kind: 'ExpandString' }; },
     writeUserPath: (v) => { if (onWrite) onWrite(); ps.writes.push(v); ps.user = v; return {}; },
-    startBroadcast: () => { ps.broadcasts++; },
+    broadcast: () => { ps.broadcasts++; },
   };
   return ps;
 }
@@ -71,32 +71,36 @@ test('0.3.1 B: the synchronous write script no longer broadcasts; the broadcast 
   assert.ok(b.includes("SetEnvironmentVariable('RAPIA_PATH_REFRESH','1','User')"));
   assert.ok(b.includes("SetEnvironmentVariable('RAPIA_PATH_REFRESH',$null,'User')"));
   assert.equal(/setx|Machine|HKLM|SetEnvironmentVariable\('Path'/i.test(b), false);
+  assert.ok(b.startsWith("$ErrorActionPreference='Stop';") && b.endsWith("[Console]::Out.Write('OK')"));
+  assert.equal(/try\{|catch/.test(b), false); // a failure must be seen, not swallowed
 });
 
-test('0.3.1 B: startPathBroadcast starts a detached hidden PowerShell in a neutral folder, does not wait, ignores failures', () => {
+test('0.3.5: runPathBroadcast runs the broadcast script and waits for it; anything but OK is a failure', async () => {
   const calls = [];
-  let unrefd = false;
-  const child = new EventEmitter();
-  child.unref = () => { unrefd = true; };
-  const spawnFn = (exe, args, opts) => { calls.push({ exe, args, opts }); return child; };
-  assert.equal(startPathBroadcast(spawnFn, { SystemRoot: 'C:\\Win' }), true);
-  assert.equal(calls.length, 1);
-  const { exe, args, opts } = calls[0];
-  assert.equal(exe, 'C:\\Win\\System32\\WindowsPowerShell\\v1.0\\powershell.exe');
-  assert.ok(args.includes('-NoProfile') && args.includes('-NonInteractive'));
-  assert.deepEqual(args.slice(args.indexOf('-WindowStyle'), args.indexOf('-WindowStyle') + 2), ['-WindowStyle', 'Hidden']);
-  assert.equal(args[args.length - 1], buildBroadcastScript());
-  assert.equal(opts.detached, true); assert.equal(opts.windowsHide, true); assert.equal(opts.stdio, 'ignore');
-  assert.equal(opts.cwd, 'C:\\Win\\System32');
-  assert.equal(unrefd, true);
-  child.emit('error', new Error('gone')); // a failing child never throws
-  assert.equal(startPathBroadcast(() => { throw new Error('no spawn'); }, {}), false);
+  const order = [];
+  const run = async (script, input) => { calls.push({ script, input }); await new Promise((r) => setTimeout(r, 20)); order.push('ended'); return 'OK'; };
+  await runPathBroadcast(run); order.push('returned');
+  assert.deepEqual(order, ['ended', 'returned']);
+  assert.deepEqual(calls, [{ script: buildBroadcastScript(), input: '' }]);
+  await assert.rejects(runPathBroadcast(async () => ''), /변경을 알리지 못했습니다/);
+  await assert.rejects(runPathBroadcast(async () => { throw new Error('변경을 알리지 못했습니다.'); }), /변경을 알리지 못했습니다/);
   const real = realPathSetup();
-  if (process.platform === 'win32') assert.equal(typeof real.startBroadcast, 'function');
-  else assert.equal(real.startBroadcast, null);
+  if (process.platform === 'win32') assert.equal(typeof real.broadcast, 'function');
+  else assert.equal(real.broadcast, null);
 });
 
-test('0.3.1 B: setup path starts the broadcast once after a write, never when nothing changed, and its failure changes nothing', async () => {
+test('0.3.5: setup path waits for the broadcast under its own progress label before it says it is registered', async () => {
+  const ps = pathSetup();
+  const seen = [];
+  const io = withPath(ttyIo(['yes']), ps);
+  ps.broadcast = async () => { io.timers.tick(); seen.push(io.text().includes('등록했습니다.')); ps.broadcasts++; };
+  assert.equal(await runCli(['setup', 'path'], io), 0);
+  assert.deepEqual(seen, [false]); // the result line comes after the broadcast ended
+  assert.ok(io.text().includes('실행 중인 프로그램에 알리는 중 (20초쯤 걸릴 수 있습니다)'));
+  assert.equal(io.text().includes('로그아웃'), false);
+});
+
+test('setup path broadcasts once after a write, never when nothing changed; a failed broadcast keeps the registration and says so', async () => {
   const ps = pathSetup();
   const io = withPath(ttyIo(['yes']), ps);
   assert.equal(await runCli(['setup', 'path'], io), 0);
@@ -105,10 +109,12 @@ test('0.3.1 B: setup path starts the broadcast once after a write, never when no
   assert.equal(await runCli(['setup', 'path'], withPath(ttyIo(['yes']), ps)), 0);
   assert.equal(ps.broadcasts, 1); // already there: no write, no broadcast
   const bad = pathSetup();
-  bad.startBroadcast = () => { throw new Error('boom'); };
+  bad.broadcast = () => { throw new Error('boom'); };
   const io2 = withPath(ttyIo(['yes']), bad);
   assert.equal(await runCli(['setup', 'path'], io2), 0);
   assert.ok(io2.text().includes('등록했습니다.'));
+  assert.ok(io2.text().includes('Windows에서 로그아웃했다가 다시 로그인하세요.'));
+  assert.equal(bad.writes.length, 1);
   assert.equal(getSetting('pathOffer'), 'done');
 });
 
