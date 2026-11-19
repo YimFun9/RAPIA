@@ -34,11 +34,11 @@ const savedEvents = (h) => h.events().filter((e) => e.type === 'software_compone
 const pkgEvents = (h) => h.events().filter((e) => e.type === 'tool_call' && String(e.tool).toLowerCase() === 'createpackage');
 const lastText = (r) => r.result.content.at(-1).text;
 
-test('CreatePackage is blocked by default: hidden, refused without forwarding, for local packages too, until unblocked', async () => {
+test('CreatePackage is blocked by default: listed with the refusal text, refused without forwarding, for local packages too, until unblocked', async () => {
   const h = await harness(env()); await h.init(); h.addSystem({ name: 's', softwareComponent: SC }, 'pw');
   await connect(h, 's');
-  const names = () => h.call('tools/list', {}).then((r) => r.result.tools.map((t) => t.name));
-  assert.equal((await names()).includes('CreatePackage'), false);
+  const listed = () => h.call('tools/list', {}).then((r) => r.result.tools.find((t) => t.name === 'CreatePackage'));
+  assert.equal((await listed()).description.startsWith(`[RAPIA] ${UNSUPPORTED}`), true);
   for (const [name, args] of [['CreatePackage', pkgArgs()], ['createpackage', pkgArgs()], ['CreatePackage', { name: '$ZLOCAL', description: 'local', transport: '$TMP' }]]) {
     const r = await createPackage(h, args, name);
     assert.equal(r.result.isError, true); assert.equal(text(r), UNSUPPORTED);
@@ -47,7 +47,7 @@ test('CreatePackage is blocked by default: hidden, refused without forwarding, f
   const ev = pkgEvents(h);
   assert.equal(ev.length, 3); assert.ok(ev.every((e) => e.ok === false && e.blocked === 'unsupported'));
   setSetting('unblockedTools', ['createpackage']);
-  assert.ok((await names()).includes('CreatePackage'));
+  assert.equal((await listed()).description.includes('[RAPIA]'), false);
   const ok = await createPackage(h, pkgArgs());
   assert.equal(ok.result.isError, undefined, text(ok)); assert.equal(lastText(ok), FILLED);
 });

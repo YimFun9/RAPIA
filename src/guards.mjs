@@ -142,11 +142,21 @@ export function alwaysRefused(name) {
   return null;
 }
 
-/** Child tools the relay shows: no rapia_* names, no universal SAP tool, no always-refused tools, no blocked tools. */
+const isUnsupportedTool = (name) => UNSUPPORTED_TOOLS.some((u) => lower(u) === lower(name));
+
+/**
+ * Child tools the relay shows: no rapia_* names, no universal SAP tool, no always-refused tools, no blocked tools.
+ * A blocked unsupported tool (CreatePackage) stays listed, so that a call reaches the refusal text; its description
+ * starts with that text.
+ */
 export function visibleChildTools(tools, unblocked = []) {
   return (Array.isArray(tools) ? tools : []).filter((t) => t && typeof t.name === 'string'
     && !lower(t.name).startsWith('rapia_') && !isUniversalTool(t.name) && !alwaysRefused(t.name)
-    && !isBlockedTool(t.name, unblocked));
+    && (!isBlockedTool(t.name, unblocked) || isUnsupportedTool(t.name)))
+    .map((t) => (isBlockedTool(t.name, unblocked)
+      ? { ...t, description: `[RAPIA] ${MSG.packageUnsupported}${typeof t.description === 'string' && t.description ? `
+${t.description}` : ''}` }
+      : t));
 }
 
 /** @returns {string | null} the -32602 message for bad tools/call params */
@@ -168,7 +178,7 @@ export function refusalFor(name, unblocked = []) {
   const always = alwaysRefused(name);
   if (always) return always;
   if (isBlockedTool(name, unblocked)) {
-    if (UNSUPPORTED_TOOLS.some((u) => lower(u) === lower(name))) return { text: MSG.packageUnsupported, blocked: 'unsupported' };
+    if (isUnsupportedTool(name)) return { text: MSG.packageUnsupported, blocked: 'unsupported' };
     return { text: MSG.blockedTool(name), blocked: 'no_transport_param' };
   }
   return null;

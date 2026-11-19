@@ -22,7 +22,7 @@ description: WriteSource, EditSource, CreateTable, ImportFromFile, Activate처�
 6. `$TMP`로 보낸 쓰기를 vsp가 CTS 없이 처리하는지는 실제 시스템에서 아직 확인하지 못했습니다. 결과에 `[RAPIA 경고] 로컬($TMP)이라고 했지만 CTS ...에 등록된 것으로 보입니다` 줄이 있으면 다음 쓰기를 하지 말고 즉시 그 번호와 함께 사용자에게 알립니다.
 7. `transport` 없이 쓰면 RAPIA가 거절합니다. 이 거절은 사용자에게 물으라는 뜻입니다. 다른 도구로 우회하지 않습니다.
 8. 오류가 CTS 번호가 필요하다고 하거나 태스크를 언급하면 추측하지 말고 사용자에게 묻습니다.
-9. 패키지 생성은 RAPIA에서 지원하지 않습니다(`CreatePackage`는 기본으로 막혀 있습니다. vsp가 전송 계층을 보내지 못해 SAP가 거절합니다). 패키지가 필요하면 CTS나 설명을 묻기 전에 먼저 사용자에게 ADT에서 직접 만들어 달라고 요청하고, 다른 도구로 만들려고 하지 않습니다. 아래는 사용자가 터미널에서 `CreatePackage`를 푼 경우에만 해당합니다. 이관용 패키지를 `CreatePackage`로 만들 때 RAPIA가 그 시스템에 기억한 소프트웨어 컴포넌트(`softwareComponent`)를 채워 보냅니다(결과에 `[RAPIA] 소프트웨어 컴포넌트 <값>을(를) 채워서 보냈습니다.` 줄). 처음이라 모르면 `소프트웨어 컴포넌트를 모릅니다` 응답이 옵니다. 그때 사용자에게 한 번만 물어(ADT에서 같은 상위 패키지 아래의 패키지를 열면 Transport Properties에 보입니다) `rapia_system_save`의 `softwareComponent`로 저장한 뒤 다시 부릅니다. 지어내지 않습니다. CTS 규칙(`transport`)은 그대로 적용됩니다.
+9. 패키지 생성은 RAPIA에서 지원하지 않습니다(`CreatePackage`는 목록에 보이지만 기본으로 막혀 있어 부르면 거절됩니다. vsp가 전송 계층을 보내지 못해 SAP가 거절합니다). 패키지가 필요하면 CTS나 설명을 묻기 전에 먼저 사용자에게 ADT에서 직접 만들어 달라고 요청하고, 다른 도구로 만들려고 하지 않습니다. 아래는 사용자가 터미널에서 `CreatePackage`를 푼 경우에만 해당합니다. 이관용 패키지를 `CreatePackage`로 만들 때 RAPIA가 그 시스템에 기억한 소프트웨어 컴포넌트(`softwareComponent`)를 채워 보냅니다(결과에 `[RAPIA] 소프트웨어 컴포넌트 <값>을(를) 채워서 보냈습니다.` 줄). 처음이라 모르면 `소프트웨어 컴포넌트를 모릅니다` 응답이 옵니다. 그때 사용자에게 한 번만 물어(ADT에서 같은 상위 패키지 아래의 패키지를 열면 Transport Properties에 보입니다) `rapia_system_save`의 `softwareComponent`로 저장한 뒤 다시 부릅니다. 지어내지 않습니다. CTS 규칙(`transport`)은 그대로 적용됩니다.
 
 ## 하지 않는 것
 

@@ -13,14 +13,20 @@ test('BLOCKED_TOOLS lists the default-blocked tools: write tools without a trans
   assert.deepEqual(BLOCKED_TOOLS, ['SetTextElements', 'CloneObject', 'MoveObject', 'DeployZip', 'InstallZADTVSP', 'InstallAbapGit', 'InstallDummyTest', 'CreatePackage']);
 });
 
-test('CreatePackage is default-blocked with its own text in any case and can be unblocked', () => {
+test('CreatePackage is default-blocked with its own text in any case, stays listed with that text, and can be unblocked', () => {
   const text = '패키지 생성은 RAPIA에서 지원하지 않습니다. vsp가 전송 계층을 보내지 못해 SAP가 거절합니다. 사용자에게 ADT에서 직접 만들어 달라고 요청하세요. 다른 방법으로 만들지 마세요.';
   for (const n of ['CreatePackage', 'createpackage', 'CREATEPACKAGE']) {
     assert.deepEqual(refusalFor(n, []), { text, blocked: 'unsupported' }, n);
     assert.equal(refusalFor(n, ['createPackage']), null, n);
   }
-  assert.deepEqual(visibleChildTools([schema('CreatePackage'), schema('GetSource')], []).map((t) => t.name), ['GetSource']);
-  assert.deepEqual(visibleChildTools([schema('CreatePackage')], ['createpackage']).map((t) => t.name), ['CreatePackage']);
+  const original = { ...schema('CreatePackage'), description: 'Create a package' };
+  const shown = visibleChildTools([original, schema('GetSource')], []);
+  assert.deepEqual(shown.map((t) => t.name), ['CreatePackage', 'GetSource']);
+  assert.equal(shown[0].description, `[RAPIA] ${text}
+Create a package`);
+  assert.deepEqual(shown[0].inputSchema, original.inputSchema); assert.equal(original.description, 'Create a package');
+  assert.equal(visibleChildTools([schema('CreatePackage')], [])[0].description.startsWith(`[RAPIA] ${text}`), true);
+  assert.deepEqual(visibleChildTools([original], ['createpackage']), [original]);
 });
 
 test('H: InstallAbapGit, InstallDummyTest and InstallZADTVSP are default-blocked in any case and can be unblocked', () => {
