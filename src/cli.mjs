@@ -31,7 +31,7 @@ export const USAGE = [
   '  rapia system add                               시스템 등록 또는 갱신(같은 이름이면 갱신)',
   '  rapia system edit [이름|번호]                   항목을 골라 하나씩 고치기(이름 바꾸기 포함)',
   '  rapia system set-password <이름|번호>           비밀번호 등록(가려진 입력)',
-  '  rapia system cookie <이름|번호> [파일]          브라우저에서 복사한 쿠키를 저장(파일이 없으면 클립보드에서)',
+  '  rapia system cookie <이름|번호>                 브라우저에서 Copy한 쿠키를 클립보드에서 읽어 저장',
   '  rapia system set-url <이름|번호> <https://...>  주소 변경(같은 실행에서 비번 다시 입력)',
   '  rapia system readonly <이름|번호> on|off        읽기 전용 켜기/끄기',
   '  rapia system options <이름|번호> [-- <옵션...>]  vsp 추가 옵션 보기/저장(-- 뒤가 비면 비움)',
