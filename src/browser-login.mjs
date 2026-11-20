@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { dataPath } from './paths.mjs';
 import { vspEnv } from './vsp-launch.mjs';
 import { hostOf } from './cookie-paste.mjs';
@@ -108,20 +108,30 @@ export function cacheHostDiffers(cacheText, system) {
 
 /**
  * End a child and everything it started. On Windows the whole tree (the browser vsp opened keeps the run folder
- * busy otherwise) with taskkill from the system folder; a failure is ignored. Never throws.
+ * busy otherwise) with taskkill from the system folder, run to its end before the child itself is ended: taskkill
+ * finds the tree through the child, so ending the child first would leave the rest running. A failure is ignored.
+ * Never throws.
  */
-export function killProcessTree(child, { platform = process.platform, env = process.env, spawnFn = spawn } = {}) {
+export function killProcessTree(child, { platform = process.platform, env = process.env, spawnSyncFn = spawnSync } = {}) {
   try {
     if (platform === 'win32' && child && Number.isInteger(child.pid)) {
       const exe = path.win32.join(env.SystemRoot || 'C:\\Windows', 'System32', 'taskkill.exe');
-      const k = spawnFn(exe, ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore', cwd: os.tmpdir() });
-      if (k && typeof k.on === 'function') k.on('error', () => {});
+      spawnSyncFn(exe, ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore', cwd: os.tmpdir(), timeout: 10000 });
     }
   } catch { /* ignored */ }
   try { if (child) child.kill(); } catch { /* gone */ }
 }
 
-const sleep = (ms) => new Promise((r) => { const t = setTimeout(r, ms); if (typeof t.unref === 'function') t.unref(); });
+// Every pause the code awaits keeps the process alive (never unref'd): an unref'd timer that is the only pending
+// work lets Node end the process before the login result is returned (review 3, I-1).
+const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
+
+/** A pause that can be cancelled, so a race won by something else does not keep the process waiting. */
+function cancellableSleep(ms) {
+  let timer;
+  const promise = new Promise((r) => { timer = setTimeout(r, ms); });
+  return { promise, cancel: () => clearTimeout(timer) };
+}
 
 /** Remove a file or folder, a few times with short pauses (Windows keeps a folder busy for a moment). Never throws. */
 async function removeWithRetry(p, tries, pauseMs) {
@@ -146,19 +156,35 @@ function removeNow(p) {
  */
 function takeLock(file, now) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  for (let i = 0; i < 2; i++) {
+  const create = () => {
     try {
-      fs.writeFileSync(file, `${process.pid}\n`, { flag: 'wx', mode: 0o600 });
+      fs.writeFileSync(file, `${process.pid} ${crypto.randomBytes(8).toString('hex')}\n`, { flag: 'wx', mode: 0o600 });
       return true;
     } catch (e) {
-      if (!e || e.code !== 'EEXIST') throw e;
+      if (e && e.code === 'EEXIST') return false;
+      throw e;
     }
-    let age = 0;
-    try { age = now() - fs.statSync(file).mtimeMs; } catch { continue; } // removed meanwhile: try again
-    if (age <= LOCK_STALE_MS) return false;
-    removeNow(file);
+  };
+  if (create()) return true;
+  let seen;
+  try {
+    if (now() - fs.statSync(file).mtimeMs <= LOCK_STALE_MS) return false;
+    seen = fs.readFileSync(file, 'utf8');
+  } catch {
+    return create(); // removed meanwhile: one more exclusive attempt, EEXIST means busy
   }
-  return false;
+  // Take the stale lock out of the way atomically, then check it was the stale one: another run may have taken
+  // it over in between, and its fresh lock must not be removed. Two runs never both go on.
+  const aside = `${file}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.old`;
+  try { fs.renameSync(file, aside); } catch { return create(); }
+  let moved = '';
+  try { moved = fs.readFileSync(aside, 'utf8'); } catch { /* unreadable: treated as not the stale one */ }
+  if (moved !== seen) {
+    try { fs.renameSync(aside, file); } catch { /* the other run's lock is gone; it ends normally */ }
+    return false;
+  }
+  removeNow(aside);
+  return create();
 }
 
 /**
@@ -237,7 +263,6 @@ export async function browserLogin(system, opts) {
         if (child) killTree(child);
         finish({ reason: 'timeout', detail: '' });
       }, limitMs);
-      if (typeof timer.unref === 'function') timer.unref();
       try {
         child = spawnFn(vspPath, args, { cwd: dir, env: vspEnv(env), windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
       } catch (e) {
@@ -253,7 +278,11 @@ export async function browserLogin(system, opts) {
       child.on('close', (code) => finish(code === 0 ? { reason: '' } : { reason: 'failed', detail: lastLine(stderr) }));
     });
     // A killed vsp (and the browser it started) may still hold the run folder: wait a bounded time for it to end.
-    if (run.reason === 'timeout') await Promise.race([closed, sleep(waitCloseMs)]);
+    if (run.reason === 'timeout') {
+      const pause = cancellableSleep(waitCloseMs);
+      await Promise.race([closed, pause.promise]);
+      pause.cancel();
+    }
     let cacheText = '';
     if (!run.reason) {
       try { cacheText = fs.readFileSync(cache, 'utf8'); } catch { cacheText = ''; }

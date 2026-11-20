@@ -1,7 +1,7 @@
 // Decisions the relay makes about a tools/call before and after it reaches vsp. Pure functions, no state.
 // This module must not import log.mjs (log.mjs may import from here).
 import { hintFor } from './hints.mjs';
-import { nameInCommand as cmd, nameNote as note } from './systems.mjs';
+import { nameInCommand as cmd, nameNote as note, currentNameOf } from './systems.mjs';
 
 const WRITE_PREFIXES = [
   'Edit', 'Write', 'Create', 'Delete', 'Activate', 'Import', 'Deploy', 'Clone', 'Move',
@@ -279,11 +279,11 @@ export function sidClient(s) {
 }
 
 export function targetLine(system) {
-  return `[RAPIA] 대상 시스템: ${system.name} (${sidClient(system)})`;
+  return `[RAPIA] 대상 시스템: ${currentNameOf(system)} (${sidClient(system)})`;
 }
 
 export function secondaryLine(system) {
-  return `[RAPIA] 조회 시스템: ${system.name} (${sidClient(system)}) · 읽기 전용 보조 연결`;
+  return `[RAPIA] 조회 시스템: ${currentNameOf(system)} (${sidClient(system)}) · 읽기 전용 보조 연결`;
 }
 
 /** Text of a result: its text items joined with newlines. */

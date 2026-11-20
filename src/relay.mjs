@@ -334,8 +334,8 @@ export function createRelay(deps) {
    * SAP reports. Without a read-back the requested target is shown as not confirmed; it is never shown as confirmed.
    * @returns {Promise<string[]>} the answer lines
    */
-  async function verifiedTargetLines(conn, created, requested) {
-    const no = createdTransportOf(created);
+  async function verifiedTargetLines(conn, created, requested, description) {
+    const no = createdTransportOf(created, description);
     if (!no || !conn.tools.some((t) => t && t.name === 'GetTransport')) return [ctsTargetUnverified(requested)];
     const getArgs = { transport: no };
     let back = null;
@@ -346,9 +346,13 @@ export function createRelay(deps) {
         write: false,
       });
     } catch { /* not confirmed */ }
-    const actual = transportTargetOf(back);
+    const actual = transportTargetOf(back, no);
     log.event('cts_target_verify', { system: conn.system.name, verified: actual !== null, same: actual !== null && sameTarget(actual, requested) });
-    if (actual === null) return [ctsTargetUnverified(requested)];
+    // The read-back ended the main connection (expired or refused login): its answer says why, on one line.
+    const dropped = mgr.current !== conn && back && back.isError
+      ? [resultText({ content: (back.content || []).slice(0, 1) }).replace(/\s*\r?\n\s*/g, ' ').trim()].filter(Boolean)
+      : [];
+    if (actual === null) return [ctsTargetUnverified(requested), ...dropped];
     const lines = [ctsTargetVerified(actual)];
     if (!sameTarget(actual, requested)) lines.push(ctsTargetMismatch(requested, actual));
     return lines;
@@ -403,7 +407,7 @@ export function createRelay(deps) {
       try { done.result = JSON.stringify(result ?? null).slice(0, VERBOSE_MAX); } catch { /* unserializable */ }
     }
     log.event('tool_call', done);
-    if (createdOk) for (const line of await verifiedTargetLines(conn, r.result, target)) result = add(line);
+    if (createdOk) for (const line of await verifiedTargetLines(conn, r.result, target, description)) result = add(line);
     // RAPIA's lines go on lines of their own also in clients that join the text items without a separator.
     return onSeparateLines(decorateResult(result, { tool: CTS_TOOL, system: conn.system, write: true }));
   }

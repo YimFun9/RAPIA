@@ -62,6 +62,17 @@ const isCreateTransport = (name, args) => typeof name === 'string' && name.toLow
  * error although an owner was given), 'hang', 'exit' (with FAKE_VSP_CREATE_STDERR). FAKE_VSP_CREATE_DELAY_MS holds
  * the answer back.
  */
+/**
+ * The success answer of a creation. FAKE_VSP_CREATE_ANSWER: '' (text, number first, then the echoed parameters),
+ * 'echo-first' (text, the echoed parameters first, then the number), 'json' (a JSON object with "transport").
+ */
+function createdAnswer(params) {
+  const shape = process.env.FAKE_VSP_CREATE_ANSWER || '';
+  if (shape === 'json') return { content: [{ type: 'text', text: JSON.stringify({ transport: FAKE_TRANSPORT_NO, description: params.description }) }] };
+  if (shape === 'echo-first') return { content: [{ type: 'text', text: `Created transport for ${JSON.stringify(params)}: ${FAKE_TRANSPORT_NO}` }] };
+  return { content: [{ type: 'text', text: `Transport request ${FAKE_TRANSPORT_NO} created ${JSON.stringify(params)}` }] };
+}
+
 function handleCreate(args, send) {
   if (!transportsEnabled) return send({ content: [{ type: 'text', text: CREATE_REFUSED_TEXT }], isError: true });
   const createMode = process.env.FAKE_VSP_CREATE_MODE || '';
@@ -75,7 +86,7 @@ function handleCreate(args, send) {
     ? { content: [{ type: 'text', text: 'create transport failed: 401 Unauthorized' }], isError: true }
     : createMode === 'error'
       ? { content: [{ type: 'text', text: process.env.FAKE_VSP_CREATE_TEXT || 'create transport failed' }], isError: true }
-      : { content: [{ type: 'text', text: `Transport request ${FAKE_TRANSPORT_NO} created ${JSON.stringify(args.params)}` }] };
+      : createdAnswer(args.params);
   const delay = Number(process.env.FAKE_VSP_CREATE_DELAY_MS) || 0;
   if (!delay) return send(result);
   held++;
@@ -97,6 +108,7 @@ const DEFAULT_TARGET = '/TST_ATO/';
  */
 function handleList(args, send) {
   if (process.env.FAKE_VSP_LIST_MODE === 'error') return send({ content: [{ type: 'text', text: 'list failed' }], isError: true });
+  if (process.env.FAKE_VSP_LIST_MODE === 'rejected') return send({ content: [{ type: 'text', text: 'list failed: 401 Unauthorized' }], isError: true });
   const owners = (process.env.FAKE_VSP_OWNERS || '').split(',').filter(Boolean);
   const targets = process.env.FAKE_VSP_TARGETS === undefined ? null : process.env.FAKE_VSP_TARGETS.split(',');
   const grouped = Boolean(args && args.targets === true);
@@ -115,10 +127,23 @@ function handleList(args, send) {
  */
 function handleGet(args, send) {
   const getMode = process.env.FAKE_VSP_GET_MODE || '';
+  const target = process.env.FAKE_VSP_GET_TARGET ?? '';
+  const number = args && args.transport;
   if (getMode === 'error') return send({ content: [{ type: 'text', text: 'get transport failed' }], isError: true });
-  const transport = { number: args && args.transport, owner: 'MADEUP', description: 'made-up' };
-  if (getMode !== 'notarget') transport.target = process.env.FAKE_VSP_GET_TARGET ?? '';
-  return send({ content: [{ type: 'text', text: JSON.stringify({ transport }) }] });
+  // expired: the HTML login page signature (the main connection's session ended); rejected: a refused login.
+  if (getMode === 'expired') return send(htmlResult());
+  if (getMode === 'rejected') return send({ content: [{ type: 'text', text: 'get transport failed: 401 Unauthorized' }], isError: true });
+  if (getMode === 'text') return send({ content: [{ type: 'text', text: `Transport ${number} target ${target}` }] });
+  const transport = { number, owner: 'MADEUP', description: 'made-up' };
+  if (getMode === 'other') transport.number = 'TSTK900999'; // an answer about another request
+  if (getMode === 'nested') {
+    // The request's own target is empty (local); a task below it carries one.
+    transport.target = '';
+    transport.tasks = [{ number: 'TSTK900043', target }];
+  } else if (getMode !== 'notarget') {
+    transport.target = target;
+  }
+  return send({ content: [{ type: 'text', text: JSON.stringify(transport) }] });
 }
 
 // SAP's answer to a transportable package without a software component (it is not taken from the parent package).

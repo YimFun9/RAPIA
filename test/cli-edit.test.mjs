@@ -333,22 +333,61 @@ test('R8: system add (update) puts every field back when the password cannot be 
   assert.equal(findSystemByName('nw'), null);
 });
 
+/**
+ * A password store that fails after something else in the record changed as well (here: the customer and the
+ * SAP user id). Only a restore of the whole record puts both back; restoring the edited field alone would not.
+ */
+const failingAfterChange = (name) => ({ setSecret: async () => {
+  const file = dataPath('systems.json');
+  const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const rec = data.systems.find((x) => x.name === name);
+  rec.customer = 'changed meanwhile'; rec.sapUser = 'CHANGED';
+  fs.writeFileSync(file, JSON.stringify(data));
+  throw new Error('made-up store failure');
+} });
+
+/** A password store whose failure also leaves the registry unreadable: the rollback itself cannot work. */
+const failingAndBroken = { setSecret: async () => {
+  const file = dataPath('systems.json');
+  fs.rmSync(file, { force: true }); fs.mkdirSync(file); // a folder where the registry file should be
+  throw new Error('made-up store failure');
+} };
+const unbreak = () => fs.rmSync(dataPath('systems.json'), { recursive: true, force: true });
+const ROLLBACK_FAILED = (name) => `되돌리지 못했습니다. 저장된 값이 일부 바뀌었을 수 있으니 rapia system edit "${name}"으로 확인하세요.`;
+
 test('R8: system set-url puts every field back when the password cannot be stored', async () => {
-  const s = seed('su'); bind(s);
+  const s = seed('su', { customer: 'acme' }); bind(s);
   const before = rawRecord('su');
   const io = ttyIo(['yes', 'Pw-N', 'Pw-N']);
-  assert.equal(await runCli(['system', 'set-url', 'su', NEWURL], io, failingSecret), 1);
+  assert.equal(await runCli(['system', 'set-url', 'su', NEWURL], io, failingAfterChange('su')), 1);
   assert.ok(io.text().includes('아무것도 저장하지 않았습니다.'));
   assert.deepEqual(rawRecord('su'), before);
 });
 
 test('R8: system edit puts every field back when the password cannot be stored', async () => {
-  const s = seed('ed', { env: 'dev', readOnly: false }); bind(s);
+  const s = seed('ed', { env: 'dev', readOnly: false, customer: 'acme' }); bind(s);
   const before = rawRecord('ed');
   const io = ttyIo(['4', NEWURL, 'yes', 'Pw-N', 'Pw-N', '']);
-  assert.equal(await runCli(['system', 'edit', 'ed'], io, failingSecret), 0);
+  assert.equal(await runCli(['system', 'edit', 'ed'], io, failingAfterChange('ed')), 0);
   assert.ok(io.text().includes('바꾸지 않았습니다.'));
   assert.deepEqual(rawRecord('ed'), before);
+});
+
+test('R8 (review 3): a rollback that itself fails is said and never reported as nothing saved (add, set-url, edit)', async () => {
+  const cases = [
+    ['add', ['system', 'add'], ['ra', '', '', '', '', '', '', '', '', '', '', 'Pw-N', 'Pw-N']],
+    ['set-url', ['system', 'set-url', 'ra', NEWURL], ['yes', 'Pw-N', 'Pw-N']],
+    ['edit', ['system', 'edit', 'ra'], ['4', NEWURL, 'yes', 'Pw-N', 'Pw-N', '']],
+  ];
+  for (const [label, argv, lines] of cases) {
+    const s = seed('ra'); bind(s);
+    const io = ttyIo(lines);
+    assert.equal(await runCli(argv, io, failingAndBroken), 1, label);
+    assert.ok(io.text().includes(ROLLBACK_FAILED('ra')), `${label}: ${io.text()}`);
+    assert.equal(io.text().includes('아무것도 저장하지 않았습니다.'), false, label);
+    assert.equal(io.text().includes('바꾸지 않았습니다.'), false, label);
+    unbreak();
+  }
 });
 
 test('R2: a writable system moved to QA or PRD turns read-only in system add and system edit, also from QA to PRD', async () => {
@@ -444,4 +483,49 @@ test('M-9: suggested commands carry a placeholder for an older name with command
   assert.equal(await runCli(['system', 'add'], io), 0, io.text());
   assert.ok(io.text().includes('rapia system readonly "<이름>" off를 실행하세요. (이름은 rapia system list에서 확인)'), io.text());
   assert.equal(io.text().includes('readonly "old$name"'), false);
+});
+
+// ---------- review 3 ----------
+
+test('review 3: import and import-mcp skip a new item whose name has a refused character and import the rest', async () => {
+  const file = path.join(tmp, 'export.json');
+  const item = (name) => ({ name, env: 'dev', url: 'https://i.example.invalid', client: '100', auth: 'saml', user: 'u', readOnly: true, extraArgs: [] });
+  fs.writeFileSync(file, JSON.stringify({ rapiaExport: 1, systems: [item('bad$one'), item('good one')] }));
+  const io = ttyIo([]);
+  assert.equal(await runCli(['system', 'import', file], io), 0, io.text());
+  assert.ok(io.text().includes('bad$one: 이름에 쓸 수 없는 문자가 있어 건너뜁니다.'));
+  assert.ok(findSystemByName('good one')); assert.equal(findSystemByName('bad$one'), null);
+  const mcp = path.join(tmp, '.mcp.json');
+  fs.writeFileSync(mcp, JSON.stringify({ mcpServers: {
+    'a&b': { env: { SAP_URL: 'https://m.example.invalid', SAP_CLIENT: '100', SAP_USER: 'u' } },
+    ok: { env: { SAP_URL: 'https://n.example.invalid', SAP_CLIENT: '100', SAP_USER: 'u' } },
+  } }));
+  const io2 = ttyIo(['y']);
+  assert.equal(await runCli(['system', 'import-mcp', mcp], io2), 0, io2.text());
+  assert.ok(io2.text().includes('a&b (m): 이름에 쓸 수 없는 문자가 있어 건너뜁니다.'), io2.text());
+  assert.ok(findSystemByName('ok (n)'));
+});
+
+test('review 3: an older name with a refused character typed in another case still reaches the update question', async () => {
+  const s = seed('ok'); bind(s);
+  const file = dataPath('systems.json');
+  const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+  data.systems[0].name = 'Old$Name';
+  fs.writeFileSync(file, JSON.stringify(data));
+  const io = ttyIo(['old$name', 'Old$Name', 'cust', '', '', '', '', '', '', '', '', '', '', '']);
+  assert.equal(await runCli(['system', 'add'], io), 0, io.text());
+  assert.ok(io.text().includes('비슷한 이름의 시스템 "Old$Name"'));
+  assert.equal(findSystemByName('Old$Name').customer, 'cust');
+  // Renaming to an allowed name works.
+  assert.equal(await runCli(['system', 'edit', '1'], ttyIo(['1', 'new name', ''])), 0);
+  assert.ok(findSystemByName('new name'));
+});
+
+test('review 3: emptying a shared cookie file names the other systems that use it', async () => {
+  const cookieFile = path.join(tmp, 'shared.txt');
+  fs.writeFileSync(cookieFile, '# Netscape HTTP Cookie File\nx\tFALSE\t/\tTRUE\t0\tn\tv\n');
+  seed('c1', { auth: 'cookie', cookieFile, user: '' }); seed('c2', { auth: 'cookie', cookieFile, user: '' });
+  const io = ttyIo(['yes']);
+  assert.equal(await runCli(['system', 'set-url', 'c1', NEWURL], io), 0);
+  assert.ok(io.text().includes('같은 쿠키 파일을 쓰는 다른 시스템(c2)의 쿠키도 지워졌습니다.'), io.text());
 });

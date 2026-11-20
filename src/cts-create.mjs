@@ -62,40 +62,74 @@ export function sameTarget(a, b) {
 }
 
 const TRANSPORT_NO_RE = /\b[A-Z0-9]{3}K\d{6}\b/;
+const TRANSPORT_NO_EXACT_RE = /^[A-Z0-9]{3}K\d{6}$/i;
+// Top-level fields of a JSON creation answer that carry the new request number (vsp names it "transport" in its
+// write answers; "number" is the field of a request in its transport lists).
+const CREATED_NUMBER_FIELDS = ['transport', 'number', 'request', 'transportrequest', 'transport_request'];
 
-/** The request number a successful creation answer names (its text or structuredContent), or null. */
-export function createdTransportOf(result) {
+/** The plain objects among a result's JSON text items and its structuredContent; null when no item is JSON. */
+function jsonObjects(result) {
+  let sawJson = false;
+  const out = [];
+  for (const c of Array.isArray(result.content) ? result.content : []) {
+    if (!c || c.type !== 'text' || typeof c.text !== 'string') continue;
+    let v;
+    try { v = JSON.parse(c.text); } catch { continue; }
+    sawJson = true;
+    if (v !== null && typeof v === 'object' && !Array.isArray(v)) out.push(v);
+  }
+  const sc = result.structuredContent;
+  if (sc !== null && typeof sc === 'object' && !Array.isArray(sc)) { sawJson = true; out.push(sc); }
+  return sawJson ? out : null;
+}
+
+/** The value of a top-level key of obj, the key matched ignoring case. */
+function topLevel(obj, name) {
+  const key = Object.keys(obj).find((k) => k.toLowerCase() === name);
+  return key === undefined ? undefined : obj[key];
+}
+
+/**
+ * The request number a successful creation answer names.
+ * A JSON answer: only a top-level number field (CREATED_NUMBER_FIELDS) counts. A plain text answer: the first
+ * number-like text after the description the caller passed is removed (vsp may echo it, and it may name another
+ * request). null when none is found.
+ */
+export function createdTransportOf(result, description = '') {
   if (!result || result.isError) return null;
+  const objects = jsonObjects(result);
+  if (objects) {
+    for (const o of objects) {
+      for (const field of CREATED_NUMBER_FIELDS) {
+        const v = topLevel(o, field);
+        if (typeof v === 'string' && TRANSPORT_NO_EXACT_RE.test(v.trim())) return v.trim().toUpperCase();
+      }
+    }
+    return null;
+  }
   let t = resultText(result);
-  try { if (result.structuredContent) t += `\n${JSON.stringify(result.structuredContent)}`; } catch { /* ignore */ }
+  const d = String(description ?? '');
+  if (d) t = t.split(d).join(' ');
   const m = TRANSPORT_NO_RE.exec(t);
   return m ? m[0] : null;
 }
 
 /**
- * The target of a GetTransport answer: the first "target" key (any case, any depth) of its JSON text or
- * structuredContent; the local requests group and an empty value mean local (''). null when the answer is an error,
- * is not JSON or has no target key.
+ * The target of a GetTransport answer for the request number: the answer must be a JSON object whose top-level
+ * "number" is that number (any case); its top-level "target" is the target (the local requests group and an empty
+ * value mean local ''). null for anything else (error, not JSON, another request, no top-level target).
  */
-export function transportTargetOf(result) {
-  if (!result || result.isError) return null;
-  let found = null;
-  const walk = (v, depth) => {
-    if (found !== null || depth > 20 || v === null || typeof v !== 'object') return;
-    if (Array.isArray(v)) { for (const x of v) walk(x, depth + 1); return; }
-    for (const [k, x] of Object.entries(v)) {
-      if (found !== null) return;
-      if (k.toLowerCase() === 'target' && typeof x === 'string') found = x.trim();
-      else walk(x, depth + 1);
-    }
-  };
-  for (const c of Array.isArray(result.content) ? result.content : []) {
-    if (!c || c.type !== 'text' || typeof c.text !== 'string') continue;
-    try { walk(JSON.parse(c.text), 0); } catch { /* not JSON */ }
+export function transportTargetOf(result, number) {
+  if (!result || result.isError || !number) return null;
+  for (const o of jsonObjects(result) ?? []) {
+    const n = topLevel(o, 'number');
+    if (typeof n !== 'string' || n.trim().toUpperCase() !== String(number).toUpperCase()) continue;
+    const target = topLevel(o, 'target');
+    if (typeof target !== 'string') return null;
+    const v = target.trim();
+    return v.toLowerCase() === LOCAL_GROUP ? '' : v;
   }
-  walk(result.structuredContent, 0);
-  if (found === null) return null;
-  return found.toLowerCase() === LOCAL_GROUP ? '' : found;
+  return null;
 }
 
 /**

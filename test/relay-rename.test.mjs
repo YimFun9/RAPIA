@@ -61,3 +61,18 @@ test('review 2 (R7): connecting a cookie system with expired or missing cookies 
   h.childEnv.FAKE_VSP_PROBE_TEXT = 'search failed: connection reset';
   assert.match(text(await h.call('tools/call', { name: 'rapia_connect', arguments: { system: 'c' } })), /연결 확인 조회가 실패했습니다: search failed: connection reset/);
 });
+
+test('review 3: after a rename while connected, the write result line and the secondary lines use the current name', async () => {
+  const h = await harness(); await h.init();
+  h.addSystem({ name: 'main old', sid: 'abc', readOnly: false }, 'Pw-1');
+  h.addSystem({ name: 'other old', url: 'https://o.example.invalid' }, 'Pw-2');
+  assert.match(text(await h.call('tools/call', { name: 'rapia_connect', arguments: { system: 'main old' } })), /main old 연결됨/);
+  assert.match(text(await h.call('tools/call', { name: 'rapia_read_other', arguments: { system: 'other old', tool: 'GetSource', arguments: {} } })), /other old/);
+  assert.equal(await runCli(['system', 'edit', 'main old'], ttyIo(['1', 'main new', ''])), 0);
+  assert.equal(await runCli(['system', 'edit', 'other old'], ttyIo(['1', 'other new', ''])), 0);
+  const w = await h.call('tools/call', { name: 'EditSource', arguments: { name: 'ZCL_A' } });
+  assert.equal(w.result.content.at(-1).text, '[RAPIA] 대상 시스템: main new (ABC/100)');
+  assert.ok(text(await h.call('tools/call', { name: 'rapia_status', arguments: {} })).split('\n').includes('보조 연결: other new (100)'));
+  const { secondaryLine } = await import('../src/guards.mjs');
+  assert.equal(secondaryLine({ ...h.system('other new'), name: 'other old' }), '[RAPIA] 조회 시스템: other new (100) · 읽기 전용 보조 연결');
+});

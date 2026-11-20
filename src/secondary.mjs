@@ -1,7 +1,7 @@
 // The read-only secondary connection behind rapia_read_other: one read tool on another registered system while
 // the main connection stays as it is. The connection itself is a second connection manager (secondary: true),
 // so expiry, re-login, login-failure accounting, timeout, redaction and hints are the main path's.
-import { findSystem } from './systems.mjs';
+import { findSystem, currentNameOf } from './systems.mjs';
 import { secondaryIdleMin } from './store.mjs';
 import { MSG, secondaryRefusal, findTool, sidClient, validateCallParams } from './guards.mjs';
 
@@ -160,7 +160,7 @@ export function createSecondary(deps) {
   /** The rapia_status line, or null without a secondary. */
   function statusLine() {
     const conn = manager.current;
-    return conn ? `보조 연결: ${conn.system.name} (${sidClient(conn.system)})` : null;
+    return conn ? `보조 연결: ${currentNameOf(conn.system)} (${sidClient(conn.system)})` : null;
   }
 
   return { validate, readOther, stop, stopIfOn, stopForVspChange, statusLine, tick: checkIdle };

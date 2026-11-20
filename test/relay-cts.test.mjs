@@ -581,3 +581,78 @@ test('M-10: the transport lookup is guarded: a blocked basic system sends nothin
   assert.deepEqual(listCalls(), []); assert.equal(launches().some(enabled), false);
   assert.equal(toolCalls(h).pop().blocked, 'lookup_failed');
 });
+
+// --- review 3 (ruling C): the read-back is bound to the created request ---
+
+test('C: a description naming another request never supplies the number; a JSON answer gives it from its field', async () => {
+  const h = await harness(env({ FAKE_VSP_TOOLS: VERIFY_TOOLS, FAKE_VSP_GET_TARGET: '/XXX_ATO/', FAKE_VSP_CREATE_ANSWER: 'echo-first' })); await h.init(); add(h, { name: 's' }, 'pw');
+  await connect(h, 's');
+  const r = await create(h, { description: 'follow-up of ABCK900001' });
+  assert.ok(text(r).includes('대상: /XXX_ATO/ (SAP에서 확인)'), text(r));
+  assert.deepEqual(getCalls().map((c) => c.args), [{ transport: NO }]);
+  h.childEnv.FAKE_VSP_CREATE_ANSWER = 'json';
+  const j = await create(h, { description: 'see ABCK900001' });
+  assert.ok(text(j).includes('대상: /XXX_ATO/ (SAP에서 확인)'), text(j));
+  assert.deepEqual(getCalls().map((c) => c.args.transport), [NO, NO]);
+});
+
+test('C: an answer about another request, a nested target with an empty top-level one, or a text answer is not confirmed', async () => {
+  for (const mode of ['other', 'nested', 'text']) {
+    const h = await harness(env({ FAKE_VSP_TOOLS: VERIFY_TOOLS, FAKE_VSP_GET_TARGET: '/XXX_ATO/', FAKE_VSP_GET_MODE: mode })); await h.init(); add(h, { name: 's' }, 'pw');
+    await connect(h, 's');
+    const r = await create(h, { description: 'x' });
+    const t = text(r);
+    if (mode === 'nested') {
+      // The request itself is local: the nested task target must not be reported as its target.
+      assert.ok(t.includes('대상: 없음(로컬 요청) (SAP에서 확인)'), t);
+      assert.ok(t.includes('[RAPIA 경고] 요청한 대상(/XXX_ATO/)과 실제 대상(없음(로컬 요청))이 다릅니다.'), t);
+    } else {
+      assert.ok(t.includes('대상: /XXX_ATO/ (SAP에서 확인하지 못함)'), `${mode}: ${t}`);
+      assert.equal(t.includes('(SAP에서 확인)'), false, mode);
+    }
+    await h.close();
+    fs.rmSync(callsFile, { force: true });
+  }
+});
+
+test('C: a read-back that ends the main connection says why on one line', async () => {
+  const cookie = path.join(dir, 'c2.txt'); fs.writeFileSync(cookie, '# Netscape HTTP Cookie File\n');
+  const h = await harness(env({ FAKE_VSP_TOOLS: VERIFY_TOOLS, FAKE_VSP_GET_MODE: 'expired' })); await h.init();
+  add(h, { name: 'c', auth: 'cookie', cookieFile: cookie, readOnly: false }, null);
+  await connect(h, 'c');
+  const r = await create(h, { description: 'x' });
+  const items = r.result.content.map((c) => c.text.replace(/^\n/, ''));
+  assert.ok(items.includes('대상: /XXX_ATO/ (SAP에서 확인하지 못함)'), JSON.stringify(items));
+  assert.ok(items.some((x) => x.startsWith('쿠키가 만료됐습니다.') && !x.includes('\n')), JSON.stringify(items));
+  assert.ok(text(await h.call('tools/call', { name: 'rapia_status', arguments: {} })).includes('현재 시스템: 연결 없음'));
+  // saml: a refused login during the read-back is counted once and said.
+  const h2 = await harness(env({ FAKE_VSP_TOOLS: VERIFY_TOOLS, FAKE_VSP_GET_MODE: 'rejected' })); await h2.init(); add(h2, { name: 's' }, 'pw');
+  await connect(h2, 's');
+  const r2 = text(await create(h2, { description: 'x' }));
+  assert.ok(r2.includes(AUTH_REJECTED), r2); assert.equal(failCount(h2, 's'), 1);
+});
+
+test('M-10 (T-6): a refused login during the lookup is counted once, stops the main connection and is said', async () => {
+  const h = await harness(env({ FAKE_VSP_TOOLS: VERIFY_TOOLS, FAKE_VSP_LIST_MODE: 'rejected', FAKE_VSP_OWNERS: OWNER })); await h.init();
+  h.addSystem({ name: 's' }, 'pw');
+  await connect(h, 's');
+  const r = await create(h, { description: 'x' });
+  assert.equal(r.result.isError, true);
+  assert.equal(text(r).split('\n')[0], LOOKUP_FAILED(AUTH_REJECTED));
+  assert.equal(failCount(h, 's'), 1); assert.equal(launches().some(enabled), false);
+  assert.ok(text(await h.call('tools/call', { name: 'rapia_status', arguments: {} })).includes('현재 시스템: 연결 없음'));
+});
+
+test('C: helper level: number field, description removal, top-level number and target only', async () => {
+  const { createdTransportOf, transportTargetOf } = await import('../src/cts-create.mjs');
+  const t = (s) => ({ content: [{ type: 'text', text: s }] });
+  assert.equal(createdTransportOf(t('Created for {"description":"see ABCK900001"}: ABCK900123'), 'see ABCK900001'), 'ABCK900123');
+  assert.equal(createdTransportOf(t('Created for {"description":"see ABCK900001"}'), 'see ABCK900001'), null);
+  assert.equal(createdTransportOf(t(JSON.stringify({ description: 'ABCK900001', transport: 'abck900123' }))), 'ABCK900123');
+  assert.equal(createdTransportOf(t(JSON.stringify({ description: 'ABCK900001' }))), null); // JSON without the field: no pattern
+  assert.equal(transportTargetOf(t(JSON.stringify({ number: 'ABCK900001', target: '/A/' })), 'ABCK900123'), null);
+  assert.equal(transportTargetOf(t(JSON.stringify({ transport: { number: 'ABCK900123', target: '/A/' } })), 'ABCK900123'), null);
+  assert.equal(transportTargetOf(t(JSON.stringify({ number: 'abck900123', objects: [{ target: '/A/' }], target: '' })), 'ABCK900123'), '');
+  assert.equal(transportTargetOf(t(JSON.stringify({ number: 'ABCK900123', target: '/A/' })), 'ABCK900123'), '/A/');
+  assert.equal(transportTargetOf(t('number ABCK900123 target /A/'), 'ABCK900123'), null);
+});

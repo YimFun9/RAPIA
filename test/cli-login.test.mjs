@@ -215,8 +215,10 @@ test('R5: a timeout with a REAL child process never throws and leaves no run fol
   const { spawn } = await import('node:child_process');
   const s = addSystem();
   const home = path.join(tmp, 'userhome');
-  // The child runs in the run folder like vsp and would hold it on Windows until it has ended.
-  const spawnFn = (cmd, args, opts) => spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], opts);
+  // The child runs in the run folder like vsp and starts a grandchild there (like the browser vsp opens). Both hold
+  // the folder on Windows until they have ended: only ending the whole tree lets the folder go.
+  const grandchild = "require('child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { stdio: 'ignore', detached: true }); setTimeout(() => {}, 60000);";
+  const spawnFn = (cmd, args, opts) => spawn(process.execPath, ['-e', grandchild], opts);
   const r = await browserLogin(s, { vspPath: 'VSP', spawnFn, home, env: {}, limitMs: 1500 });
   assert.deepEqual(r, { ok: false, reason: 'timeout', detail: '', leftovers: [] });
   assert.equal(fs.existsSync(workDir(s)), false); assert.equal(fs.existsSync(vspCacheFile(s, home)), false);
@@ -236,8 +238,26 @@ test('R5: one login per profile at a time; a stale lock is taken over', async ()
   assert.ok(io.text().includes('이 고객사의 브라우저 로그인이 이미 진행 중입니다. 끝난 뒤 다시 실행하세요.'));
   assert.equal(io.text().includes('저장하지 않았습니다.'), false);
   const later = Date.now() + LOCK_STALE_MS + 1000;
-  const r = await browserLogin(b, { vspPath: 'VSP', spawnFn: f.spawnFn, home, env: {}, now: () => later });
-  assert.equal(r.ok, true); assert.equal(fs.existsSync(lockFile(a)), false);
+  // Two runs at once on a stale lock: one takes it over, the other is busy; never both.
+  const slow = fakeSpawn({ home });
+  const [r, other] = await Promise.all([
+    browserLogin(b, { vspPath: 'VSP', spawnFn: slow.spawnFn, home, env: {}, now: () => later }),
+    browserLogin(a, { vspPath: 'VSP', spawnFn: f.spawnFn, home, env: {} }),
+  ]);
+  assert.equal(r.ok, true); assert.equal(other.reason, 'busy'); assert.equal(f.calls.length, 0);
+  assert.equal(fs.existsSync(lockFile(a)), false);
+  // A lock taken over by another run between the age check and the takeover is put back, not removed.
+  fs.writeFileSync(lockFile(a), 'old\n');
+  const realRename = fs.renameSync;
+  fs.renameSync = (from, to) => {
+    realRename(from, to);
+    if (from === lockFile(a)) fs.writeFileSync(to, 'fresh lock of another run\n'); // the other run's lock moved aside
+  };
+  try {
+    const raced = await browserLogin(b, { vspPath: 'VSP', spawnFn: f.spawnFn, home, env: {}, now: () => later });
+    assert.equal(raced.reason, 'busy');
+  } finally { fs.renameSync = realRename; }
+  assert.equal(fs.readFileSync(lockFile(a), 'utf8'), 'fresh lock of another run\n');
 });
 
 test('R5: a session cache of another host is refused and not stored', async () => {
@@ -307,4 +327,101 @@ test('review 2 (R6): system login drops the session of another client and stores
   assert.equal(await runCli(['system', 'login', 'c'], io, { ...vspDeps(), browserLogin: async (system) => ({ ok: true, text: cacheToCookieText(two, system), leftovers: [] }) }), 0);
   const stored = fs.readFileSync(s.cookieFile, 'utf8');
   assert.ok(stored.includes('SAP_SESSIONID_ABC_080')); assert.equal(stored.includes('SAP_SESSIONID_ABC_200'), false);
+});
+
+// --- review 3 (ruling A): browserLogin always returns, also when the run folder stays busy ---
+
+/** Wait until a process has ended (bounded). */
+async function gone(pid, ms = 10000) {
+  const end = Date.now() + ms;
+  for (;;) {
+    try { process.kill(pid, 0); } catch { return; }
+    if (Date.now() > end) return;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+}
+
+test('A: with the run folder held by another REAL process, the real browserLogin returns the session and names the folder', async () => {
+  const { spawn } = await import('node:child_process');
+  const { pathToFileURL } = await import('node:url');
+  const home = path.join(tmp, 'userhome');
+  const script = path.join(tmp, 'held.mjs');
+  // A plain node process with nothing else to wait for, as the terminal command is after vsp has ended.
+  fs.writeFileSync(script, [
+    "import fs from 'node:fs'; import path from 'node:path'; import { EventEmitter } from 'node:events'; import { spawn } from 'node:child_process';",
+    `const bl = await import(${JSON.stringify(pathToFileURL(path.resolve('src/browser-login.mjs')).href)});`,
+    `const system = JSON.parse(process.argv[2]); const home = process.argv[3];`,
+    'let holder = null;',
+    'const spawnFn = () => { const child = new EventEmitter(); child.kill = () => {}; setTimeout(() => {',
+    '  const cache = bl.vspCacheFile(system, home); fs.mkdirSync(path.dirname(cache), { recursive: true });',
+    `  fs.writeFileSync(cache, ${JSON.stringify(CACHE)});`,
+    "  holder = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 3000)'], { cwd: bl.workDir(system), stdio: 'ignore', detached: true }); holder.unref();",
+    "  setTimeout(() => child.emit('close', 0), 300); }, 50); return child; };",
+    "const r = await bl.browserLogin(system, { vspPath: 'VSP', spawnFn, home, removePauseMs: 100 });",
+    "console.log(JSON.stringify({ returned: true, ok: r.ok, hasText: Boolean(r.text), leftovers: r.leftovers, holder: holder && holder.pid }));",
+  ].join('\n'));
+  const s = addSystem();
+  const out = await new Promise((resolve) => {
+    let text = '';
+    const p = spawn(process.execPath, [script, JSON.stringify(s), home], { env: { ...process.env }, stdio: ['ignore', 'pipe', 'inherit'] });
+    p.stdout.on('data', (c) => { text += c; });
+    p.on('close', (code) => resolve({ code, text }));
+  });
+  assert.equal(out.code, 0, out.text);
+  const r = JSON.parse(out.text.trim().split('\n').pop());
+  assert.equal(r.returned, true); assert.equal(r.ok, true); assert.equal(r.hasText, true);
+  if (process.platform === 'win32') assert.deepEqual(r.leftovers, [workDir(s)]);
+  await gone(r.holder);
+});
+
+test('A: the terminal command stores the session and prints the leftover folder when the real cleanup could not remove it', async () => {
+  const { spawn } = await import('node:child_process');
+  const s = addSystem();
+  const home = path.join(tmp, 'userhome');
+  let holder = null;
+  const spawnFn = () => {
+    const child = new EventEmitter(); child.kill = () => {};
+    setTimeout(() => {
+      const cache = vspCacheFile(s, home);
+      fs.mkdirSync(path.dirname(cache), { recursive: true }); fs.writeFileSync(cache, CACHE);
+      holder = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 3000)'], { cwd: workDir(s), stdio: 'ignore' });
+      setTimeout(() => child.emit('close', 0), 300);
+    }, 50);
+    return child;
+  };
+  const io = ttyIo([]);
+  const deps = { ...vspDeps(), browserLogin: (system, o) => browserLogin(system, { ...o, spawnFn, home, removePauseMs: 100 }) };
+  assert.equal(await runCli(['system', 'login', 'c'], io, deps), 0, io.text());
+  assert.ok(fs.readFileSync(s.cookieFile, 'utf8').includes('SAP_SESSIONID_ABC_080'));
+  if (process.platform === 'win32') assert.ok(io.text().includes(`지우지 못한 파일이 있습니다. 직접 지우세요: ${workDir(s)}`), io.text());
+  if (holder) { holder.kill(); await gone(holder.pid); }
+});
+
+test('review 3 (T-4): in a real process an interruption during the login ends it with 130 and removes the cache and run folder', async () => {
+  const { spawn } = await import('node:child_process');
+  const { pathToFileURL } = await import('node:url');
+  const s = addSystem();
+  const home = path.join(tmp, 'userhome');
+  const script = path.join(tmp, 'interrupt.mjs');
+  fs.writeFileSync(script, [
+    "import fs from 'node:fs'; import path from 'node:path'; import { EventEmitter } from 'node:events';",
+    `const bl = await import(${JSON.stringify(pathToFileURL(path.resolve('src/browser-login.mjs')).href)});`,
+    'const system = JSON.parse(process.argv[2]); const home = process.argv[3];',
+    // vsp that never ends: the cache appears, then the user presses Ctrl+C (the real process gets SIGINT).
+    'const spawnFn = () => { const child = new EventEmitter(); child.kill = () => {}; setTimeout(() => {',
+    '  const cache = bl.vspCacheFile(system, home); fs.mkdirSync(path.dirname(cache), { recursive: true });',
+    `  fs.writeFileSync(cache, ${JSON.stringify(CACHE)});`,
+    "  process.emit('SIGINT'); }, 100); return child; };",
+    "await bl.browserLogin(system, { vspPath: 'VSP', spawnFn, home, limitMs: 30000 });",
+    "console.log('NOT INTERRUPTED');",
+  ].join('\n'));
+  const out = await new Promise((resolve) => {
+    let text = '';
+    const p = spawn(process.execPath, [script, JSON.stringify(s), home], { stdio: ['ignore', 'pipe', 'inherit'] });
+    p.stdout.on('data', (c) => { text += c; });
+    p.on('close', (code) => resolve({ code, text }));
+  });
+  assert.equal(out.code, 130); assert.equal(out.text.includes('NOT INTERRUPTED'), false);
+  assert.equal(fs.existsSync(vspCacheFile(s, home)), false); assert.equal(fs.existsSync(workDir(s)), false);
+  assert.equal(fs.existsSync(lockFile(s)), false);
 });

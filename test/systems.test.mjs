@@ -148,8 +148,8 @@ test('export drops ids; import upserts by name including protected fields', () =
   upsertSystem({ name: 'e', env: 'qa', url: 'https://e.example.invalid', client: '100', user: 'u' });
   const data = exportSystems(); assert.equal(data.rapiaExport, 1); assert.equal('id' in data.systems[0], false);
   removeSystem('e'); data.systems[0].readOnly = false;
-  assert.deepEqual(importSystems(data), { added: ['e'], updated: [] }); assert.equal(findSystem('e').readOnly, false);
-  assert.deepEqual(importSystems(data), { added: [], updated: ['e'] }); assert.throws(() => importSystems({ systems: [] }));
+  assert.deepEqual(importSystems(data), { added: ['e'], updated: [], badNames: [] }); assert.equal(findSystem('e').readOnly, false);
+  assert.deepEqual(importSystems(data), { added: [], updated: ['e'], badNames: [] }); assert.throws(() => importSystems({ systems: [] }));
 });
 
 test('a name made only of digits is invalid, and findSystemByName never reads a number as a list position', () => {

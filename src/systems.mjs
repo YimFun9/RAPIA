@@ -304,7 +304,8 @@ export function nameIsSafe(name) {
 }
 
 /**
- * The name as it goes into a suggested command: the name itself, or the placeholder <이름> for an older name with
+ * The name as it goes into a suggested command: the name itself, or a placeholder (the Korean word for name in angle
+ * brackets) for an older name with
  * characters that would change the command. nameNote gives the sentence that then says where to find the name.
  */
 export function nameInCommand(name) {
@@ -445,6 +446,11 @@ function planImport(data, skip) {
         items.push({ name: before.name, created: false, skipped: true, changes: [] });
         return;
       }
+      // A new item whose name has a character new names may not have is skipped; the others are still imported.
+      if (!before && nameCharProblems(rest.name).length) {
+        items.push({ name: label, created: false, skipped: true, badName: true, changes: [] });
+        return;
+      }
       const r = applyUpsert(systems, rest, { allowProtected: true });
       const changes = before
         ? IMPORT_CONFIRM_FIELDS.filter((k) => !sameValue(before[k], r.system[k])).map((k) => ({ field: k, from: before[k], to: r.system[k] }))
@@ -472,5 +478,6 @@ export function importSystems(data, opts = {}) {
   return {
     added: items.filter((x) => x.created).map((x) => x.name),
     updated: items.filter((x) => !x.created && !x.skipped).map((x) => x.name),
+    badNames: items.filter((x) => x.badName).map((x) => x.name),
   };
 }

@@ -8,7 +8,7 @@ import {
   listSystems, findSystem, upsertSystem, removeSystem, validateSystem, maskUser,
   exportSystems, importSystems, previewImport, rejectedExtraArgs, extraArgsMessage,
   canonicalExtraArgs, findSimilarSystem, nameProblems, renameSystem, envShown, restoreSystem, removeSystemById,
-  nameInCommand, nameNote,
+  nameInCommand, nameNote, nameCharProblems,
 } from './systems.mjs';
 import { setSecretAsync, deleteSecret, secretBackend, hasSecret } from './secrets.mjs';
 import { clearAuthFailures, isAuthBlocked } from './authguard.mjs';
@@ -204,14 +204,20 @@ const fieldProblems = (key, value) => validateSystem({ ...VALID_SAMPLE, [key]: v
 const FIELD_TRIES = 3;
 
 /** Empty a cookie file to its header line: the address changed, so its cookies belong to the old address (M-8). */
-function clearCookieFile(ctx, file) {
+function clearCookieFile(ctx, system) {
+  const file = system.cookieFile;
   try {
     writeCookieFile(file, COOKIE_HEADER);
     ctx.out(COOKIES_CLEARED);
+    const others = cookieFileSharers(system);
+    if (others.length) ctx.out(`같은 쿠키 파일을 쓰는 다른 시스템(${others.map((o) => o.name).join(', ')})의 쿠키도 지워졌습니다.`);
   } catch (err) {
     ctx.out(`쿠키 파일을 비우지 못했습니다: ${file} (${err?.code ?? '오류'}). 직접 비우고 rapia system cookie 또는 rapia system login으로 다시 받으세요.`);
   }
 }
+
+/** The line for a rollback that itself failed: nothing may be claimed as unchanged (review 3, I-2). */
+const rollbackFailed = (name) => `되돌리지 못했습니다. 저장된 값이 일부 바뀌었을 수 있으니 rapia system edit ${quoted(name)}으로 확인하세요.${nameNote(name)}`;
 
 /** Remove the browser profiles no registered system maps to (after a remove or a customer change). Never throws. */
 function prune() {
@@ -227,11 +233,17 @@ const pathKey = (p) => {
  * Before cookies are written to s.cookieFile: when other registered cookie systems use the same file, they are named
  * and a typed yes is needed. Returns true when writing may go on.
  */
-async function confirmSharedCookieFile(ctx, s) {
-  let others = [];
+/** The other registered cookie systems that use the same cookie file as s ([] when the registry cannot be read). */
+function cookieFileSharers(s) {
   try {
-    others = listSystems().filter((o) => o.id !== s.id && o.auth === 'cookie' && o.cookieFile && pathKey(o.cookieFile) === pathKey(s.cookieFile));
-  } catch { /* the registry was read a moment ago */ }
+    return listSystems().filter((o) => o.id !== s.id && o.auth === 'cookie' && o.cookieFile && pathKey(o.cookieFile) === pathKey(s.cookieFile));
+  } catch {
+    return [];
+  }
+}
+
+async function confirmSharedCookieFile(ctx, s) {
+  const others = cookieFileSharers(s);
   if (others.length === 0) return true;
   ctx.out(`이 쿠키 파일은 다른 시스템도 씁니다: ${others.map((o) => o.name).join(', ')}`);
   if (await ctx.yes('덮어쓰면 그 시스템의 쿠키도 바뀝니다. 덮어쓸까요? (yes 입력)')) return true;
@@ -275,6 +287,8 @@ async function systemAdd(ctx) {
     if (!name) { ctx.out('이름이 비어 있습니다.'); return 1; }
     existing = registered.find((s) => s.name === name) ?? null;
     if (existing) break;
+    // An existing name typed with another case or spacing (an older name included) goes to the question below.
+    if (findSimilarSystem(name)) break;
     const problems = nameProblems(name).filter((p) => !p.startsWith('같은 이름의 시스템'));
     if (problems.length === 0) break;
     ctx.out(problems.join('\n'));
@@ -380,13 +394,16 @@ async function systemAdd(ctx) {
   const changed = [...r.changed];
   let createdCookieFile = null;
 
-  // All-or-nothing from here on: any failure puts the registry back exactly as it was (R8).
+  // All-or-nothing from here on: any failure puts the registry back exactly as it was (R8). Returns false when the
+  // registry could not be put back.
   const rollback = () => {
+    let ok = true;
     try {
       if (r.created) removeSystemById(system.id);
       else restoreSystem(existing);
-    } catch { /* best effort */ }
-    if (createdCookieFile) { try { fs.rmSync(createdCookieFile, { force: true }); } catch { /* best effort */ } }
+    } catch { ok = false; }
+    if (createdCookieFile) { try { fs.rmSync(createdCookieFile, { force: true }); } catch { /* an empty file stays */ } }
+    return ok;
   };
   try {
     if (auth === 'cookie' && !cookieFile) {
@@ -397,9 +414,9 @@ async function systemAdd(ctx) {
       if (!changed.includes('cookieFile')) changed.push('cookieFile');
     }
   } catch (err) {
-    rollback();
+    const restored = rollback();
     ctx.out(`쿠키 파일을 준비하지 못했습니다: ${err.message}`);
-    ctx.out('아무것도 저장하지 않았습니다.');
+    ctx.out(restored ? '아무것도 저장하지 않았습니다.' : rollbackFailed(name));
     return 1;
   }
 
@@ -408,9 +425,9 @@ async function systemAdd(ctx) {
       await ctx.saveSecret(system.id, password, { url: system.url, user: system.user });
       changed.push('password');
     } catch (err) {
-      rollback();
+      const restored = rollback();
       ctx.out(`비밀번호를 저장하지 못했습니다: ${err.message}`);
-      ctx.out('아무것도 저장하지 않았습니다.');
+      ctx.out(restored ? '아무것도 저장하지 않았습니다.' : rollbackFailed(name));
       return 1;
     }
   }
@@ -426,7 +443,7 @@ async function systemAdd(ctx) {
     }
     if (existing.auth === 'cookie' && existing.cookieFile) ctx.out(`쿠키 파일은 지우지 않았습니다: ${existing.cookieFile}`);
   }
-  if (urlChanged && existing.auth === 'cookie' && auth === 'cookie') clearCookieFile(ctx, system.cookieFile);
+  if (urlChanged && existing.auth === 'cookie' && auth === 'cookie') clearCookieFile(ctx, system);
   if (existing && (existing.customer || '') !== (system.customer || '')) prune();
   if (auth === 'cookie') ctx.out(`쿠키 파일 위치: ${system.cookieFile}`);
   if (auth === 'cookie') ctx.out(`브라우저에서 이 시스템에 로그인하고 쿠키 확장 프로그램의 Copy를 누른 뒤 rapia system cookie ${quoted(system.name)}을 실행하면 이 파일에 저장됩니다.${nameNote(system.name)}`);
@@ -626,15 +643,16 @@ async function systemSetUrl(ctx, args) {
       changed.push('password');
     } catch (err) {
       // The record goes back exactly as it was before this command (R8).
-      try { restoreSystem(s); } catch { /* best effort */ }
+      let restored = true;
+      try { restoreSystem(s); } catch { restored = false; }
       ctx.out(`비밀번호를 저장하지 못했습니다: ${err.message}`);
-      ctx.out('아무것도 저장하지 않았습니다.');
+      ctx.out(restored ? '아무것도 저장하지 않았습니다.' : rollbackFailed(s.name));
       return 1;
     }
   }
   ctx.log('system_saved', { system: s.name, created: false, changed });
   ctx.out('주소를 바꿨습니다.');
-  if (s.auth === 'cookie') clearCookieFile(ctx, s.cookieFile);
+  if (s.auth === 'cookie') clearCookieFile(ctx, s);
   if (password) secretNotice(ctx);
   return 0;
 }
@@ -727,7 +745,10 @@ function editName(ctx, s, next) {
   return true;
 }
 
-/** Ask for and save one field of s. Returns true when something was saved. */
+// What editField returns when a failed step could not be put back: the command ends with code 1.
+const ROLLBACK_FAILED = 'rollback_failed';
+
+/** Ask for and save one field of s. Returns true when something was saved, ROLLBACK_FAILED as said above. */
 async function editField(ctx, s, f) {
   const passwordAuth = s.auth === 'saml' || s.auth === 'basic';
   if (s.auth === 'cookie' && (f.key === 'user' || f.key === 'password')) {
@@ -799,16 +820,18 @@ async function editField(ctx, s, f) {
       changed.push('password');
     } catch (err) {
       // The record goes back exactly as it was before this step (R8).
-      try { restoreSystem(s); } catch { /* best effort */ }
+      let restored = true;
+      try { restoreSystem(s); } catch { restored = false; }
       ctx.out(`비밀번호를 저장하지 못했습니다: ${err.message}`);
-      ctx.out('바꾸지 않았습니다.');
-      return false;
+      if (restored) { ctx.out('바꾸지 않았습니다.'); return false; }
+      ctx.out(rollbackFailed(s.name));
+      return ROLLBACK_FAILED;
     }
   }
   ctx.log('system_saved', { system: s.name, created: false, changed });
   ctx.out(`${f.label}: ${fieldShown(s, f.key)} -> ${fieldShown(r.system, f.key)}`);
   if (envLocked) ctx.out(`환경이 ${envShown(next)}로 바뀌어 읽기 전용으로 바꿨습니다.`);
-  if (f.key === 'url' && s.auth === 'cookie') clearCookieFile(ctx, s.cookieFile);
+  if (f.key === 'url' && s.auth === 'cookie') clearCookieFile(ctx, s);
   if (f.key === 'customer') prune();
   if (f.key === 'env' && next === 'dev' && r.system.readOnly !== false) ctx.out('쓰기를 허용하려면 13번 읽기 전용에서 off로 바꾸세요.');
   if (password) secretNotice(ctx);
@@ -840,7 +863,9 @@ async function systemEdit(ctx, args) {
     if (!answer) break;
     const f = /^\d+$/.test(answer) ? EDIT_FIELDS.find((x) => x.n === Number(answer)) : undefined;
     if (!f) { ctx.out('1부터 13까지의 번호를 입력하세요.'); continue; }
-    if (await editField(ctx, s, f)) changedAny = true;
+    const done = await editField(ctx, s, f);
+    if (done === ROLLBACK_FAILED) return 1;
+    if (done) changedAny = true;
   }
   if (changedAny) ctx.out(RECONNECT_NOTE);
   return 0;
@@ -963,7 +988,8 @@ async function systemImport(ctx, args) {
       skip.push(it.name);
     }
   }
-  const { added, updated } = importSystems(f.data, { skip });
+  const { added, updated, badNames } = importSystems(f.data, { skip });
+  for (const name of badNames) ctx.out(`${name}: 이름에 쓸 수 없는 문자가 있어 건너뜁니다.`);
   for (const name of added) ctx.log('system_saved', { system: name, created: true, changed: [], via: 'import' });
   for (const name of updated) ctx.log('system_saved', { system: name, created: false, changed: [], via: 'import' });
   ctx.out(`추가: ${added.length ? added.join(', ') : '없음'}`);
@@ -1021,6 +1047,11 @@ async function systemImportMcp(ctx, args) {
     }
     if (!c.auth) {
       ctx.out(`건너뜀: ${c.name} - 쓸 수 있는 인증 정보(쿠키 파일 또는 사용자)가 없습니다.`);
+      continue;
+    }
+    // A new candidate whose name has a character new names may not have is skipped; the others go on.
+    if (!findSystem(c.name) && nameCharProblems(c.name).length) {
+      ctx.out(`${c.name}: 이름에 쓸 수 없는 문자가 있어 건너뜁니다.`);
       continue;
     }
     const parts = [`주소 ${c.url}`, `클라이언트 ${c.client ?? '없음'}`, `인증 ${c.auth ?? '미정'}`];
