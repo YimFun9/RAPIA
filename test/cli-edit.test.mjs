@@ -61,7 +61,7 @@ test('A: updating shows every current value as the default, the login id masked;
   assert.equal(await runCli(['system', 'add'], io), 0);
   const t = io.text();
   assert.ok(t.includes('기존 시스템 "full"을(를) 갱신합니다. 항목을 비워 두면 현재 값을 유지합니다.'));
-  for (const p of ['고객사 [cust]: ', '[DEV]: ', `[${OLDURL}]: `, '[100]: ', '[ABC]: ', '[EN]: ', '[saml]: ', '아이디 [user***@…]: ',
+  for (const p of ['고객사 (비우면 유지, - 입력 시 지움) [cust]: ', '[DEV]: ', `[${OLDURL}]: `, '[100]: ', '[ABC]: ', '[EN]: ', '[saml]: ', '아이디 [user***@…]: ',
     '(비우면 유지, - 입력 시 지움) [CB01]: ', '(비우면 유지, - 입력 시 지움) [/XXX_ATO/]: ']) {
     assert.ok(t.includes(p), p);
   }
@@ -312,4 +312,136 @@ test('B: rename follows the name rules and allows changing only the letter case 
   assert.match(io.text(), /이름을 숫자만으로 지을 수 없습니다/);
   assert.ok(findSystemByName('second')); assert.equal(findSystem('2').name, 'second');
   assert.equal(findSystem('1').name, 'First');
+});
+
+// ---------- review 2 ----------
+
+const failingSecret = { setSecret: async () => { throw new Error('made-up store failure'); } };
+const rawRecord = (name) => JSON.parse(fs.readFileSync(dataPath('systems.json'), 'utf8')).systems.find((x) => x.name === name);
+
+test('R8: system add (update) puts every field back when the password cannot be stored', async () => {
+  const s = seed('rb', { customer: 'old' }); bind(s);
+  const before = rawRecord('rb');
+  // customer, env, url, client, sid, language, auth, user kept; new SAP user id and CTS target; new password.
+  const io = ttyIo(['rb', '', '', '', '', '', '', '', '', 'NEWU', '/T/', 'Pw-N', 'Pw-N']);
+  assert.equal(await runCli(['system', 'add'], io, failingSecret), 1);
+  assert.ok(io.text().includes('아무것도 저장하지 않았습니다.'));
+  assert.deepEqual(rawRecord('rb'), before);
+  // A system created by the failing run is removed.
+  const io2 = ttyIo(['nw', '', '', 'https://nw.example.invalid', '100', '', '', 'saml', 'u', '', '', 'Pw', 'Pw']);
+  assert.equal(await runCli(['system', 'add'], io2, failingSecret), 1);
+  assert.equal(findSystemByName('nw'), null);
+});
+
+test('R8: system set-url puts every field back when the password cannot be stored', async () => {
+  const s = seed('su'); bind(s);
+  const before = rawRecord('su');
+  const io = ttyIo(['yes', 'Pw-N', 'Pw-N']);
+  assert.equal(await runCli(['system', 'set-url', 'su', NEWURL], io, failingSecret), 1);
+  assert.ok(io.text().includes('아무것도 저장하지 않았습니다.'));
+  assert.deepEqual(rawRecord('su'), before);
+});
+
+test('R8: system edit puts every field back when the password cannot be stored', async () => {
+  const s = seed('ed', { env: 'dev', readOnly: false }); bind(s);
+  const before = rawRecord('ed');
+  const io = ttyIo(['4', NEWURL, 'yes', 'Pw-N', 'Pw-N', '']);
+  assert.equal(await runCli(['system', 'edit', 'ed'], io, failingSecret), 0);
+  assert.ok(io.text().includes('바꾸지 않았습니다.'));
+  assert.deepEqual(rawRecord('ed'), before);
+});
+
+test('R2: a writable system moved to QA or PRD turns read-only in system add and system edit, also from QA to PRD', async () => {
+  const q = seed('wq', { env: 'qa', readOnly: false }); bind(q);
+  const io = ttyIo(['wq', '', 'PRD', '', '', '', '', '', '', '', '', '', '']);
+  assert.equal(await runCli(['system', 'add'], io), 0, io.text());
+  assert.equal(findSystemByName('wq').readOnly, true);
+  assert.ok(io.text().includes('환경이 PRD로 바뀌어 읽기 전용으로 설정했습니다.'));
+  seed('we', { env: 'qa', readOnly: false });
+  const io2 = ttyIo(['3', 'prd', '']);
+  assert.equal(await runCli(['system', 'edit', 'we'], io2), 0);
+  assert.equal(findSystemByName('we').readOnly, true); assert.equal(findSystemByName('we').env, 'prd');
+  assert.ok(io2.text().includes('환경이 PRD로 바뀌어 읽기 전용으로 바꿨습니다.'));
+});
+
+test('M-8: a changed address of a cookie system empties its cookie file (set-url, edit, add)', async () => {
+  const cookieFile = path.join(tmp, 'c.txt');
+  const MSG8 = '주소가 바뀌어 저장된 쿠키를 지웠습니다. rapia system cookie 또는 rapia system login으로 다시 받으세요.';
+  const fill = () => fs.writeFileSync(cookieFile, '# Netscape HTTP Cookie File\nold.example.invalid\tFALSE\t/\tTRUE\t0\tSAP_SESSIONID_ABC_100\tmade-up\n');
+  seed('ck', { auth: 'cookie', cookieFile, user: '' });
+  fill();
+  const a = ttyIo(['yes']);
+  assert.equal(await runCli(['system', 'set-url', 'ck', NEWURL], a), 0);
+  assert.equal(fs.readFileSync(cookieFile, 'utf8'), '# Netscape HTTP Cookie File\n'); assert.ok(a.text().includes(MSG8));
+  fill();
+  const b = ttyIo(['4', 'https://third.example.invalid', 'yes', '']);
+  assert.equal(await runCli(['system', 'edit', 'ck'], b), 0);
+  assert.equal(fs.readFileSync(cookieFile, 'utf8'), '# Netscape HTTP Cookie File\n'); assert.ok(b.text().includes(MSG8));
+  fill();
+  const c = ttyIo(['ck', '', '', 'https://fourth.example.invalid', '', '', '', '', '', '', '', 'yes']);
+  assert.equal(await runCli(['system', 'add'], c), 0, c.text());
+  assert.equal(fs.readFileSync(cookieFile, 'utf8'), '# Netscape HTTP Cookie File\n'); assert.ok(c.text().includes(MSG8));
+});
+
+test('review 2: system add checks the name and the auth method when typed; auth in any case is stored lower case', async () => {
+  const io = ttyIo(['2', 'a$b', 'good', '', '', 'https://g.example.invalid', '100', '', '', 'BASIC', 'u', '', '', 'Pw', 'Pw']);
+  assert.equal(await runCli(['system', 'add'], io, { setSecret: async () => {} }), 0, io.text());
+  const t = io.text();
+  assert.ok(t.includes('이름을 숫자만으로 지을 수 없습니다')); assert.ok(t.includes('이름에 쓸 수 없는 문자가 있습니다: $'));
+  assert.equal(findSystemByName('good').auth, 'basic'); assert.equal(findSystemByName('good').user, 'u');
+  const io2 = ttyIo(['bad', '', '', 'https://b.example.invalid', '100', '', '', 'ldap', 'saml', 'u', '', '', 'Pw', 'Pw']);
+  assert.equal(await runCli(['system', 'add'], io2, { setSecret: async () => {} }), 0, io2.text());
+  assert.ok(io2.text().includes('인증 방식은 saml, basic, cookie 중 하나여야 합니다.'));
+  assert.equal(findSystemByName('bad').auth, 'saml');
+});
+
+test('review 2: a single - clears customer (add and edit) and sid (edit, with yes); - is never stored', async () => {
+  const s = seed('cl', { customer: 'acme', sid: 'ABC' }); bind(s);
+  const io = ttyIo(['cl', '-', '', '', '', '', '', '', '', '', '', '', '']);
+  assert.equal(await runCli(['system', 'add'], io), 0, io.text());
+  assert.equal(findSystemByName('cl').customer, '');
+  assert.ok(io.text().includes('고객사 (비우면 유지, - 입력 시 지움) [acme]: '));
+  upsertSystem({ name: 'cl', customer: 'acme' }, { allowProtected: true });
+  const e = ttyIo(['2', '-', '6', '-', 'yes', '7', '-', '']);
+  assert.equal(await runCli(['system', 'edit', 'cl'], e), 0);
+  const r = findSystemByName('cl');
+  assert.equal(r.customer, ''); assert.equal(r.sid, ''); assert.notEqual(r.language, '-');
+  assert.ok(e.text().includes('이 항목은 지울 수 없습니다.'));
+  // A new system: - for the customer is no customer.
+  const n = ttyIo(['nc', '-', '', 'https://nc.example.invalid', '100', '', '', 'saml', 'u', '', '', 'Pw', 'Pw']);
+  assert.equal(await runCli(['system', 'add'], n, { setSecret: async () => {} }), 0);
+  assert.equal(findSystemByName('nc').customer, '');
+});
+
+test('review 2: changing the auth method in system add removes what belonged to the old one', async () => {
+  const s = seed('am'); bind(s);
+  const cookieFile = path.join(tmp, 'am.txt'); fs.writeFileSync(cookieFile, '');
+  const io = ttyIo(['am', '', '', '', '', '', '', 'cookie', cookieFile, '', '']);
+  assert.equal(await runCli(['system', 'add'], io), 0, io.text());
+  assert.equal(hasSecret(s.id), false); assert.ok(io.text().includes('인증 방식이 바뀌어 저장된 비밀번호를 지웠습니다.'));
+  const back = ttyIo(['am', '', '', '', '', '', '', 'saml', 'u2', '', '', 'Pw', 'Pw']);
+  assert.equal(await runCli(['system', 'add'], back, { setSecret: async () => {} }), 0, back.text());
+  assert.equal(findSystemByName('am').cookieFile, '');
+  assert.ok(back.text().includes(`쿠키 파일은 지우지 않았습니다: ${cookieFile}`)); assert.ok(fs.existsSync(cookieFile));
+});
+
+test('review 2: unblocking CreatePackage asks whether vsp was fixed; other tools keep their question', async () => {
+  const io = ttyIo(['no']);
+  assert.equal(await runCli(['tools', 'unblock', 'createpackage'], io), 1);
+  assert.ok(io.text().includes('패키지 생성은 vsp가 전송 계층을 보내지 못해 막아 둔 도구입니다. vsp가 고쳐진 것을 확인했습니까? (yes 입력)'));
+  const io2 = ttyIo(['no']);
+  assert.equal(await runCli(['tools', 'unblock', 'CloneObject'], io2), 1);
+  assert.ok(io2.text().includes('이 도구는 CTS를 지정할 수 없는 쓰기 도구입니다. 정말 풉니까? (yes 입력)'));
+});
+
+test('M-9: suggested commands carry a placeholder for an older name with command characters', async () => {
+  const s = seed('ok'); bind(s);
+  const file = dataPath('systems.json');
+  const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+  data.systems[0].name = 'old$name'; data.systems[0].readOnly = false;
+  fs.writeFileSync(file, JSON.stringify(data));
+  const io = ttyIo(['old$name', '', 'qa', '', '', '', '', '', '', '', '', '', '']);
+  assert.equal(await runCli(['system', 'add'], io), 0, io.text());
+  assert.ok(io.text().includes('rapia system readonly "<이름>" off를 실행하세요. (이름은 rapia system list에서 확인)'), io.text());
+  assert.equal(io.text().includes('readonly "old$name"'), false);
 });

@@ -5,9 +5,10 @@ import { isMainModule } from './is-main.mjs';
 import { dataPath } from './paths.mjs';
 import { getSetting, setSetting } from './store.mjs';
 import {
-  listSystems, findSystem, findSystemByName, upsertSystem, removeSystem, validateSystem, maskUser,
-  describeSystem, exportSystems, importSystems, previewImport, rejectedExtraArgs, extraArgsMessage,
-  canonicalExtraArgs, findSimilarSystem, nameProblems, renameSystem, envShown,
+  listSystems, findSystem, upsertSystem, removeSystem, validateSystem, maskUser,
+  exportSystems, importSystems, previewImport, rejectedExtraArgs, extraArgsMessage,
+  canonicalExtraArgs, findSimilarSystem, nameProblems, renameSystem, envShown, restoreSystem, removeSystemById,
+  nameInCommand, nameNote,
 } from './systems.mjs';
 import { setSecretAsync, deleteSecret, secretBackend, hasSecret } from './secrets.mjs';
 import { clearAuthFailures, isAuthBlocked } from './authguard.mjs';
@@ -19,7 +20,7 @@ import { doctorReport } from './doctor.mjs';
 import { ask, askHidden, isAbort, markBusy } from './prompt.mjs';
 import { withProgress, width } from './progress.mjs';
 import { selectCookies, writeCookieFile, hostOf, realClipboard } from './cookie-paste.mjs';
-import { browserLogin, profileDir, removeProfileIfUnused } from './browser-login.mjs';
+import { browserLogin, hasLoggedIn, pruneProfiles } from './browser-login.mjs';
 import {
   ensureShim, shimDir, pathHasDir, withDirAdded, withDirRemoved, realPathSetup, registryHasShimDir,
 } from './shim.mjs';
@@ -70,6 +71,11 @@ export const USAGE = [
 
 const WARN_URL = '주소를 바꾸면 비번을 다시 입력해 새 주소로 보내게 됩니다. 새 주소가 맞습니까? (yes 입력)';
 const WARN_UNBLOCK_TOOL = '이 도구는 CTS를 지정할 수 없는 쓰기 도구입니다. 정말 풉니까? (yes 입력)';
+const WARN_UNBLOCK_PACKAGE = '패키지 생성은 vsp가 전송 계층을 보내지 못해 막아 둔 도구입니다. vsp가 고쳐진 것을 확인했습니까? (yes 입력)';
+const COOKIES_CLEARED = '주소가 바뀌어 저장된 쿠키를 지웠습니다. rapia system cookie 또는 rapia system login으로 다시 받으세요.';
+const COOKIE_HEADER = '# Netscape HTTP Cookie File\n';
+/** A suggested command with the system's name in it (a placeholder for an older name with command characters). */
+const quoted = (name) => `"${nameInCommand(name)}"`;
 const WARN_VSP_DOWNLOAD = 'vsp를 GitHub(oisee/vibing-steampunk)에서 내려받습니다. 계속합니까? (yes 입력)';
 const RECONNECT_NOTE = '이미 연결된 세션에는 다시 연결한 뒤에 적용됩니다.';
 const TTY_ONLY = '이 명령은 사용자가 터미널에서 직접 실행해야 합니다.';
@@ -192,10 +198,46 @@ function systemList(ctx) {
 const KEEP_OR_CLEAR = '(비우면 유지, - 입력 시 지움)';
 
 // A record that passes validateSystem: one field at a time is put into it to check an answer right when it is typed.
-const VALID_SAMPLE = Object.freeze({ name: 'x', url: 'https://x', client: '000', env: 'dev', auth: 'cookie', cookieFile: 'x', readOnly: true });
+const VALID_SAMPLE = Object.freeze({ name: 'x', url: 'https://x', client: '000', env: 'dev', auth: 'cookie', cookieFile: 'x', user: 'x', readOnly: true });
 const fieldProblems = (key, value) => validateSystem({ ...VALID_SAMPLE, [key]: value });
 // A wrong answer is asked again this many times at most; after that the final check refuses the whole record.
 const FIELD_TRIES = 3;
+
+/** Empty a cookie file to its header line: the address changed, so its cookies belong to the old address (M-8). */
+function clearCookieFile(ctx, file) {
+  try {
+    writeCookieFile(file, COOKIE_HEADER);
+    ctx.out(COOKIES_CLEARED);
+  } catch (err) {
+    ctx.out(`쿠키 파일을 비우지 못했습니다: ${file} (${err?.code ?? '오류'}). 직접 비우고 rapia system cookie 또는 rapia system login으로 다시 받으세요.`);
+  }
+}
+
+/** Remove the browser profiles no registered system maps to (after a remove or a customer change). Never throws. */
+function prune() {
+  try { pruneProfiles(listSystems()); } catch { /* the folder stays; README says where it is */ }
+}
+
+const pathKey = (p) => {
+  const r = path.resolve(String(p));
+  return process.platform === 'win32' ? r.toLowerCase() : r;
+};
+
+/**
+ * Before cookies are written to s.cookieFile: when other registered cookie systems use the same file, they are named
+ * and a typed yes is needed. Returns true when writing may go on.
+ */
+async function confirmSharedCookieFile(ctx, s) {
+  let others = [];
+  try {
+    others = listSystems().filter((o) => o.id !== s.id && o.auth === 'cookie' && o.cookieFile && pathKey(o.cookieFile) === pathKey(s.cookieFile));
+  } catch { /* the registry was read a moment ago */ }
+  if (others.length === 0) return true;
+  ctx.out(`이 쿠키 파일은 다른 시스템도 씁니다: ${others.map((o) => o.name).join(', ')}`);
+  if (await ctx.yes('덮어쓰면 그 시스템의 쿠키도 바뀝니다. 덮어쓸까요? (yes 입력)')) return true;
+  ctx.out('저장하지 않았습니다.');
+  return false;
+}
 
 async function systemAdd(ctx) {
   const io = ctx.io;
@@ -224,9 +266,20 @@ async function systemAdd(ctx) {
     ctx.out('등록된 시스템:');
     for (const line of listLines(registered)) ctx.out(line);
   }
-  let name = (await ask('이름: ', io)).trim();
-  if (!name) { ctx.out('이름이 비어 있습니다.'); return 1; }
-  let existing = registered.find((s) => s.name === name) ?? null;
+  // The name is checked when typed: an existing name (even an older one with command characters) updates that
+  // system; a new one must not be digits only or contain command characters, and is asked again otherwise.
+  let name = '';
+  let existing = null;
+  for (let i = 0; ; i += 1) {
+    name = (await ask('이름: ', io)).trim();
+    if (!name) { ctx.out('이름이 비어 있습니다.'); return 1; }
+    existing = registered.find((s) => s.name === name) ?? null;
+    if (existing) break;
+    const problems = nameProblems(name).filter((p) => !p.startsWith('같은 이름의 시스템'));
+    if (problems.length === 0) break;
+    ctx.out(problems.join('\n'));
+    if (i + 1 >= FIELD_TRIES) { ctx.out('아무것도 저장하지 않았습니다.'); return 1; }
+  }
   if (!existing) {
     // A name that differs only by letter case or whitespace is most likely a typo for an existing system.
     const similar = findSimilarSystem(name);
@@ -245,7 +298,7 @@ async function systemAdd(ctx) {
     }
   }
   if (existing) ctx.out(`기존 시스템 "${existing.name}"을(를) 갱신합니다. 항목을 비워 두면 현재 값을 유지합니다.`);
-  // The optional fields: empty keeps the current value, a single - clears it.
+  // The optional fields: empty keeps the current value, a single - clears it (and is never stored).
   const optional = async (labelNew, labelExisting, current) => {
     const label = existing ? `${labelExisting} ${KEEP_OR_CLEAR}` : labelNew;
     const answer = (await ask(`${label}${current ? ` [${current}]` : ''}: `, io)).trim();
@@ -253,13 +306,14 @@ async function systemAdd(ctx) {
     return answer || current || '';
   };
   const e = existing ?? {};
-  const customer = await field('고객사', e.customer);
+  const customer = await optional('고객사', '고객사', e.customer);
   const env = await checked('env', '환경 (DEV/QA/PRD)', e.env, 'dev', (v) => v.toLowerCase(), envShown);
   const url = await checked('url', '주소 (https://...)', e.url);
   const client = await checked('client', '클라이언트 (숫자 3자리, 예: 100)', e.client);
   const sid = await checked('sid', '시스템 ID (영문과 숫자 3자, 예: ABC, 비워도 됨)', e.sid);
   const language = (await checked('language', '언어', e.language, 'KO')).toUpperCase();
-  const auth = await field('인증 방식 (saml/basic/cookie)', e.auth, 'saml');
+  // Accepted in any case, stored lower case, checked when typed.
+  const auth = await checked('auth', '인증 방식 (saml/basic/cookie)', e.auth, 'saml', (v) => v.toLowerCase());
 
   let user = existing?.user ?? '';
   let cookieFile = existing?.auth === 'cookie' ? existing.cookieFile : '';
@@ -277,21 +331,23 @@ async function systemAdd(ctx) {
   // there (system edit and rapia_system_save can still set it).
   const softwareComponent = existing?.softwareComponent ?? '';
 
+  // A writable system whose environment becomes QA or PRD turns read-only (R2).
+  const envLocked = Boolean(existing) && env !== existing.env && (env === 'qa' || env === 'prd') && existing.readOnly === false;
   // Validate before asking for the password, so a typo does not cost two password entries.
   const cand = {
     name, customer, env, url, client, sid, language, auth, user, cookieFile: cookieFile || 'pending', sapUser, transportTarget,
     softwareComponent,
-    readOnly: existing ? existing.readOnly || (existing.env === 'dev' && env !== 'dev') : env !== 'dev',
+    readOnly: existing ? existing.readOnly || envLocked : env !== 'dev',
     extraArgs: existing ? existing.extraArgs : [],
   };
-  const envLocked = Boolean(existing) && existing.env === 'dev' && env !== 'dev' && (env === 'qa' || env === 'prd');
   const problems = validateSystem(cand);
   if (problems.length > 0) {
     ctx.out(problems.join('\n'));
     ctx.out('아무것도 저장하지 않았습니다.');
     return 1;
   }
-  if (existing && cand.url.replace(/\/+$/, '') !== existing.url) {
+  const urlChanged = Boolean(existing) && cand.url.replace(/\/+$/, '') !== existing.url;
+  if (urlChanged) {
     ctx.out(`주소 변경: ${existing.url} -> ${cand.url.replace(/\/+$/, '')}`);
     if (!(await ctx.yes(WARN_URL))) { ctx.out('취소했습니다. 아무것도 저장하지 않았습니다.'); return 1; }
   }
@@ -312,6 +368,8 @@ async function systemAdd(ctx) {
   const input = { name, customer, env, url, client, sid, language, auth };
   if (passwordNeeded) input.user = user;
   if (auth === 'cookie') input.cookieFile = cookieFile || dataPath('cookies', 'pending.txt');
+  // Leaving cookie auth: the record no longer names the cookie file (the file itself stays and is named below).
+  else if (existing?.auth === 'cookie') input.cookieFile = '';
   // An existing value cleared with - is saved as empty.
   if (sapUser || existing?.sapUser) input.sapUser = sapUser;
   if (transportTarget || existing?.transportTarget) input.transportTarget = transportTarget;
@@ -320,22 +378,21 @@ async function systemAdd(ctx) {
   const r = upsertSystem(input, { allowProtected: true });
   let system = r.system;
   const changed = [...r.changed];
+  let createdCookieFile = null;
 
-  // All-or-nothing from here on: any failure restores the previous registry state.
+  // All-or-nothing from here on: any failure puts the registry back exactly as it was (R8).
   const rollback = () => {
     try {
-      if (r.created) removeSystem(system.name);
-      else {
-        const { id, ...old } = existing;
-        upsertSystem(old, { allowProtected: true });
-      }
+      if (r.created) removeSystemById(system.id);
+      else restoreSystem(existing);
     } catch { /* best effort */ }
+    if (createdCookieFile) { try { fs.rmSync(createdCookieFile, { force: true }); } catch { /* best effort */ } }
   };
   try {
     if (auth === 'cookie' && !cookieFile) {
       const file = dataPath('cookies', `${system.id}.txt`);
       fs.mkdirSync(dataPath('cookies'), { recursive: true });
-      if (!fs.existsSync(file)) fs.writeFileSync(file, '', { mode: 0o600 });
+      if (!fs.existsSync(file)) { fs.writeFileSync(file, '', { mode: 0o600 }); createdCookieFile = file; }
       system = upsertSystem({ name: system.name, cookieFile: file }, { allowProtected: true }).system;
       if (!changed.includes('cookieFile')) changed.push('cookieFile');
     }
@@ -361,9 +418,18 @@ async function systemAdd(ctx) {
     ctx.log('system_saved', { system: system.name, created: r.created, changed });
   }
   ctx.out(`${r.created ? '등록했습니다' : '갱신했습니다'}: ${system.name}${system.readOnly ? ' (읽기 전용)' : ''}`);
-  if (envLocked) ctx.out(`환경이 ${envShown(env)}로 바뀌어 읽기 전용으로 설정했습니다. 쓰기를 허용하려면 rapia system readonly "${system.name}" off를 실행하세요.`);
+  if (envLocked) ctx.out(`환경이 ${envShown(env)}로 바뀌어 읽기 전용으로 설정했습니다. 쓰기를 허용하려면 rapia system readonly ${quoted(system.name)} off를 실행하세요.${nameNote(system.name)}`);
+  // The auth method changed: what belonged to the old one is not left as if it were still used.
+  if (existing && existing.auth !== auth) {
+    if ((existing.auth === 'saml' || existing.auth === 'basic') && auth === 'cookie') {
+      try { deleteSecret(system.id); ctx.out('인증 방식이 바뀌어 저장된 비밀번호를 지웠습니다.'); } catch { ctx.out('저장된 비밀번호를 지우지 못했습니다. rapia doctor로 확인하세요.'); }
+    }
+    if (existing.auth === 'cookie' && existing.cookieFile) ctx.out(`쿠키 파일은 지우지 않았습니다: ${existing.cookieFile}`);
+  }
+  if (urlChanged && existing.auth === 'cookie' && auth === 'cookie') clearCookieFile(ctx, system.cookieFile);
+  if (existing && (existing.customer || '') !== (system.customer || '')) prune();
   if (auth === 'cookie') ctx.out(`쿠키 파일 위치: ${system.cookieFile}`);
-  if (auth === 'cookie') ctx.out(`브라우저에서 이 시스템에 로그인하고 쿠키 확장 프로그램의 Copy를 누른 뒤 rapia system cookie "${system.name}"을 실행하면 이 파일에 저장됩니다.`);
+  if (auth === 'cookie') ctx.out(`브라우저에서 이 시스템에 로그인하고 쿠키 확장 프로그램의 Copy를 누른 뒤 rapia system cookie ${quoted(system.name)}을 실행하면 이 파일에 저장됩니다.${nameNote(system.name)}`);
   if (password) secretNotice(ctx);
   return 0;
 }
@@ -395,9 +461,10 @@ const COOKIE_HOW = '브라우저에서 이 시스템 화면을 연 채로 쿠키
 
 /**
  * Store cookies copied from a logged-in browser for a cookie-auth system: from the clipboard, or from a file the
- * user exported. Only the cookies of this system are kept, a login session cookie must be among them, and a
- * session cookie that names another system or client is refused. Values are never printed or logged.
- * deps.clipboard = { read, clear } replaces the real clipboard (tests).
+ * user exported. Only the cookies of this system are kept, a login session cookie must be among them, and session
+ * cookies that name another system or client are dropped (the copy is refused when no session of this system is
+ * left). Values are never printed or logged. Once cookie lines were read from the clipboard it is emptied, also when
+ * nothing is stored. deps.clipboard = { read, clear } replaces the real clipboard (tests).
  */
 async function systemCookie(ctx, args) {
   if (args.length > 2) throw usage();
@@ -409,6 +476,7 @@ async function systemCookie(ctx, args) {
   }
   ctx.out(`시스템: ${s.name}`);
   ctx.out(`주소: ${s.url}`);
+  if (!(await confirmSharedCookieFile(ctx, s))) return 1;
   const file = args[1];
   const clipboard = file ? null : (ctx.deps.clipboard === undefined ? realClipboard() : ctx.deps.clipboard);
   let text;
@@ -416,20 +484,31 @@ async function systemCookie(ctx, args) {
     try { text = fs.readFileSync(file, 'utf8'); } catch { ctx.out(`파일을 읽지 못했습니다: ${file}`); return 1; }
   } else {
     if (!clipboard) {
-      ctx.out('이 환경에서는 클립보드를 읽을 수 없습니다. 쿠키를 파일로 내보낸 뒤 rapia system cookie "<이름>" <파일>로 실행하세요.');
+      ctx.out(`이 환경에서는 클립보드를 읽을 수 없습니다. 쿠키를 파일로 내보낸 뒤 rapia system cookie ${quoted(s.name)} <파일>로 실행하세요.${nameNote(s.name)}`);
       return 1;
     }
     try { text = await withProgress(ctx.io, '클립보드를 읽는 중', async () => clipboard.read()); }
     catch (err) { ctx.out(err?.message ?? String(err)); return 1; }
   }
+  const emptyClipboard = async () => {
+    if (!clipboard) return;
+    try {
+      await withProgress(ctx.io, '클립보드를 비우는 중', async () => clipboard.clear());
+      ctx.out('클립보드를 비웠습니다.');
+    } catch {
+      ctx.out('클립보드를 비우지 못했습니다. 다른 것을 한 번 복사해 쿠키가 남지 않게 하세요.');
+    }
+  };
   const picked = selectCookies(text, s);
   if (!picked.ok) {
     const where = file ? '파일' : '클립보드';
     if (picked.reason === 'none') ctx.out(`${where}에 쿠키가 없습니다. ${COOKIE_HOW}`);
     else if (picked.reason === 'other_site') ctx.out(`${where}의 쿠키가 이 시스템(${hostOf(s.url)})의 것이 아닙니다(복사된 사이트: ${picked.domains.join(', ')}). ${COOKIE_HOW}`);
     else if (picked.reason === 'no_session') ctx.out(`로그인 세션 쿠키(SAP_SESSIONID_...)가 없습니다. 브라우저에서 이 시스템에 로그인한 뒤 다시 복사하세요.`);
-    else ctx.out(`쿠키가 다른 시스템의 것입니다(쿠키: ${picked.found.sid}/${picked.found.client}, 등록: ${String(s.sid || '-').toUpperCase()}/${s.client}). 저장하지 않았습니다.`);
+    else ctx.out(`쿠키가 다른 시스템의 것입니다(쿠키: ${picked.found.sid}/${picked.found.client}, 등록: ${String(s.sid || '-').toUpperCase()}/${s.client}).`);
     ctx.out('저장하지 않았습니다.');
+    // Cookie lines were read (only "none" had none): they do not stay in the clipboard.
+    if (picked.reason !== 'none') await emptyClipboard();
     return 1;
   }
   // The values must never reach a log line.
@@ -438,21 +517,21 @@ async function systemCookie(ctx, args) {
     writeCookieFile(s.cookieFile, picked.text);
   } catch (err) {
     ctx.out(`쿠키 파일에 쓰지 못했습니다: ${s.cookieFile} (${err?.code ?? '오류'})`);
+    await emptyClipboard();
     return 1;
   }
   ctx.log('system_saved', { system: s.name, created: false, changed: ['cookie'] });
   ctx.out(`쿠키 ${picked.cookies.length}개를 저장했습니다(세션: ${picked.sessionNames.join(', ')}).`);
+  if (picked.dropped && picked.dropped.length) ctx.out(`다른 시스템이나 클라이언트의 세션 쿠키는 저장하지 않았습니다: ${picked.dropped.join(', ')}`);
   ctx.out(`쿠키 파일: ${s.cookieFile}`);
-  if (clipboard) {
-    try {
-      await withProgress(ctx.io, '클립보드를 비우는 중', async () => clipboard.clear());
-      ctx.out('클립보드를 비웠습니다.');
-    } catch {
-      ctx.out('클립보드를 비우지 못했습니다. 다른 것을 한 번 복사해 쿠키가 남지 않게 하세요.');
-    }
-  }
+  await emptyClipboard();
   ctx.out(RECONNECT_NOTE);
   return 0;
+}
+
+/** The lines naming files a browser login could not remove (the session cache holds a session). */
+function leftoverLines(ctx, r) {
+  for (const p of Array.isArray(r && r.leftovers) ? r.leftovers : []) ctx.out(`지우지 못한 파일이 있습니다. 직접 지우세요: ${p}`);
 }
 
 /**
@@ -462,6 +541,8 @@ async function systemCookie(ctx, args) {
  */
 async function systemLogin(ctx, args) {
   if (args.length !== 1) throw usage();
+  // Profiles of systems that are gone (or whose customer changed) are removed first.
+  prune();
   const s = needSystem(ctx, args[0]);
   if (!s) return 1;
   if (s.auth !== 'cookie') {
@@ -470,21 +551,31 @@ async function systemLogin(ctx, args) {
   }
   ctx.out(`시스템: ${s.name}`);
   ctx.out(`주소: ${s.url}`);
+  if (!(await confirmSharedCookieFile(ctx, s))) return 1;
   const vsp = await withProgress(ctx.io, 'vsp를 확인하는 중', () => resolveVsp(ctx.vspDeps));
   if (vsp.error) { ctx.out(vsp.error); return 1; }
-  const usedBefore = fs.existsSync(profileDir(s));
   ctx.out('브라우저 창이 열리면 그 창에서 로그인하세요(2단계 인증 포함). 최대 10분 기다립니다.');
+  let usedBefore = false;
+  try { usedBefore = hasLoggedIn(s); } catch { /* a fresh login */ }
   if (usedBefore) ctx.out('이전 로그인이 남아 있으면 창 없이 끝납니다. 창이 필요하면 1분쯤 뒤에 열립니다.');
   const run = ctx.deps.browserLogin ?? browserLogin;
   const r = await withProgress(ctx.io, '브라우저 로그인을 기다리는 중', async () => run(s, { vspPath: vsp.path }));
   if (!r.ok) {
+    if (r.reason === 'busy') { ctx.out('이 고객사의 브라우저 로그인이 이미 진행 중입니다. 끝난 뒤 다시 실행하세요.'); return 1; }
+    if (r.reason === 'host') {
+      ctx.out('로그인한 주소가 등록된 주소와 다릅니다. 저장하지 않았습니다.');
+      leftoverLines(ctx, r);
+      return 1;
+    }
     if (r.reason === 'timeout') ctx.out('시간 안에 로그인이 끝나지 않았습니다. 다시 실행하세요.');
     else if (r.reason === 'start') ctx.out(`브라우저 로그인을 시작하지 못했습니다(${r.detail}).`);
     else if (r.reason === 'no_session') ctx.out('로그인된 세션을 받지 못했습니다. 다시 실행하세요.');
     else ctx.out(`브라우저 로그인이 실패했습니다${r.detail ? `: ${r.detail}` : '.'}`);
     ctx.out('저장하지 않았습니다.');
+    leftoverLines(ctx, r);
     return 1;
   }
+  leftoverLines(ctx, r);
   const picked = selectCookies(r.text, s);
   if (!picked.ok) {
     if (picked.reason === 'other_system') ctx.out(`로그인한 시스템이 등록 정보와 다릅니다(로그인: ${picked.found.sid}/${picked.found.client}, 등록: ${String(s.sid || '-').toUpperCase()}/${s.client}).`);
@@ -534,7 +625,8 @@ async function systemSetUrl(ctx, args) {
       await ctx.saveSecret(s.id, password, { url: next, user: s.user });
       changed.push('password');
     } catch (err) {
-      try { upsertSystem({ name: s.name, url: s.url }, { allowProtected: true }); } catch { /* best effort */ }
+      // The record goes back exactly as it was before this command (R8).
+      try { restoreSystem(s); } catch { /* best effort */ }
       ctx.out(`비밀번호를 저장하지 못했습니다: ${err.message}`);
       ctx.out('아무것도 저장하지 않았습니다.');
       return 1;
@@ -542,6 +634,7 @@ async function systemSetUrl(ctx, args) {
   }
   ctx.log('system_saved', { system: s.name, created: false, changed });
   ctx.out('주소를 바꿨습니다.');
+  if (s.auth === 'cookie') clearCookieFile(ctx, s.cookieFile);
   if (password) secretNotice(ctx);
   return 0;
 }
@@ -549,14 +642,14 @@ async function systemSetUrl(ctx, args) {
 // ---------- system edit ----------
 
 // guarded: the identity fields whose change needs a typed yes after old -> new is shown.
-// optional: a single - clears the value.
+// optional: a single - clears the value (it is never stored as -).
 const EDIT_FIELDS = [
   { n: 1, key: 'name', label: '이름' },
-  { n: 2, key: 'customer', label: '고객사' },
+  { n: 2, key: 'customer', label: '고객사', optional: true },
   { n: 3, key: 'env', label: '환경' },
   { n: 4, key: 'url', label: '주소', guarded: true },
   { n: 5, key: 'client', label: '클라이언트', guarded: true },
-  { n: 6, key: 'sid', label: '시스템 ID', guarded: true },
+  { n: 6, key: 'sid', label: '시스템 ID', guarded: true, optional: true },
   { n: 7, key: 'language', label: '언어' },
   { n: 8, key: 'user', label: '아이디' },
   { n: 9, key: 'password', label: '비밀번호' },
@@ -651,6 +744,9 @@ async function editField(ctx, s, f) {
     next = mode === 'on';
   } else if (f.optional && raw === '-') {
     next = '';
+  } else if (raw === '-') {
+    ctx.out('이 항목은 지울 수 없습니다.');
+    return false;
   } else {
     next = EDIT_NORMALIZE[f.key] ? EDIT_NORMALIZE[f.key](raw) : raw;
   }
@@ -659,8 +755,9 @@ async function editField(ctx, s, f) {
   const old = s[f.key];
   if (f.key === 'readOnly' ? old === next : String(old ?? '') === next) { ctx.out('현재 값과 같습니다.'); return false; }
   const cand = { ...s, [f.key]: next };
-  const leavesDev = f.key === 'env' && s.env === 'dev' && next !== 'dev';
-  if (leavesDev) cand.readOnly = true; // a system that is no longer dev is never writable by this change
+  // A writable system whose environment becomes QA or PRD is never writable by this change (R2).
+  const envLocked = f.key === 'env' && (next === 'qa' || next === 'prd') && s.readOnly === false;
+  if (envLocked) cand.readOnly = true;
   const problems = validateSystem(cand);
   if (problems.length > 0) { ctx.out(problems.join('\n')); return false; }
 
@@ -701,9 +798,8 @@ async function editField(ctx, s, f) {
       await ctx.saveSecret(s.id, password, { url: r.system.url, user: r.system.user });
       changed.push('password');
     } catch (err) {
-      try {
-        upsertSystem({ name: s.name, [f.key]: old ?? '', ...(input.readOnly !== undefined ? { readOnly: s.readOnly } : {}) }, { allowProtected: true });
-      } catch { /* best effort */ }
+      // The record goes back exactly as it was before this step (R8).
+      try { restoreSystem(s); } catch { /* best effort */ }
       ctx.out(`비밀번호를 저장하지 못했습니다: ${err.message}`);
       ctx.out('바꾸지 않았습니다.');
       return false;
@@ -711,7 +807,9 @@ async function editField(ctx, s, f) {
   }
   ctx.log('system_saved', { system: s.name, created: false, changed });
   ctx.out(`${f.label}: ${fieldShown(s, f.key)} -> ${fieldShown(r.system, f.key)}`);
-  if (leavesDev) ctx.out(`환경이 ${envShown(next)}로 바뀌어 읽기 전용으로 바꿨습니다.`);
+  if (envLocked) ctx.out(`환경이 ${envShown(next)}로 바뀌어 읽기 전용으로 바꿨습니다.`);
+  if (f.key === 'url' && s.auth === 'cookie') clearCookieFile(ctx, s.cookieFile);
+  if (f.key === 'customer') prune();
   if (f.key === 'env' && next === 'dev' && r.system.readOnly !== false) ctx.out('쓰기를 허용하려면 13번 읽기 전용에서 off로 바꾸세요.');
   if (password) secretNotice(ctx);
   return true;
@@ -809,7 +907,7 @@ async function systemRemove(ctx, args) {
   deleteSecret(s.id);
   clearAuthFailures(s.id);
   // The browser profile of a browser login holds a signed-in identity: it goes with the last system that used it.
-  try { removeProfileIfUnused(s, listSystems()); } catch { /* the folder stays; README says where it is */ }
+  prune();
   ctx.log('system_removed', { system: s.name });
   ctx.out(`삭제했습니다: ${s.name}`);
   return 0;
@@ -871,7 +969,8 @@ async function systemImport(ctx, args) {
   ctx.out(`추가: ${added.length ? added.join(', ') : '없음'}`);
   ctx.out(`갱신: ${updated.length ? updated.join(', ') : '없음'}`);
   ctx.out('비밀번호는 가져오지 않습니다. rapia system set-password "<이름>" 으로 따로 등록하세요.');
-  for (const name of rebound) ctx.out(`${name}: 주소나 아이디가 바뀌어 비번을 다시 등록해야 연결됩니다: rapia system set-password "${name}"`);
+  for (const name of rebound) ctx.out(`${name}: 주소나 아이디가 바뀌어 비번을 다시 등록해야 연결됩니다: rapia system set-password ${quoted(name)}${nameNote(name)}`);
+  if (updated.length) prune();
   return 0;
 }
 
@@ -938,7 +1037,7 @@ async function systemImportMcp(ctx, args) {
       ctx.log('system_saved', { system: r.system.name, created: r.created, changed: r.changed, via: 'import-mcp' });
       ctx.out(`${r.created ? '등록' : '갱신'}했습니다: ${r.system.name} (환경 ${envShown(r.system.env)})`);
       if (!r.created && r.changed.includes('readOnly')) ctx.out(`${r.system.name}: 기존 시스템을 읽기 전용으로 바꿨습니다.`);
-      if (r.system.auth !== 'cookie') ctx.out(`    비밀번호는 rapia system set-password "${r.system.name}" 으로 등록하세요.`);
+      if (r.system.auth !== 'cookie') ctx.out(`    비밀번호는 rapia system set-password ${quoted(r.system.name)} 으로 등록하세요.${nameNote(r.system.name)}`);
     } catch (e) {
       failed++;
       ctx.out(`등록하지 못했습니다: ${c.name} - ${e.message}`);
@@ -1050,7 +1149,7 @@ async function toolsCommand(ctx, args) {
   const isOpen = list.some((x) => x.toLowerCase() === tool.toLowerCase());
   if (sub === 'unblock') {
     if (isOpen) { ctx.out(`이미 풀려 있습니다: ${tool}`); return 0; }
-    if (!(await ctx.yes(WARN_UNBLOCK_TOOL))) { ctx.out('취소했습니다.'); return 1; }
+    if (!(await ctx.yes(tool === 'CreatePackage' ? WARN_UNBLOCK_PACKAGE : WARN_UNBLOCK_TOOL))) { ctx.out('취소했습니다.'); return 1; }
     setSetting('unblockedTools', [...list, tool]);
     ctx.log('tool_block_changed', { tool, blocked: false });
     ctx.out(`풀었습니다: ${tool}`);

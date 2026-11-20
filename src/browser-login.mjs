@@ -15,6 +15,11 @@ export const LOGIN_BUDGET = '10m';
 export const LOGIN_BUDGET_MS = 10 * 60 * 1000;
 // vsp tries a silent capture (45 s) before the window on a refresh, and needs time to start the browser.
 const RUN_LIMIT_MS = LOGIN_BUDGET_MS + 120 * 1000;
+/** A lock file older than this belongs to a run that did not end normally and is taken over. */
+export const LOCK_STALE_MS = 15 * 60 * 1000;
+// Written into the profile folder after a successful capture: only then is a silent refresh worth trying.
+const MARKER = '.rapia-login-ok';
+const PROFILE_PREFIX = 'profile-';
 
 /** The name vsp knows the system by: only characters vsp keeps unchanged in its cache file name. */
 export function ssoName(system) {
@@ -32,7 +37,17 @@ export function profileKey(system) {
 }
 
 export function profileDir(system) {
-  return dataPath('browser', `profile-${profileKey(system)}`);
+  return dataPath('browser', `${PROFILE_PREFIX}${profileKey(system)}`);
+}
+
+/** The lock file next to a profile folder: one login at a time per profile. */
+export function lockFile(system) {
+  return `${profileDir(system)}.lock`;
+}
+
+/** True when an earlier login with this system's profile captured a session. */
+export function hasLoggedIn(system) {
+  return fs.existsSync(path.join(profileDir(system), MARKER));
 }
 
 /** Folder vsp runs in for one login: it holds only the generated .vsp.json. */
@@ -81,65 +96,176 @@ export function cacheToCookieText(cacheText, system) {
 }
 
 /**
+ * True when the cache names a host (its "host" field) other than the system's host (case-insensitive). A cache
+ * without a host field is taken as the system's.
+ */
+export function cacheHostDiffers(cacheText, system) {
+  let data;
+  try { data = JSON.parse(cacheText); } catch { return false; }
+  const host = data && typeof data === 'object' && typeof data.host === 'string' ? data.host.trim().toLowerCase() : '';
+  return Boolean(host) && host !== hostOf(system.url);
+}
+
+/**
+ * End a child and everything it started. On Windows the whole tree (the browser vsp opened keeps the run folder
+ * busy otherwise) with taskkill from the system folder; a failure is ignored. Never throws.
+ */
+export function killProcessTree(child, { platform = process.platform, env = process.env, spawnFn = spawn } = {}) {
+  try {
+    if (platform === 'win32' && child && Number.isInteger(child.pid)) {
+      const exe = path.win32.join(env.SystemRoot || 'C:\\Windows', 'System32', 'taskkill.exe');
+      const k = spawnFn(exe, ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore', cwd: os.tmpdir() });
+      if (k && typeof k.on === 'function') k.on('error', () => {});
+    }
+  } catch { /* ignored */ }
+  try { if (child) child.kill(); } catch { /* gone */ }
+}
+
+const sleep = (ms) => new Promise((r) => { const t = setTimeout(r, ms); if (typeof t.unref === 'function') t.unref(); });
+
+/** Remove a file or folder, a few times with short pauses (Windows keeps a folder busy for a moment). Never throws. */
+async function removeWithRetry(p, tries, pauseMs) {
+  for (let i = 0; i < tries; i++) {
+    try {
+      fs.rmSync(p, { recursive: true, force: true });
+      return true;
+    } catch { /* busy */ }
+    if (i + 1 < tries) await sleep(pauseMs);
+  }
+  return !fs.existsSync(p);
+}
+
+/** Remove synchronously, once, ignoring every failure (process exit and interruption). */
+function removeNow(p) {
+  try { fs.rmSync(p, { recursive: true, force: true }); } catch { /* best effort */ }
+}
+
+/**
+ * Take the profile's lock file (created exclusively). A lock older than LOCK_STALE_MS is taken over.
+ * @returns {boolean} false when another login holds it
+ */
+function takeLock(file, now) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  for (let i = 0; i < 2; i++) {
+    try {
+      fs.writeFileSync(file, `${process.pid}\n`, { flag: 'wx', mode: 0o600 });
+      return true;
+    } catch (e) {
+      if (!e || e.code !== 'EEXIST') throw e;
+    }
+    let age = 0;
+    try { age = now() - fs.statSync(file).mtimeMs; } catch { continue; } // removed meanwhile: try again
+    if (age <= LOCK_STALE_MS) return false;
+    removeNow(file);
+  }
+  return false;
+}
+
+/**
  * Run vsp's browser sign-in for the system and return the captured cookies as cookie file text.
- * A profile that was used before gets vsp's refresh (silent first, then the window); a new one goes straight to
- * the window. The generated config and vsp's session cache are removed afterwards in every case.
+ * One login per profile at a time (a lock file next to it). A profile whose earlier login succeeded gets vsp's
+ * refresh (silent first, then the window); otherwise the window opens at once. The generated config and vsp's
+ * session cache are removed afterwards in every case, also when the process is interrupted or exits; what cannot be
+ * removed is returned in leftovers. Never throws.
  * @param {object} system
- * @param {{ vspPath: string, spawnFn?: Function, home?: string, env?: object, limitMs?: number }} opts
- * @returns {Promise<{ ok: true, text: string, silentTried: boolean } | { ok: false, reason: string, detail: string }>}
- *   reason: 'start' (vsp could not run), 'timeout', 'failed' (vsp ended with an error), 'no_session'
+ * @param {{ vspPath: string, spawnFn?: Function, home?: string, env?: object, limitMs?: number, killTree?: Function,
+ *   proc?: object, waitCloseMs?: number, removeTries?: number, removePauseMs?: number, now?: () => number }} opts
+ *   killTree, proc (the process whose exit and signals are watched), the waits and now are replaced in tests
+ * @returns {Promise<{ ok: true, text: string, leftovers: string[] } | { ok: false, reason: string, detail: string, leftovers: string[] }>}
+ *   reason: 'busy' (another login of this profile runs), 'start' (vsp could not run), 'timeout', 'failed' (vsp
+ *   ended with an error), 'no_session', 'host' (the session is of another host)
  */
 export async function browserLogin(system, opts) {
-  const { vspPath, spawnFn = spawn, home = os.homedir(), env = process.env, limitMs = RUN_LIMIT_MS } = opts;
+  const {
+    vspPath, spawnFn = spawn, home = os.homedir(), env = process.env, limitMs = RUN_LIMIT_MS, killTree = killProcessTree,
+    proc = process, waitCloseMs = 5000, removeTries = 5, removePauseMs = 200, now = Date.now,
+  } = opts;
+  const lock = lockFile(system);
+  try {
+    if (!takeLock(lock, now)) return { ok: false, reason: 'busy', detail: '', leftovers: [] };
+  } catch (e) {
+    return { ok: false, reason: 'start', detail: e?.code ?? 'error', leftovers: [] };
+  }
   const dir = workDir(system);
   const profile = profileDir(system);
   const cache = vspCacheFile(system, home);
-  const usedBefore = fs.existsSync(profile);
-  const cleanup = () => {
-    fs.rmSync(cache, { force: true });
-    fs.rmSync(dir, { recursive: true, force: true });
+  let child = null;
+  // Interrupted or ending while vsp runs: the session cache and the run folder go at once (synchronously).
+  const onExit = () => { removeNow(cache); removeNow(dir); removeNow(lock); };
+  const onSignal = () => {
+    if (child) killTree(child);
+    onExit();
+    try { proc.exit(130); } catch { /* ending anyway */ }
   };
+  const watch = (on) => {
+    for (const [ev, fn] of [['exit', onExit], ['SIGINT', onSignal], ['SIGHUP', onSignal]]) {
+      try { if (on) proc.on(ev, fn); else proc.removeListener(ev, fn); } catch { /* not watchable */ }
+    }
+  };
+  watch(true);
   try {
-    fs.mkdirSync(dir, { recursive: true });
-    fs.mkdirSync(profile, { recursive: true });
-    fs.rmSync(cache, { force: true }); // an old cache must never be taken for this login
-    fs.writeFileSync(path.join(dir, '.vsp.json'), buildVspConfig(system), { encoding: 'utf8', mode: 0o600 });
-  } catch (e) {
-    cleanup();
-    return { ok: false, reason: 'start', detail: e?.code ?? 'error' };
+    return await runLogin();
+  } finally {
+    watch(false);
+    removeNow(lock);
   }
-  const args = ['-s', ssoName(system), 'sso', usedBefore ? 'refresh' : 'login'];
-  const run = await new Promise((resolve) => {
-    let child;
-    let stderr = '';
-    let done = false;
-    const finish = (r) => { if (!done) { done = true; clearTimeout(timer); resolve(r); } };
-    const timer = setTimeout(() => {
-      try { if (child) child.kill(); } catch { /* gone */ }
-      finish({ reason: 'timeout', detail: '' });
-    }, limitMs);
-    if (typeof timer.unref === 'function') timer.unref();
+
+  async function cleanup() {
+    const leftovers = [];
+    if (!(await removeWithRetry(cache, removeTries, removePauseMs))) leftovers.push(cache);
+    if (!(await removeWithRetry(dir, removeTries, removePauseMs))) leftovers.push(dir);
+    return leftovers;
+  }
+
+  async function runLogin() {
+    const usedBefore = hasLoggedIn(system);
     try {
-      child = spawnFn(vspPath, args, { cwd: dir, env: vspEnv(env), windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
+      fs.mkdirSync(dir, { recursive: true });
+      fs.mkdirSync(profile, { recursive: true });
+      fs.rmSync(cache, { force: true }); // an old cache must never be taken for this login
+      fs.writeFileSync(path.join(dir, '.vsp.json'), buildVspConfig(system), { encoding: 'utf8', mode: 0o600 });
     } catch (e) {
-      finish({ reason: 'start', detail: e?.code ?? 'error' });
-      return;
+      return { ok: false, reason: 'start', detail: e?.code ?? 'error', leftovers: await cleanup() };
     }
-    if (child.stderr) {
-      child.stderr.setEncoding?.('utf8');
-      child.stderr.on('data', (c) => { stderr = (stderr + c).slice(-4000); });
+    const args = ['-s', ssoName(system), 'sso', usedBefore ? 'refresh' : 'login'];
+    let closed = Promise.resolve();
+    const run = await new Promise((resolve) => {
+      let stderr = '';
+      let done = false;
+      const finish = (r) => { if (!done) { done = true; clearTimeout(timer); resolve(r); } };
+      const timer = setTimeout(() => {
+        if (child) killTree(child);
+        finish({ reason: 'timeout', detail: '' });
+      }, limitMs);
+      if (typeof timer.unref === 'function') timer.unref();
+      try {
+        child = spawnFn(vspPath, args, { cwd: dir, env: vspEnv(env), windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
+      } catch (e) {
+        finish({ reason: 'start', detail: e?.code ?? 'error' });
+        return;
+      }
+      closed = new Promise((r) => { child.on('close', r); child.on('error', r); });
+      if (child.stderr) {
+        child.stderr.setEncoding?.('utf8');
+        child.stderr.on('data', (c) => { stderr = (stderr + c).slice(-4000); });
+      }
+      child.on('error', (e) => finish({ reason: 'start', detail: e?.code ?? 'error' }));
+      child.on('close', (code) => finish(code === 0 ? { reason: '' } : { reason: 'failed', detail: lastLine(stderr) }));
+    });
+    // A killed vsp (and the browser it started) may still hold the run folder: wait a bounded time for it to end.
+    if (run.reason === 'timeout') await Promise.race([closed, sleep(waitCloseMs)]);
+    let cacheText = '';
+    if (!run.reason) {
+      try { cacheText = fs.readFileSync(cache, 'utf8'); } catch { cacheText = ''; }
     }
-    child.on('error', (e) => finish({ reason: 'start', detail: e?.code ?? 'error' }));
-    child.on('close', (code) => finish(code === 0 ? { reason: '' } : { reason: 'failed', detail: lastLine(stderr) }));
-  });
-  let text = '';
-  if (!run.reason) {
-    try { text = cacheToCookieText(fs.readFileSync(cache, 'utf8'), system); } catch { text = ''; }
+    const leftovers = await cleanup();
+    if (run.reason) return { ok: false, reason: run.reason, detail: run.detail, leftovers };
+    if (cacheText && cacheHostDiffers(cacheText, system)) return { ok: false, reason: 'host', detail: '', leftovers };
+    const text = cacheText ? cacheToCookieText(cacheText, system) : '';
+    if (!text) return { ok: false, reason: 'no_session', detail: '', leftovers };
+    try { fs.writeFileSync(path.join(profile, MARKER), `${new Date(now()).toISOString()}\n`); } catch { /* next run logs in again */ }
+    return { ok: true, text, leftovers };
   }
-  cleanup();
-  if (run.reason) return { ok: false, reason: run.reason, detail: run.detail };
-  if (!text) return { ok: false, reason: 'no_session', detail: '' };
-  return { ok: true, text, silentTried: usedBefore };
 }
 
 /** The last non-empty line of vsp's error output, cut short. vsp prints no cookie values there. */
@@ -148,10 +274,29 @@ function lastLine(stderr) {
   return (lines.at(-1) ?? '').slice(0, 300);
 }
 
-/** Remove the browser profile of a system unless another registered system shares it. */
-export function removeProfileIfUnused(system, others) {
-  const key = profileKey(system);
-  if ((others || []).some((o) => o.id !== system.id && profileKey(o) === key)) return false;
-  fs.rmSync(profileDir(system), { recursive: true, force: true });
-  return true;
+/**
+ * Remove every browser profile (and its stale lock) that no registered system maps to, for example after the last
+ * system of a customer was removed or a customer name changed. A profile whose login is running (fresh lock) stays.
+ * Never throws.
+ * @returns {string[]} the removed profile folders
+ */
+export function pruneProfiles(systems, { now = Date.now } = {}) {
+  const removed = [];
+  let names = [];
+  try { names = fs.readdirSync(dataPath('browser')); } catch { return removed; }
+  const keep = new Set((systems || []).map((s) => `${PROFILE_PREFIX}${profileKey(s)}`));
+  for (const name of names) {
+    if (!name.startsWith(PROFILE_PREFIX) || name.endsWith('.lock') || keep.has(name)) continue;
+    const dir = dataPath('browser', name);
+    const lock = `${dir}.lock`;
+    try {
+      if (fs.existsSync(lock) && now() - fs.statSync(lock).mtimeMs <= LOCK_STALE_MS) continue;
+    } catch { continue; }
+    try {
+      fs.rmSync(dir, { recursive: true, force: true });
+      removeNow(lock);
+      removed.push(dir);
+    } catch { /* stays; README says where it is */ }
+  }
+  return removed;
 }

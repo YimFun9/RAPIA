@@ -87,6 +87,20 @@ test('selectCookies keeps only the cookies of the system and refuses what cannot
   assert.equal(selectCookies(GOOD, { ...s, sid: '' }).ok, true); // no registered SID: the client still has to match
 });
 
+test('review 2 (R6): sessions of two clients of one host keep the registered one and drop the other', () => {
+  const s = { url: `https://${HOST}`, sid: 'ABC', client: '100' };
+  const two = copied(row(HOST, 'SAP_SESSIONID_ABC_100', 'made-up-value-100'), row(HOST, 'SAP_SESSIONID_ABC_200', 'made-up-value-200'), row(HOST, 'sap-usercontext', 'x'));
+  const r = selectCookies(two, s);
+  assert.equal(r.ok, true);
+  assert.deepEqual(r.sessionNames, ['SAP_SESSIONID_ABC_100']); assert.deepEqual(r.dropped, ['SAP_SESSIONID_ABC_200']);
+  assert.equal(r.text.includes('SAP_SESSIONID_ABC_200'), false); assert.ok(r.text.includes('sap-usercontext'));
+  // Only another client's identity: refused, even with an identity-free session cookie next to it.
+  assert.deepEqual(selectCookies(copied(row(HOST, 'SAP_SESSIONID_ABC_200', 'v'), row(HOST, 'MYSAPSSO2', 'v')), s), { ok: false, reason: 'other_system', found: { sid: 'ABC', client: '200' } });
+  // No identity at all (MYSAPSSO2 only): accepted.
+  const sso = selectCookies(copied(row(HOST, 'MYSAPSSO2', 'made-up-sso')), s);
+  assert.equal(sso.ok, true); assert.deepEqual(sso.sessionNames, ['MYSAPSSO2']);
+});
+
 test('system cookie stores the clipboard cookies of this system, empties the clipboard and never shows a value', async () => {
   const s = addCookieSystem();
   const c = clip(GOOD);
@@ -119,9 +133,40 @@ test('system cookie refuses and stores nothing: other site, no session cookie, o
     assert.equal(await runCli(['system', 'cookie', 'c'], io, { clipboard: c }), 1, message);
     assert.ok(io.text().includes(message), io.text());
     assert.ok(io.text().includes('저장하지 않았습니다.'));
-    assert.equal(c.clears, 0);
+    // Review 2 (M-2): cookie lines that were read never stay in the clipboard; an empty clipboard is left alone.
+    assert.equal(c.clears, text ? 1 : 0, message);
+    // The refusal line is printed once.
+    assert.equal(io.text().split('저장하지 않았습니다.').length - 1, 1, io.text());
     assert.equal(fs.readFileSync(s.cookieFile, 'utf8'), 'old\n');
   }
+});
+
+test('review 2: a cookie file another system uses is named and overwritten only after a typed yes (cookie and login)', async () => {
+  const s = addCookieSystem();
+  upsertSystem({ name: 'd', env: 'dev', url: `https://${HOST}`, client: '090', auth: 'cookie', cookieFile: s.cookieFile, readOnly: false }, { allowProtected: true });
+  fs.mkdirSync(path.dirname(s.cookieFile), { recursive: true }); fs.writeFileSync(s.cookieFile, 'old\n');
+  const c = clip(GOOD);
+  const no = ttyIo(['no']);
+  assert.equal(await runCli(['system', 'cookie', 'c'], no, { clipboard: c }), 1);
+  assert.ok(no.text().includes('이 쿠키 파일은 다른 시스템도 씁니다: d'));
+  assert.equal(fs.readFileSync(s.cookieFile, 'utf8'), 'old\n'); assert.equal(c.reads, 0);
+  const login = ttyIo(['no']);
+  const never = { browserLogin: async () => { throw new Error('must not run'); }, vsp: { env: { RAPIA_VSP_PATH: process.execPath }, runVersion: async () => '2.62.1' } };
+  assert.equal(await runCli(['system', 'login', 'c'], login, never), 1);
+  assert.ok(login.text().includes('이 쿠키 파일은 다른 시스템도 씁니다: d'));
+  const yes = ttyIo(['yes']);
+  assert.equal(await runCli(['system', 'cookie', 'c'], yes, { clipboard: c }), 0);
+  assert.ok(fs.readFileSync(s.cookieFile, 'utf8').includes('SAP_SESSIONID_ABC_080'));
+});
+
+test('review 2 (R6): system cookie keeps the session of the registered client when two clients were copied', async () => {
+  const s = addCookieSystem();
+  const c = clip(copied(row(HOST, 'SAP_SESSIONID_ABC_080', SESSION_VALUE), row(HOST, 'SAP_SESSIONID_ABC_200', 'made-up-other-client-value')));
+  const io = ttyIo([]);
+  assert.equal(await runCli(['system', 'cookie', 'c'], io, { clipboard: c }), 0);
+  const stored = fs.readFileSync(s.cookieFile, 'utf8');
+  assert.ok(stored.includes('SAP_SESSIONID_ABC_080')); assert.equal(stored.includes('SAP_SESSIONID_ABC_200'), false);
+  assert.ok(io.text().includes('다른 시스템이나 클라이언트의 세션 쿠키는 저장하지 않았습니다: SAP_SESSIONID_ABC_200'));
 });
 
 test('system cookie reads an exported file when one is given and leaves the clipboard alone', async () => {

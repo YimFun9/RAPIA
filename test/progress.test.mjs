@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { Writable } from 'node:stream';
-import { withProgress } from '../src/progress.mjs';
+import { withProgress, width } from '../src/progress.mjs';
 import { runCli } from '../src/cli.mjs';
 import { upsertSystem } from '../src/systems.mjs';
 import { manualTimers, ttyIo } from '../test-support/cli-io.mjs';
@@ -122,4 +122,13 @@ test('H: saving a password shows its label while the store is slow', async () =>
   assert.deepEqual(saved, [s.id]);
   assert.ok(io.text().includes('비밀번호를 저장하는 중\n'), io.text());
   assert.equal(io.text().includes('Secret-1'), false);
+});
+
+test('review 2: width counts two columns only for Hangul, CJK and full-width forms', () => {
+  assert.equal(width('abc'), 3);
+  assert.equal(width('\u1100\u115F'), 4); assert.equal(width('\u1160'), 1);
+  assert.equal(width('\uAC00\uD7A3'), 4); assert.equal(width('\u4E00'), 2); assert.equal(width('\u2E80\uA4CF'), 4);
+  assert.equal(width('\uF900\uFAFF\uFE30\uFE4F\uFF00\uFF60\uFFE0\uFFE6'), 16);
+  // An en dash, an arrow and an ellipsis take one column in a Korean console.
+  assert.equal(width('\u2013\u2192\u2026'), 3); assert.equal(width('\uFF61\uFFE7\uA4D0\uD7A4'), 4);
 });

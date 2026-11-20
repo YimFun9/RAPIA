@@ -9,10 +9,17 @@ export const FRAME_MS = 300;
 
 const realTimers = { setTimeout, clearTimeout, setInterval, clearInterval };
 
+// The ranges shown two columns wide (Hangul Jamo, CJK and Hangul syllables, compatibility forms, full-width forms).
+// Everything else, punctuation such as an en dash, an arrow or an ellipsis included, takes one column.
+const WIDE = [[0x1100, 0x115F], [0x2E80, 0xA4CF], [0xAC00, 0xD7A3], [0xF900, 0xFAFF], [0xFE30, 0xFE4F], [0xFF00, 0xFF60], [0xFFE0, 0xFFE6]];
+
 /** Display width of a text: wide (Hangul, CJK) characters take two columns. */
 export function width(text) {
   let n = 0;
-  for (const ch of text) n += ch.codePointAt(0) >= 0x1100 ? 2 : 1;
+  for (const ch of text) {
+    const c = ch.codePointAt(0);
+    n += WIDE.some(([lo, hi]) => c >= lo && c <= hi) ? 2 : 1;
+  }
   return n;
 }
 

@@ -9,7 +9,8 @@ import { runCli } from '../src/cli.mjs';
 import { dataPath } from '../src/paths.mjs';
 import { upsertSystem, findSystem, listSystems } from '../src/systems.mjs';
 import {
-  ssoName, profileKey, profileDir, workDir, vspCacheFile, buildVspConfig, cacheToCookieText, browserLogin, removeProfileIfUnused,
+  ssoName, profileKey, profileDir, workDir, vspCacheFile, buildVspConfig, cacheToCookieText, browserLogin, pruneProfiles,
+  hasLoggedIn, lockFile, LOCK_STALE_MS,
 } from '../src/browser-login.mjs';
 import { fakeIo, ttyIo } from '../test-support/cli-io.mjs';
 
@@ -103,7 +104,7 @@ test('browserLogin runs vsp sso login in its own folder, returns the cookies and
   const home = path.join(tmp, 'userhome');
   const f = fakeSpawn({ home });
   const r = await browserLogin(s, { vspPath: 'VSP', spawnFn: f.spawnFn, home, env: { SAP_PASSWORD: 'x', VSP_DEBUG: 'true', KEEP: '1' } });
-  assert.equal(r.ok, true); assert.equal(r.silentTried, false);
+  assert.equal(r.ok, true); assert.deepEqual(r.leftovers, []);
   assert.ok(r.text.includes(`SAP_SESSIONID_ABC_080\t${SESSION_VALUE}`));
   const call = f.calls[0];
   assert.equal(call.cmd, 'VSP'); assert.deepEqual(call.args, ['-s', ssoName(s), 'sso', 'login']);
@@ -112,10 +113,12 @@ test('browserLogin runs vsp sso login in its own folder, returns the cookies and
   assert.equal(fs.existsSync(vspCacheFile(s, home)), false);
   assert.equal(fs.existsSync(workDir(s)), false);
   assert.equal(fs.existsSync(profileDir(s)), true);
-  // The profile exists now: the next run asks vsp for a refresh (silent first).
+  assert.equal(fs.existsSync(lockFile(s)), false);
+  // The login succeeded: the next run asks vsp for a refresh (silent first).
+  assert.equal(hasLoggedIn(s), true);
   const f2 = fakeSpawn({ home });
   const r2 = await browserLogin(s, { vspPath: 'VSP', spawnFn: f2.spawnFn, home, env: {} });
-  assert.equal(r2.silentTried, true); assert.deepEqual(f2.calls[0].args, ['-s', ssoName(s), 'sso', 'refresh']);
+  assert.equal(r2.ok, true); assert.deepEqual(f2.calls[0].args, ['-s', ssoName(s), 'sso', 'refresh']);
 });
 
 test('browserLogin: a stale cache is never used, failures are told apart, and everything is cleaned up', async () => {
@@ -124,15 +127,20 @@ test('browserLogin: a stale cache is never used, failures are told apart, and ev
   fs.mkdirSync(path.dirname(vspCacheFile(s, home)), { recursive: true });
   fs.writeFileSync(vspCacheFile(s, home), CACHE); // left by an earlier run
   const failed = await browserLogin(s, { vspPath: 'VSP', spawnFn: fakeSpawn({ home, code: 1, cache: null, stderr: 'line one\nError: browser not found\n' }).spawnFn, home, env: {} });
-  assert.deepEqual(failed, { ok: false, reason: 'failed', detail: 'Error: browser not found' });
+  assert.deepEqual(failed, { ok: false, reason: 'failed', detail: 'Error: browser not found', leftovers: [] });
   assert.equal(fs.existsSync(vspCacheFile(s, home)), false);
   const none = await browserLogin(s, { vspPath: 'VSP', spawnFn: fakeSpawn({ home, cache: null }).spawnFn, home, env: {} });
-  assert.deepEqual(none, { ok: false, reason: 'no_session', detail: '' });
+  assert.deepEqual(none, { ok: false, reason: 'no_session', detail: '', leftovers: [] });
   const start = await browserLogin(s, { vspPath: 'VSP', spawnFn: () => { const e = new Error('x'); e.code = 'ENOENT'; throw e; }, home, env: {} });
-  assert.deepEqual(start, { ok: false, reason: 'start', detail: 'ENOENT' });
+  assert.deepEqual(start, { ok: false, reason: 'start', detail: 'ENOENT', leftovers: [] });
   const slow = fakeSpawn({ home, never: true });
-  const timeout = await browserLogin(s, { vspPath: 'VSP', spawnFn: slow.spawnFn, home, env: {}, limitMs: 30 });
-  assert.deepEqual(timeout, { ok: false, reason: 'timeout', detail: '' });
+  const timeout = await browserLogin(s, { vspPath: 'VSP', spawnFn: slow.spawnFn, home, env: {}, limitMs: 30, killTree: (c) => c.kill(), waitCloseMs: 30 });
+  assert.deepEqual(timeout, { ok: false, reason: 'timeout', detail: '', leftovers: [] });
+  // A profile folder alone (failed logins only) never means a refresh.
+  assert.equal(fs.existsSync(profileDir(s)), true); assert.equal(hasLoggedIn(s), false);
+  const again = fakeSpawn({ home, cache: null });
+  await browserLogin(s, { vspPath: 'VSP', spawnFn: again.spawnFn, home, env: {} });
+  assert.deepEqual(again.calls[0].args.slice(-1), ['login']);
   assert.equal(slow.calls[0].child.killed, true);
   assert.equal(fs.existsSync(workDir(s)), false);
 });
@@ -140,7 +148,7 @@ test('browserLogin: a stale cache is never used, failures are told apart, and ev
 test('system login stores the session as the cookie file and never shows or logs a value', async () => {
   const s = addSystem();
   const seen = [];
-  const deps = { ...vspDeps(), browserLogin: async (system, opts) => { seen.push({ id: system.id, vspPath: opts.vspPath }); return { ok: true, text: cacheToCookieText(CACHE, system), silentTried: false }; } };
+  const deps = { ...vspDeps(), browserLogin: async (system, opts) => { seen.push({ id: system.id, vspPath: opts.vspPath }); return { ok: true, text: cacheToCookieText(CACHE, system), leftovers: [] }; } };
   const io = ttyIo([]);
   assert.equal(await runCli(['system', 'login', 'c'], io, deps), 0);
   assert.deepEqual(seen, [{ id: s.id, vspPath: process.execPath }]);
@@ -166,8 +174,8 @@ test('system login refuses: not a cookie system, not a terminal, a session of an
   fs.mkdirSync(path.dirname(s.cookieFile), { recursive: true }); fs.writeFileSync(s.cookieFile, 'old\n');
   const other = JSON.stringify({ cookies: { SAP_SESSIONID_XYZ_080: SESSION_VALUE } });
   const cases = [
-    [{ ok: true, text: cacheToCookieText(other, s), silentTried: false }, '로그인한 시스템이 등록 정보와 다릅니다(로그인: XYZ/080, 등록: ABC/080).'],
-    [{ ok: true, text: cacheToCookieText('{"cookies":{"sap-usercontext":"x"}}', s), silentTried: false }, '로그인 세션 쿠키(SAP_SESSIONID_...)를 받지 못했습니다.'],
+    [{ ok: true, text: cacheToCookieText(other, s), leftovers: [] }, '로그인한 시스템이 등록 정보와 다릅니다(로그인: XYZ/080, 등록: ABC/080).'],
+    [{ ok: true, text: cacheToCookieText('{"cookies":{"sap-usercontext":"x"}}', s), leftovers: [] }, '로그인 세션 쿠키(SAP_SESSIONID_...)를 받지 못했습니다.'],
     [{ ok: false, reason: 'timeout', detail: '' }, '시간 안에 로그인이 끝나지 않았습니다.'],
     [{ ok: false, reason: 'start', detail: 'ENOENT' }, '브라우저 로그인을 시작하지 못했습니다(ENOENT).'],
     [{ ok: false, reason: 'no_session', detail: '' }, '로그인된 세션을 받지 못했습니다.'],
@@ -193,10 +201,110 @@ test('system login says a missing vsp instead of opening anything', async () => 
 test('removing a system removes its browser profile only when no other system shares it', async () => {
   const a = addSystem('a'); const b = addSystem('b');
   fs.mkdirSync(profileDir(a), { recursive: true });
-  assert.equal(removeProfileIfUnused(a, listSystems()), false);
+  assert.deepEqual(pruneProfiles(listSystems()), []);
   assert.equal(await runCli(['system', 'remove', 'a'], ttyIo(['yes'])), 0);
   assert.equal(fs.existsSync(profileDir(b)), true); // b still uses it
   assert.equal(await runCli(['system', 'remove', 'b'], ttyIo(['yes'])), 0);
   assert.equal(fs.existsSync(profileDir(b)), false);
   assert.equal(findSystem('b'), null);
+});
+
+// --- review 2 (R5): login robustness ---
+
+test('R5: a timeout with a REAL child process never throws and leaves no run folder or cache behind', async () => {
+  const { spawn } = await import('node:child_process');
+  const s = addSystem();
+  const home = path.join(tmp, 'userhome');
+  // The child runs in the run folder like vsp and would hold it on Windows until it has ended.
+  const spawnFn = (cmd, args, opts) => spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], opts);
+  const r = await browserLogin(s, { vspPath: 'VSP', spawnFn, home, env: {}, limitMs: 1500 });
+  assert.deepEqual(r, { ok: false, reason: 'timeout', detail: '', leftovers: [] });
+  assert.equal(fs.existsSync(workDir(s)), false); assert.equal(fs.existsSync(vspCacheFile(s, home)), false);
+  assert.equal(fs.existsSync(lockFile(s)), false);
+});
+
+test('R5: one login per profile at a time; a stale lock is taken over', async () => {
+  const a = addSystem('a'); const b = addSystem('b'); // same customer: one profile
+  const home = path.join(tmp, 'userhome');
+  fs.mkdirSync(path.dirname(lockFile(a)), { recursive: true });
+  fs.writeFileSync(lockFile(a), '1\n');
+  const f = fakeSpawn({ home });
+  assert.deepEqual(await browserLogin(b, { vspPath: 'VSP', spawnFn: f.spawnFn, home, env: {} }), { ok: false, reason: 'busy', detail: '', leftovers: [] });
+  assert.equal(f.calls.length, 0); assert.equal(fs.existsSync(lockFile(a)), true); // the other run's lock stays
+  const io = ttyIo([]);
+  assert.equal(await runCli(['system', 'login', 'b'], io, { ...vspDeps(), browserLogin: async () => ({ ok: false, reason: 'busy', detail: '', leftovers: [] }) }), 1);
+  assert.ok(io.text().includes('이 고객사의 브라우저 로그인이 이미 진행 중입니다. 끝난 뒤 다시 실행하세요.'));
+  assert.equal(io.text().includes('저장하지 않았습니다.'), false);
+  const later = Date.now() + LOCK_STALE_MS + 1000;
+  const r = await browserLogin(b, { vspPath: 'VSP', spawnFn: f.spawnFn, home, env: {}, now: () => later });
+  assert.equal(r.ok, true); assert.equal(fs.existsSync(lockFile(a)), false);
+});
+
+test('R5: a session cache of another host is refused and not stored', async () => {
+  const s = addSystem();
+  const home = path.join(tmp, 'userhome');
+  const other = JSON.stringify({ host: 'idp.example.invalid', cookies: { SAP_SESSIONID_ABC_080: SESSION_VALUE } });
+  const r = await browserLogin(s, { vspPath: 'VSP', spawnFn: fakeSpawn({ home, cache: other }).spawnFn, home, env: {} });
+  assert.deepEqual(r, { ok: false, reason: 'host', detail: '', leftovers: [] });
+  assert.equal(hasLoggedIn(s), false);
+  const upper = JSON.stringify({ host: HOST.toUpperCase(), cookies: { SAP_SESSIONID_ABC_080: SESSION_VALUE } });
+  assert.equal((await browserLogin(s, { vspPath: 'VSP', spawnFn: fakeSpawn({ home, cache: upper }).spawnFn, home, env: {} })).ok, true);
+  const io = ttyIo([]);
+  assert.equal(await runCli(['system', 'login', 'c'], io, { ...vspDeps(), browserLogin: async () => ({ ok: false, reason: 'host', detail: '', leftovers: [] }) }), 1);
+  assert.ok(io.text().includes('로그인한 주소가 등록된 주소와 다릅니다. 저장하지 않았습니다.'));
+});
+
+test('R5: an interruption while vsp runs removes the cache and the run folder at once', async () => {
+  const { EventEmitter: Emitter } = await import('node:events');
+  const s = addSystem();
+  const home = path.join(tmp, 'userhome');
+  const proc = new Emitter(); proc.exited = null; proc.exit = (code) => { proc.exited = code; };
+  const slow = fakeSpawn({ home, never: true });
+  const running = browserLogin(s, { vspPath: 'VSP', spawnFn: slow.spawnFn, home, env: {}, proc, limitMs: 200, killTree: (c) => c.kill(), waitCloseMs: 10 });
+  await new Promise((r) => setTimeout(r, 30));
+  fs.mkdirSync(path.dirname(vspCacheFile(s, home)), { recursive: true }); fs.writeFileSync(vspCacheFile(s, home), CACHE);
+  assert.equal(proc.listenerCount('SIGINT'), 1);
+  proc.emit('SIGINT');
+  assert.equal(proc.exited, 130); assert.equal(slow.calls[0].child.killed, true);
+  assert.equal(fs.existsSync(vspCacheFile(s, home)), false); assert.equal(fs.existsSync(workDir(s)), false);
+  await running;
+  assert.equal(proc.listenerCount('SIGINT'), 0); assert.equal(proc.listenerCount('exit'), 0);
+});
+
+test('R5: files that cannot be removed are named and the user is told to remove them', async () => {
+  const s = addSystem();
+  const left = [path.join(tmp, 'left', 'cache.json')];
+  const io = ttyIo([]);
+  const deps = { ...vspDeps(), browserLogin: async (system) => ({ ok: true, text: cacheToCookieText(CACHE, system), leftovers: left }) };
+  assert.equal(await runCli(['system', 'login', 'c'], io, deps), 0);
+  assert.ok(io.text().includes(`지우지 못한 파일이 있습니다. 직접 지우세요: ${left[0]}`));
+  const io2 = ttyIo([]);
+  assert.equal(await runCli(['system', 'login', 'c'], io2, { ...vspDeps(), browserLogin: async () => ({ ok: false, reason: 'timeout', detail: '', leftovers: left }) }), 1);
+  assert.ok(io2.text().includes(`지우지 못한 파일이 있습니다. 직접 지우세요: ${left[0]}`));
+  assert.ok(fs.readFileSync(s.cookieFile, 'utf8').includes('SAP_SESSIONID_ABC_080'));
+});
+
+test('R5: profiles no registered system maps to are removed at login, after remove and after a customer change', async () => {
+  const a = addSystem('a'); addSystem('b', { customer: 'other' });
+  const orphan = dataPath('browser', 'profile-000000000000');
+  fs.mkdirSync(orphan, { recursive: true }); fs.mkdirSync(profileDir(a), { recursive: true });
+  assert.equal(await runCli(['system', 'login', 'a'], ttyIo([]), { ...vspDeps(), browserLogin: async (system) => ({ ok: true, text: cacheToCookieText(CACHE, system), leftovers: [] }) }), 0);
+  assert.equal(fs.existsSync(orphan), false); assert.equal(fs.existsSync(profileDir(a)), true);
+  // The customer of a changes: its old profile (a signed-in identity) is not left behind.
+  const before = profileDir(a);
+  assert.equal(await runCli(['system', 'edit', 'a'], ttyIo(['2', 'acme corp', ''])), 0);
+  assert.equal(fs.existsSync(before), false);
+  // A running login (fresh lock) keeps its profile.
+  fs.mkdirSync(orphan, { recursive: true }); fs.writeFileSync(`${orphan}.lock`, '1\n');
+  assert.deepEqual(pruneProfiles(listSystems()), []);
+  assert.equal(fs.existsSync(orphan), true);
+});
+
+test('review 2 (R6): system login drops the session of another client and stores the registered one', async () => {
+  const s = addSystem();
+  const two = JSON.stringify({ host: HOST, cookies: { SAP_SESSIONID_ABC_080: SESSION_VALUE, SAP_SESSIONID_ABC_200: 'made-up-other-client' } });
+  const io = ttyIo([]);
+  assert.equal(await runCli(['system', 'login', 'c'], io, { ...vspDeps(), browserLogin: async (system) => ({ ok: true, text: cacheToCookieText(two, system), leftovers: [] }) }), 0);
+  const stored = fs.readFileSync(s.cookieFile, 'utf8');
+  assert.ok(stored.includes('SAP_SESSIONID_ABC_080')); assert.equal(stored.includes('SAP_SESSIONID_ABC_200'), false);
 });

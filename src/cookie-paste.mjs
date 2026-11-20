@@ -69,17 +69,25 @@ export function selectCookies(text, system) {
   }
   const sessions = mine.filter((c) => isSessionCookie(c.name));
   if (sessions.length === 0) return { ok: false, reason: 'no_session' };
-  // The session cookie names the system it belongs to: it must be the registered one.
-  for (const c of sessions) {
+  // A SAP_SESSIONID_<SID>_<client> cookie names the system it belongs to. Those of another SID or client (the
+  // browser logged on to two clients of one host) are dropped; the copy is refused only when such cookies exist and
+  // none of them is the registered system's. Session cookies without an identity (MYSAPSSO2, ...) are kept.
+  const sid = String(system.sid || '').toUpperCase();
+  const isOther = (c) => {
     const found = sessionIdentity(c.name);
-    if (!found) continue;
-    const sid = String(system.sid || '').toUpperCase();
-    if ((sid && sid !== found.sid) || (system.client && system.client !== found.client)) {
-      return { ok: false, reason: 'other_system', found };
-    }
+    return Boolean(found) && ((sid && sid !== found.sid) || Boolean(system.client && system.client !== found.client));
+  };
+  const withIdentity = sessions.filter((c) => sessionIdentity(c.name));
+  const others = withIdentity.filter(isOther);
+  if (withIdentity.length > 0 && others.length === withIdentity.length) {
+    return { ok: false, reason: 'other_system', found: sessionIdentity(others[0].name) };
   }
-  const body = ['# Netscape HTTP Cookie File', ...mine.map((c) => c.line)].join('\n') + '\n';
-  return { ok: true, cookies: mine, sessionNames: sessions.map((c) => c.name), text: body };
+  const kept = mine.filter((c) => !others.includes(c));
+  const body = ['# Netscape HTTP Cookie File', ...kept.map((c) => c.line)].join('\n') + '\n';
+  return {
+    ok: true, cookies: kept, sessionNames: sessions.filter((c) => !others.includes(c)).map((c) => c.name), text: body,
+    dropped: others.map((c) => c.name),
+  };
 }
 
 /** Write the cookie file for the owner only, replacing it in one step. */
