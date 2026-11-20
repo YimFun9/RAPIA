@@ -431,3 +431,20 @@ test('review 3 (T-4): in a real process an interruption during the login ends it
   assert.equal(fs.existsSync(vspCacheFile(s, home)), false); assert.equal(fs.existsSync(workDir(s)), false);
   assert.equal(fs.existsSync(lockFile(s)), false);
 });
+
+test('killProcessTree does not run taskkill for a child that already ended (its process id may be reused)', async () => {
+  const { killProcessTree } = await import('../src/browser-login.mjs');
+  const calls = [];
+  const spawnSyncFn = (exe, args) => { calls.push(args); return {}; };
+  let killed = 0;
+  const ended = { pid: 4242, exitCode: 0, signalCode: null, kill: () => { killed++; } };
+  killProcessTree(ended, { platform: 'win32', env: { SystemRoot: 'C:\Windows' }, spawnSyncFn });
+  assert.deepEqual(calls, []);
+  const signalled = { pid: 4243, exitCode: null, signalCode: 'SIGTERM', kill: () => { killed++; } };
+  killProcessTree(signalled, { platform: 'win32', env: { SystemRoot: 'C:\Windows' }, spawnSyncFn });
+  assert.deepEqual(calls, []);
+  const running = { pid: 4244, exitCode: null, signalCode: null, kill: () => { killed++; } };
+  killProcessTree(running, { platform: 'win32', env: { SystemRoot: 'C:\Windows' }, spawnSyncFn });
+  assert.deepEqual(calls, [['/pid', '4244', '/T', '/F']]);
+  assert.equal(killed, 3); // ending the child itself is always tried and never throws
+});

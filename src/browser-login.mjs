@@ -114,7 +114,9 @@ export function cacheHostDiffers(cacheText, system) {
  */
 export function killProcessTree(child, { platform = process.platform, env = process.env, spawnSyncFn = spawnSync } = {}) {
   try {
-    if (platform === 'win32' && child && Number.isInteger(child.pid)) {
+    // Only while the child still runs: after it ended, Windows may give its process id to an unrelated program.
+    const running = child && child.exitCode == null && child.signalCode == null;
+    if (platform === 'win32' && running && Number.isInteger(child.pid)) {
       const exe = path.win32.join(env.SystemRoot || 'C:\\Windows', 'System32', 'taskkill.exe');
       spawnSyncFn(exe, ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore', cwd: os.tmpdir(), timeout: 10000 });
     }
