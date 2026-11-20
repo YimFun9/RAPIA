@@ -70,10 +70,10 @@ test('cts create: README and the cts skill describe the separate short login and
   assert.equal(t.includes('`rapia_cts_create`로 CTS를 만드는 동작과'), false);
 });
 
-test('cli usability release: plugin.json and package.json carry the same version 0.3.10', () => {
+test('cli usability release: plugin.json and package.json carry the same version 0.4.0', () => {
   const pkg = JSON.parse(read('package.json'));
   const plugin = JSON.parse(read('.claude-plugin/plugin.json'));
-  assert.equal(pkg.version, '0.3.10'); assert.equal(plugin.version, pkg.version);
+  assert.equal(pkg.version, '0.4.0'); assert.equal(plugin.version, pkg.version);
 });
 
 test('cts target: README and the skills say the target is found from existing requests, asked otherwise, local only on request', () => {
@@ -132,4 +132,20 @@ test('0.3.1: README gives the PowerShell form of full-path commands, the editor-
     'PATH 등록: 됨 (이 프로그램을 다시 시작하면 적용)', '뺐습니다. 이미 열려 있는 터미널에는 남아 있습니다.', '점이 움직이는 진행 표시']) assert.ok(t.includes(s), s);
   assert.equal(/(?<!& )"<전체 경로>"/.test(t), false);
   assert.equal(t.includes('`등록했습니다. 터미널을 새로 열면'), false);
+});
+
+test('review 2: README states the shim node, what binds only relay calls, the read-back target line and the unverified limits', () => {
+  const t = docs['README.md'];
+  const cts = read('skills/cts/SKILL.md');
+  for (const s of ['RAPIA를 마지막으로 실행한 Node의 전체 경로', '다음에 플러그인(중계 서버)이나 `rapia` 명령을 실행할 때 다시 써집니다',
+    'RAPIA 중계 서버를 거치는 호출에만 걸립니다', 'vsp 실행 파일을 자기 옵션으로 직접 실행', '저장된 비밀번호를 꺼내거나', 'RAPIA는 이것을 막지 못합니다',
+    '프로그램을 실행할 수 있는 에이전트에게는 표의 어느 보호도 남지 않습니다',
+    '`대상: <값> (SAP에서 확인)`', '`대상: <요청한 값> (SAP에서 확인하지 못함)`', '[RAPIA 경고] 요청한 대상(<요청>)과 실제 대상(<실제>)이 다릅니다.',
+    '시스템 한 곳에서만 확인했습니다', '다른 사용자의 CTS까지 돌려줄 수 있는지는 확인하지 못했습니다', '만료 시각이 없습니다(세션 쿠키)',
+    '두 터미널에서 동시에 실행하는 경우는 검토에서 살펴보지 않았습니다']) assert.ok(t.includes(s), s);
+  for (const s of ['실제로 남는 장벽은', 'PATH의 `node`로']) assert.equal(t.includes(s), false, s);
+  for (const s of ['(SAP에서 확인)', '(SAP에서 확인하지 못함)', '[RAPIA 경고] 요청한 대상']) assert.ok(cts.includes(s), `cts: ${s}`);
+  const systems = read('skills/systems/SKILL.md');
+  assert.equal(systems.includes('사용자가 그 파일에 브라우저에서 받은 쿠키를 직접 저장합니다'), false);
+  assert.ok(systems.includes('기존 시스템의 환경(`env`), 주소, `sid`, `client`는 대화로 바꿀 수 없습니다'));
 });
