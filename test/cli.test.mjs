@@ -148,10 +148,10 @@ test('system list prints a table: header, rule, one row per system, blocked mark
   assert.equal(lines.length, 6);
   assert.match(lines[0], /^번호  이름 +고객사 +환경  시스템 +인증 +사용자 +쓰기 +상태$/);
   assert.match(lines[1], /^-+(  -+){8}$/);
-  assert.match(lines[2], /^1 +l1 +acme +dev +ABC\/100 +saml +\S+\.\.\. +쓰기 가능$/);
-  assert.match(lines[3], /^2 +한글 시스템 +- +qa +200 +saml +\S+ +읽기 전용$/);
-  assert.match(lines[4], /^3 +ck +- +dev +300 +cookie +- +쓰기 가능$/);
-  assert.match(lines[5], /^4 +l4 +- +prd +XYZ\/400 +saml +\S+ +읽기 전용 +로그인 막힘$/);
+  assert.match(lines[2], /^1 +l1 +acme +DEV +ABC\/100 +saml +\S+\.\.\. +쓰기 가능$/);
+  assert.match(lines[3], /^2 +한글 시스템 +- +QA +200 +saml +\S+ +읽기 전용$/);
+  assert.match(lines[4], /^3 +ck +- +DEV +300 +cookie +- +쓰기 가능$/);
+  assert.match(lines[5], /^4 +l4 +- +PRD +XYZ\/400 +saml +\S+ +읽기 전용 +로그인 막힘$/);
   assert.equal(io.text().includes('…'), false);
   for (const l of lines) assert.equal(l, l.trimEnd());
   // Display width: Hangul counts two columns. The customer column starts at the same width in every line.
@@ -480,7 +480,7 @@ test('system add moving an existing system from dev to qa or prd turns read-only
     const io = ttyIo(['m-' + env, '', env, '', '', '', '', '', '', '', '', '', '']);
     assert.equal(await runCli(['system', 'add'], io), 0);
     assert.equal(findSystemByName('m-' + env).env, env); assert.equal(findSystemByName('m-' + env).readOnly, true);
-    assert.ok(io.text().includes(`환경이 ${env}로 바뀌어 읽기 전용으로 설정했습니다. 쓰기를 허용하려면 rapia system readonly "m-${env}" off를 실행하세요.`));
+    assert.ok(io.text().includes(`환경이 ${env.toUpperCase()}로 바뀌어 읽기 전용으로 설정했습니다. 쓰기를 허용하려면 rapia system readonly "m-${env}" off를 실행하세요.`));
     assert.ok(readEvents({}).some((e) => e.type === 'system_saved' && e.system === 'm-' + env && e.changed.includes('readOnly')));
   }
 });
@@ -594,7 +594,7 @@ test('M10: set-password shows address, environment, auth and writability before 
   const io = ttyIo(['Pw-Q', 'Pw-Q']);
   assert.equal(await runCli(['system', 'set-password', 'sp'], io), 0);
   const before = io.text().split('비밀번호:')[0];
-  for (const w of ['https://old.example.invalid', 'qa', 'saml', '읽기 전용']) assert.ok(before.includes(w), w);
+  for (const w of ['https://old.example.invalid', '환경: QA', 'saml', '읽기 전용']) assert.ok(before.includes(w), w);
   assert.deepEqual(await recordOf(s.id), { password: 'Pw-Q', url: s.url, user: 'u' });
 });
 
@@ -819,7 +819,7 @@ test('system add checks an answer when it is typed and asks the same field again
   const s = findSystem('q1');
   assert.equal(s.env, 'qa'); assert.equal(s.url, 'https://q.example.invalid'); assert.equal(s.client, '100'); assert.equal(s.sid.toLowerCase(), 'abc');
   const t = io.text();
-  for (const m of ['환경은 dev, qa, prd 중 하나여야 합니다.', '주소는 https:// 로 시작해야 합니다.', '클라이언트는 숫자 3자리여야 합니다.', 'SID는 비우거나 영숫자 3자여야 합니다.']) {
+  for (const m of ['환경은 DEV, QA, PRD 중 하나여야 합니다.', '주소는 https:// 로 시작해야 합니다.', '클라이언트는 숫자 3자리여야 합니다.', 'SID는 비우거나 영숫자 3자여야 합니다.']) {
     assert.equal(t.split(m).length - 1, 1, m);
   }
   assert.equal(t.split('클라이언트 (숫자 3자리, 예: 100): ').length - 1, 2);
@@ -831,4 +831,18 @@ test('system add gives up on a field after three wrong answers and stores nothin
   assert.equal(findSystem('q2'), null);
   assert.equal(io.text().split('클라이언트 (숫자 3자리, 예: 100): ').length - 1, 3);
   assert.ok(io.text().includes('아무것도 저장하지 않았습니다.'));
+});
+
+test('the environment is shown in upper case and typed in any case, stored lower case', async () => {
+  const io = ttyIo(['up', '', 'QA', 'https://up.example.invalid', '100', '', '', 'cookie', '']);
+  assert.equal(await runCli(['system', 'add'], io), 0);
+  assert.equal(findSystem('up').env, 'qa'); assert.equal(findSystem('up').readOnly, true);
+  assert.ok(io.text().includes('환경 (DEV/QA/PRD) [DEV]: '));
+  const list = ttyIo([]);
+  assert.equal(await runCli(['system', 'list'], list), 0);
+  assert.match(list.text().split('\n')[2], /^1 +up +- +QA +100 +cookie/);
+  const edit = ttyIo(['3', 'Prd', '']);
+  assert.equal(await runCli(['system', 'edit', 'up'], edit), 0);
+  assert.equal(findSystem('up').env, 'prd');
+  assert.ok(edit.text().includes('환경: QA -> PRD'));
 });

@@ -184,7 +184,7 @@ export function createRelay(deps) {
       const s = primary.system;
       lines.push(`현재 시스템: ${s.name}`);
       if (s.customer) lines.push(`고객사: ${s.customer}`);
-      lines.push(`환경: ${s.env}`);
+      lines.push(`환경: ${String(s.env || '').toUpperCase()}`);
       lines.push(`SID/클라이언트: ${sidClient(s)}`);
       lines.push(primary.readOnly ? '읽기 전용' : '쓰기 가능');
       lines.push(`인증 방식: ${s.auth}`);

@@ -307,7 +307,7 @@ export function validateSystem(s) {
   if (!/^https:\/\/\S+$/.test(s.url ?? '')) problems.push('주소는 https:// 로 시작해야 합니다.');
   else if (/^https:\/\/[^/?#]*@/.test(s.url)) problems.push('주소에 계정 정보를 넣을 수 없습니다');
   if (!/^\d{3}$/.test(s.client ?? '')) problems.push('클라이언트는 숫자 3자리여야 합니다.');
-  if (!ENVS.includes(s.env)) problems.push('환경은 dev, qa, prd 중 하나여야 합니다.');
+  if (!ENVS.includes(s.env)) problems.push('환경은 DEV, QA, PRD 중 하나여야 합니다.');
   if (!AUTHS.includes(s.auth)) problems.push('인증 방식은 saml, basic, cookie 중 하나여야 합니다.');
   if ((s.auth === 'saml' || s.auth === 'basic') && !s.user) problems.push('이 인증 방식에는 사용자가 필요합니다.');
   if (s.auth === 'cookie' && !s.cookieFile) problems.push('쿠키 인증에는 쿠키 파일이 필요합니다.');
@@ -341,6 +341,11 @@ export function maskUser(user) {
   const local = at >= 0 ? text.slice(0, at) : text;
   const head = local.length <= 4 ? local.slice(0, 1) : local.slice(0, 4);
   return `${head}***${at >= 0 ? '@…' : ''}`;
+}
+
+/** The environment as it is shown: upper case (DEV, QA, PRD). It is stored and compared in lower case. */
+export function envShown(env) {
+  return String(env || '').toUpperCase();
 }
 
 export function describeSystem(s) {

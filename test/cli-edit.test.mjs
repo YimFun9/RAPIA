@@ -42,8 +42,8 @@ test('A: system add prints the registered systems (masked, like system list) bef
   assert.equal(rows[0], '등록된 시스템:');
   assert.match(rows[1], /^번호  이름 +고객사 +환경  시스템 +인증 +사용자 +쓰기 +상태$/);
   assert.match(rows[2], /^-+(  -+){8}$/);
-  assert.match(rows[3], /^1 +alpha +- +dev +100 +saml +user\*\*\*@\.\.\. +쓰기 가능$/);
-  assert.match(rows[4], /^2 +beta +- +qa +100 +saml +user\*\*\*@\.\.\. +읽기 전용$/);
+  assert.match(rows[3], /^1 +alpha +- +DEV +100 +saml +user\*\*\*@\.\.\. +쓰기 가능$/);
+  assert.match(rows[4], /^2 +beta +- +QA +100 +saml +user\*\*\*@\.\.\. +읽기 전용$/);
   for (const r of rows.slice(1, 5)) assert.equal(r, r.trimEnd());
   assert.equal(t.includes('user1@example.invalid'), false);
 });
@@ -61,7 +61,7 @@ test('A: updating shows every current value as the default, the login id masked;
   assert.equal(await runCli(['system', 'add'], io), 0);
   const t = io.text();
   assert.ok(t.includes('기존 시스템 "full"을(를) 갱신합니다. 항목을 비워 두면 현재 값을 유지합니다.'));
-  for (const p of ['고객사 [cust]: ', '[dev]: ', `[${OLDURL}]: `, '[100]: ', '[ABC]: ', '[EN]: ', '[saml]: ', '아이디 [user***@…]: ',
+  for (const p of ['고객사 [cust]: ', '[DEV]: ', `[${OLDURL}]: `, '[100]: ', '[ABC]: ', '[EN]: ', '[saml]: ', '아이디 [user***@…]: ',
     '(비우면 유지, - 입력 시 지움) [CB01]: ', '(비우면 유지, - 입력 시 지움) [/XXX_ATO/]: ']) {
     assert.ok(t.includes(p), p);
   }
@@ -160,7 +160,7 @@ test('B: the menu shows every field with current values, the login id masked and
   assert.equal(await runCli(['system', 'edit', 'm'], ok), 0);
   const t = ok.text();
   for (const m of MENU) assert.ok(t.includes(m), m);
-  for (const v of ['이름: m', '고객사: cust', '환경: dev', `주소: ${OLDURL}`, '클라이언트: 100', '시스템 ID: ABC', '언어: KO', '아이디: user***@…',
+  for (const v of ['이름: m', '고객사: cust', '환경: DEV', `주소: ${OLDURL}`, '클라이언트: 100', '시스템 ID: ABC', '언어: KO', '아이디: user***@…',
     '비밀번호: (없음)', 'SAP 사용자 ID: CB01', 'CTS 대상: (없음)', '읽기 전용: 끔', '인증 방식: saml', '인증 방식을 바꾸려면 rapia system add로 다시 등록하세요.',
     '바꿀 항목 번호 (끝내려면 Enter): ']) assert.ok(t.includes(v), v);
   assert.equal(t.includes('user1@example.invalid'), false);
@@ -210,7 +210,7 @@ test('B: turning read-only off shows the address and environment and needs a typ
   assert.equal(await runCli(['system', 'edit', 'r'], no), 0);
   assert.equal(findSystem('r').readOnly, true);
   const before = no.text().split('(yes 입력)')[0];
-  assert.ok(before.includes(`주소: ${OLDURL}`) && before.includes('환경: qa'));
+  assert.ok(before.includes(`주소: ${OLDURL}`) && before.includes('환경: QA'));
   assert.equal(await runCli(['system', 'edit', 'r'], ttyIo(['13', 'off', 'yes', ''])), 0);
   assert.equal(findSystem('r').readOnly, false);
   assert.match((await (async () => { const io = ttyIo(['13', 'maybe', '']); await runCli(['system', 'edit', 'r'], io); return io.text(); })()), /on 또는 off/);
@@ -267,7 +267,7 @@ test('B: environment from dev turns read-only on and says so; to dev stays read-
   assert.ok(back.text().includes('쓰기를 허용하려면 13번 읽기 전용에서 off로 바꾸세요.'));
   const bad = ttyIo(['3', 'test', '']);
   await runCli(['system', 'edit', 'env'], bad);
-  assert.match(bad.text(), /환경은 dev, qa, prd 중 하나여야 합니다/);
+  assert.match(bad.text(), /환경은 DEV, QA, PRD 중 하나여야 합니다/);
 });
 
 test('B: - clears the three optional fields; values are stored as system add stores them', async () => {

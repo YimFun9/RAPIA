@@ -7,7 +7,7 @@ import { getSetting, setSetting } from './store.mjs';
 import {
   listSystems, findSystem, findSystemByName, upsertSystem, removeSystem, validateSystem, maskUser,
   describeSystem, exportSystems, importSystems, previewImport, rejectedExtraArgs, extraArgsMessage,
-  canonicalExtraArgs, findSimilarSystem, nameProblems, renameSystem,
+  canonicalExtraArgs, findSimilarSystem, nameProblems, renameSystem, envShown,
 } from './systems.mjs';
 import { setSecretAsync, deleteSecret, secretBackend, hasSecret } from './secrets.mjs';
 import { clearAuthFailures, isAuthBlocked } from './authguard.mjs';
@@ -156,7 +156,7 @@ function listRows(systems) {
       String(i + 1),
       s.name,
       s.customer || '-',
-      s.env || '-',
+      envShown(s.env) || '-',
       sid ? `${sid}/${s.client}` : String(s.client || '-'),
       s.auth || '-',
       // The mask ends in an ellipsis whose width differs between terminals: three dots keep the columns straight.
@@ -206,10 +206,11 @@ async function systemAdd(ctx) {
     return answer || shown;
   };
   // Like field, but a value that fails the check for its key is reported and asked again at once.
-  const checked = async (key, label, current, fallback = '') => {
+  // normalize: how the answer is stored. shownAs: how the current value appears in the prompt.
+  const checked = async (key, label, current, fallback = '', normalize = (v) => v, shownAs = (v) => v) => {
     let value = '';
     for (let i = 0; i < FIELD_TRIES; i += 1) {
-      value = await field(label, current, fallback);
+      value = normalize(await field(label, current, fallback, shownAs(current || fallback)));
       const problems = fieldProblems(key, value);
       if (problems.length === 0) break;
       ctx.out(problems.join('\n'));
@@ -253,7 +254,7 @@ async function systemAdd(ctx) {
   };
   const e = existing ?? {};
   const customer = await field('고객사', e.customer);
-  const env = await checked('env', '환경 (dev/qa/prd)', e.env, 'dev');
+  const env = await checked('env', '환경 (DEV/QA/PRD)', e.env, 'dev', (v) => v.toLowerCase(), envShown);
   const url = await checked('url', '주소 (https://...)', e.url);
   const client = await checked('client', '클라이언트 (숫자 3자리, 예: 100)', e.client);
   const sid = await checked('sid', '시스템 ID (영문과 숫자 3자, 예: ABC, 비워도 됨)', e.sid);
@@ -360,7 +361,7 @@ async function systemAdd(ctx) {
     ctx.log('system_saved', { system: system.name, created: r.created, changed });
   }
   ctx.out(`${r.created ? '등록했습니다' : '갱신했습니다'}: ${system.name}${system.readOnly ? ' (읽기 전용)' : ''}`);
-  if (envLocked) ctx.out(`환경이 ${env}로 바뀌어 읽기 전용으로 설정했습니다. 쓰기를 허용하려면 rapia system readonly "${system.name}" off를 실행하세요.`);
+  if (envLocked) ctx.out(`환경이 ${envShown(env)}로 바뀌어 읽기 전용으로 설정했습니다. 쓰기를 허용하려면 rapia system readonly "${system.name}" off를 실행하세요.`);
   if (auth === 'cookie') ctx.out(`쿠키 파일 위치: ${system.cookieFile}`);
   if (auth === 'cookie') ctx.out(`브라우저에서 이 시스템에 로그인하고 쿠키 확장 프로그램의 Copy를 누른 뒤 rapia system cookie "${system.name}"을 실행하면 이 파일에 저장됩니다.`);
   if (password) secretNotice(ctx);
@@ -373,7 +374,7 @@ async function systemSetPassword(ctx, args) {
   // The user sees where the password will be sent before typing it (the system may have been made by the agent).
   ctx.out(`시스템: ${s.name}`);
   ctx.out(`주소: ${s.url}`);
-  ctx.out(`환경: ${s.env}`);
+  ctx.out(`환경: ${envShown(s.env)}`);
   ctx.out(`인증 방식: ${s.auth}`);
   ctx.out(s.readOnly === false ? '쓰기 가능' : '읽기 전용');
   const pw = await askPasswordTwice(ctx);
@@ -568,6 +569,7 @@ const EDIT_FIELDS = [
 // Stored as system add stores them.
 const EDIT_NORMALIZE = {
   url: (v) => v.replace(/\/+$/, ''),
+  env: (v) => v.toLowerCase(),
   language: (v) => v.toUpperCase(),
   sapUser: (v) => v.toUpperCase(),
   softwareComponent: (v) => v.toUpperCase(),
@@ -577,6 +579,7 @@ const EDIT_NORMALIZE = {
 function fieldShown(s, key) {
   if (key === 'user') return s.user ? maskUser(s.user) : '(없음)';
   if (key === 'readOnly') return s.readOnly === false ? '끔' : '켬';
+  if (key === 'env') return shown(envShown(s.env));
   return shown(s[key]);
 }
 
@@ -663,7 +666,7 @@ async function editField(ctx, s, f) {
 
   if (f.key === 'readOnly' && next === false) {
     ctx.out(`주소: ${s.url}`);
-    ctx.out(`환경: ${s.env}`);
+    ctx.out(`환경: ${envShown(s.env)}`);
   }
   if (f.guarded) {
     ctx.out(`현재 값: ${fieldShown(s, f.key)}`);
@@ -708,7 +711,7 @@ async function editField(ctx, s, f) {
   }
   ctx.log('system_saved', { system: s.name, created: false, changed });
   ctx.out(`${f.label}: ${fieldShown(s, f.key)} -> ${fieldShown(r.system, f.key)}`);
-  if (leavesDev) ctx.out(`환경이 ${next}로 바뀌어 읽기 전용으로 바꿨습니다.`);
+  if (leavesDev) ctx.out(`환경이 ${envShown(next)}로 바뀌어 읽기 전용으로 바꿨습니다.`);
   if (f.key === 'env' && next === 'dev' && r.system.readOnly !== false) ctx.out('쓰기를 허용하려면 13번 읽기 전용에서 off로 바꾸세요.');
   if (password) secretNotice(ctx);
   return true;
@@ -752,7 +755,7 @@ async function systemReadonly(ctx, args) {
   if (!s) return 1;
   const readOnly = mode === 'on';
   if (!readOnly && (s.env === 'qa' || s.env === 'prd')) {
-    ctx.out(`${s.name}은(는) ${s.env} 시스템입니다.`);
+    ctx.out(`${s.name}은(는) ${envShown(s.env)} 시스템입니다.`);
     if (!(await ctx.yes('정말 쓰기를 허용합니까? (yes 입력)'))) { ctx.out('취소했습니다.'); return 1; }
   }
   const r = upsertSystem({ name: s.name, readOnly }, { allowProtected: true });
@@ -933,7 +936,7 @@ async function systemImportMcp(ctx, args) {
       const r = upsertSystem({ ...c, readOnly: true }, { allowProtected: true });
       registered++;
       ctx.log('system_saved', { system: r.system.name, created: r.created, changed: r.changed, via: 'import-mcp' });
-      ctx.out(`${r.created ? '등록' : '갱신'}했습니다: ${r.system.name} (환경 ${r.system.env})`);
+      ctx.out(`${r.created ? '등록' : '갱신'}했습니다: ${r.system.name} (환경 ${envShown(r.system.env)})`);
       if (!r.created && r.changed.includes('readOnly')) ctx.out(`${r.system.name}: 기존 시스템을 읽기 전용으로 바꿨습니다.`);
       if (r.system.auth !== 'cookie') ctx.out(`    비밀번호는 rapia system set-password "${r.system.name}" 으로 등록하세요.`);
     } catch (e) {
