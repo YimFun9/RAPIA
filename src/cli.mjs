@@ -19,6 +19,7 @@ import { doctorReport } from './doctor.mjs';
 import { ask, askHidden, isAbort, markBusy } from './prompt.mjs';
 import { withProgress, width } from './progress.mjs';
 import { selectCookies, writeCookieFile, hostOf, realClipboard } from './cookie-paste.mjs';
+import { browserLogin, profileDir, removeProfileIfUnused } from './browser-login.mjs';
 import {
   ensureShim, shimDir, pathHasDir, withDirAdded, withDirRemoved, realPathSetup, registryHasShimDir,
 } from './shim.mjs';
@@ -32,6 +33,7 @@ export const USAGE = [
   '  rapia system edit [이름|번호]                   항목을 골라 하나씩 고치기(이름 바꾸기 포함)',
   '  rapia system set-password <이름|번호>           비밀번호 등록(가려진 입력)',
   '  rapia system cookie <이름|번호>                 브라우저에서 Copy한 쿠키를 클립보드에서 읽어 저장',
+  '  rapia system login <이름|번호>                  브라우저 창을 열어 로그인하고 그 세션을 쿠키로 저장',
   '  rapia system set-url <이름|번호> <https://...>  주소 변경(같은 실행에서 비번 다시 입력)',
   '  rapia system readonly <이름|번호> on|off        읽기 전용 켜기/끄기',
   '  rapia system options <이름|번호> [-- <옵션...>]  vsp 추가 옵션 보기/저장(-- 뒤가 비면 비움)',
@@ -80,7 +82,7 @@ function needsTerminal(argv) {
   const [cmd, sub, ...rest] = argv;
   switch (cmd) {
     case 'system':
-      return ['add', 'edit', 'set-password', 'cookie', 'set-url', 'readonly', 'unblock', 'remove', 'import', 'import-mcp'].includes(sub)
+      return ['add', 'edit', 'set-password', 'cookie', 'login', 'set-url', 'readonly', 'unblock', 'remove', 'import', 'import-mcp'].includes(sub)
         || (sub === 'options' && rest.includes('--'));
     case 'tools': return sub === 'unblock';
     case 'vsp': return ['install', 'update', 'rollback'].includes(sub);
@@ -452,6 +454,58 @@ async function systemCookie(ctx, args) {
   return 0;
 }
 
+/**
+ * Sign in through a browser window vsp opens (second factor included) and store the captured session as the
+ * system's cookie file. Cookie systems only: the system keeps connecting as a cookie system afterwards.
+ * deps.browserLogin replaces the real run (tests).
+ */
+async function systemLogin(ctx, args) {
+  if (args.length !== 1) throw usage();
+  const s = needSystem(ctx, args[0]);
+  if (!s) return 1;
+  if (s.auth !== 'cookie') {
+    ctx.out(`${s.name}은(는) 쿠키 방식이 아닙니다(인증 방식: ${s.auth}). 브라우저 로그인은 인증 방식이 cookie인 시스템에서만 씁니다. rapia system add로 다시 등록하세요.`);
+    return 1;
+  }
+  ctx.out(`시스템: ${s.name}`);
+  ctx.out(`주소: ${s.url}`);
+  const vsp = await withProgress(ctx.io, 'vsp를 확인하는 중', () => resolveVsp(ctx.vspDeps));
+  if (vsp.error) { ctx.out(vsp.error); return 1; }
+  const usedBefore = fs.existsSync(profileDir(s));
+  ctx.out('브라우저 창이 열리면 그 창에서 로그인하세요(2단계 인증 포함). 최대 10분 기다립니다.');
+  if (usedBefore) ctx.out('이전 로그인이 남아 있으면 창 없이 끝납니다. 창이 필요하면 1분쯤 뒤에 열립니다.');
+  const run = ctx.deps.browserLogin ?? browserLogin;
+  const r = await withProgress(ctx.io, '브라우저 로그인을 기다리는 중', async () => run(s, { vspPath: vsp.path }));
+  if (!r.ok) {
+    if (r.reason === 'timeout') ctx.out('시간 안에 로그인이 끝나지 않았습니다. 다시 실행하세요.');
+    else if (r.reason === 'start') ctx.out(`브라우저 로그인을 시작하지 못했습니다(${r.detail}).`);
+    else if (r.reason === 'no_session') ctx.out('로그인된 세션을 받지 못했습니다. 다시 실행하세요.');
+    else ctx.out(`브라우저 로그인이 실패했습니다${r.detail ? `: ${r.detail}` : '.'}`);
+    ctx.out('저장하지 않았습니다.');
+    return 1;
+  }
+  const picked = selectCookies(r.text, s);
+  if (!picked.ok) {
+    if (picked.reason === 'other_system') ctx.out(`로그인한 시스템이 등록 정보와 다릅니다(로그인: ${picked.found.sid}/${picked.found.client}, 등록: ${String(s.sid || '-').toUpperCase()}/${s.client}).`);
+    else ctx.out('로그인 세션 쿠키(SAP_SESSIONID_...)를 받지 못했습니다. 다시 실행하세요.');
+    ctx.out('저장하지 않았습니다.');
+    return 1;
+  }
+  // The values must never reach a log line.
+  for (const c of picked.cookies) if (c.value) ctx.secrets.push(c.value);
+  try {
+    writeCookieFile(s.cookieFile, picked.text);
+  } catch (err) {
+    ctx.out(`쿠키 파일에 쓰지 못했습니다: ${s.cookieFile} (${err?.code ?? '오류'})`);
+    return 1;
+  }
+  ctx.log('system_saved', { system: s.name, created: false, changed: ['cookie'], by_login: true });
+  ctx.out(`로그인했습니다. 쿠키 ${picked.cookies.length}개를 저장했습니다(세션: ${picked.sessionNames.join(', ')}).`);
+  ctx.out(`쿠키 파일: ${s.cookieFile}`);
+  ctx.out(RECONNECT_NOTE);
+  return 0;
+}
+
 async function systemSetUrl(ctx, args) {
   if (!args[0] || !args[1]) throw usage();
   const s = needSystem(ctx, args[0]);
@@ -751,6 +805,8 @@ async function systemRemove(ctx, args) {
   removeSystem(s.name);
   deleteSecret(s.id);
   clearAuthFailures(s.id);
+  // The browser profile of a browser login holds a signed-in identity: it goes with the last system that used it.
+  try { removeProfileIfUnused(s, listSystems()); } catch { /* the folder stays; README says where it is */ }
   ctx.log('system_removed', { system: s.name });
   ctx.out(`삭제했습니다: ${s.name}`);
   return 0;
@@ -896,6 +952,7 @@ async function systemCommand(ctx, args) {
     case 'add': return systemAdd(ctx);
     case 'set-password': return systemSetPassword(ctx, rest);
     case 'cookie': return systemCookie(ctx, rest);
+    case 'login': return systemLogin(ctx, rest);
     case 'set-url': return systemSetUrl(ctx, rest);
     case 'edit': return systemEdit(ctx, rest);
     case 'readonly': return systemReadonly(ctx, rest);

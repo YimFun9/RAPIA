@@ -74,7 +74,7 @@ test('cookie system: expiry returns guidance with the file path, disconnects and
   const before = h.count('notifications/tools/list_changed');
   const r = await callTool(h, 'GetSource');
   assert.equal(r.result.isError, true);
-  assert.equal(text(r), `쿠키가 만료됐습니다. 브라우저에서 이 시스템에 로그인하고 쿠키 확장 프로그램의 Copy를 누른 뒤, 터미널에서 rapia system cookie "c"을 실행하고 다시 연결하세요. (쿠키 파일: ${cookieFile})`); assert.equal(h.spawnCount, 1);
+  assert.equal(text(r), `쿠키가 만료됐습니다. 브라우저에서 이 시스템에 로그인하고 쿠키 확장 프로그램의 Copy를 누른 뒤, 터미널에서 rapia system cookie "c"을 실행하고 다시 연결하세요. 브라우저에 로그인해 두지 않았다면 rapia system login "c"으로 로그인해도 됩니다. (쿠키 파일: ${cookieFile})`); assert.equal(h.spawnCount, 1);
   assert.equal(h.count('notifications/tools/list_changed'), before + 1);
   assert.ok(h.events().some((e) => e.type === 'expired' && e.retried === false));
   assert.match(text(await callTool(h, 'GetSource')), /연결된 시스템이 없습니다/);
