@@ -70,10 +70,10 @@ test('cts create: README and the cts skill describe the separate short login and
   assert.equal(t.includes('`rapia_cts_create`로 CTS를 만드는 동작과'), false);
 });
 
-test('cli usability release: plugin.json and package.json carry the same version 0.4.0', () => {
+test('cli usability release: plugin.json and package.json carry the same version 0.4.1', () => {
   const pkg = JSON.parse(read('package.json'));
   const plugin = JSON.parse(read('.claude-plugin/plugin.json'));
-  assert.equal(pkg.version, '0.4.0'); assert.equal(plugin.version, pkg.version);
+  assert.equal(pkg.version, '0.4.1'); assert.equal(plugin.version, pkg.version);
 });
 
 test('cts target: README and the skills say the target is found from existing requests, asked otherwise, local only on request', () => {
@@ -148,4 +148,14 @@ test('review 2: README states the shim node, what binds only relay calls, the re
   const systems = read('skills/systems/SKILL.md');
   assert.equal(systems.includes('사용자가 그 파일에 브라우저에서 받은 쿠키를 직접 저장합니다'), false);
   assert.ok(systems.includes('기존 시스템의 환경(`env`), 주소, `sid`, `client`는 대화로 바꿀 수 없습니다'));
+});
+
+test('review 3: README names the remaining limits and the systems skill follows the code', () => {
+  const t = docs['README.md'];
+  for (const s of ['예전 코드 페이지(예: 949)', '플러그인 폴더 안의 `bin/rapia.cmd`는 여전히 `node`를 이름으로 부릅니다',
+    '두 터미널에서 동시에 시스템을 바꾸면', '그 글자 그대로 저장됩니다', '되돌리지 못했습니다.', '이름에 쓸 수 없는 문자가 있어 건너뜁니다.',
+    '같은 쿠키 파일을 쓰는 다른 시스템(<이름들>)의 쿠키도 지워졌습니다.', '맨 위 수준의 `number`']) assert.ok(t.includes(s), s);
+  const systems = read('skills/systems/SKILL.md');
+  assert.equal(systems.includes('환경을 dev에서 다른 값으로 바꾸면'), false);
+  assert.ok(systems.includes('고객사, SAP 사용자 ID, CTS 대상은 질문에'));
 });
