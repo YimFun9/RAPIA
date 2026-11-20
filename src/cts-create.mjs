@@ -109,7 +109,8 @@ export function createdTransportOf(result, description = '') {
   }
   let t = resultText(result);
   const d = String(description ?? '');
-  if (d) t = t.split(d).join(' ');
+  // As given and as it appears inside echoed JSON (quotes and backslashes escaped).
+  if (d) for (const form of [JSON.stringify(d).slice(1, -1), d]) t = t.split(form).join(' ');
   const m = TRANSPORT_NO_RE.exec(t);
   return m ? m[0] : null;
 }

@@ -648,6 +648,9 @@ test('C: helper level: number field, description removal, top-level number and t
   const t = (s) => ({ content: [{ type: 'text', text: s }] });
   assert.equal(createdTransportOf(t('Created for {"description":"see ABCK900001"}: ABCK900123'), 'see ABCK900001'), 'ABCK900123');
   assert.equal(createdTransportOf(t('Created for {"description":"see ABCK900001"}'), 'see ABCK900001'), null);
+  // An echo with JSON escaping (a description with quotes) is removed as well.
+  const quotedDescription = 'see "ABCK900001"';
+  assert.equal(createdTransportOf(t(`Created for ${JSON.stringify({ description: quotedDescription })}`), quotedDescription), null);
   assert.equal(createdTransportOf(t(JSON.stringify({ description: 'ABCK900001', transport: 'abck900123' }))), 'ABCK900123');
   assert.equal(createdTransportOf(t(JSON.stringify({ description: 'ABCK900001' }))), null); // JSON without the field: no pattern
   assert.equal(transportTargetOf(t(JSON.stringify({ number: 'ABCK900001', target: '/A/' })), 'ABCK900123'), null);
