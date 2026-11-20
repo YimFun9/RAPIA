@@ -17,7 +17,7 @@ import { resolveVsp, checkUpdate, installVsp, updateVsp, rollbackVsp, keptVspVer
 import { migratePermissions, detectIndent } from './permissions.mjs';
 import { doctorReport } from './doctor.mjs';
 import { ask, askHidden, isAbort, markBusy } from './prompt.mjs';
-import { withProgress } from './progress.mjs';
+import { withProgress, width } from './progress.mjs';
 import { selectCookies, writeCookieFile, hostOf, realClipboard } from './cookie-paste.mjs';
 import {
   ensureShim, shimDir, pathHasDir, withDirAdded, withDirRemoved, realPathSetup, registryHasShimDir,
@@ -142,12 +142,39 @@ async function askPasswordTwice(ctx) {
 // ---------- system ----------
 
 /** The numbered one-line descriptions of the registered systems (login ids masked), as system list prints them. */
-function listLines(systems) {
+const LIST_HEAD = ['번호', '이름', '고객사', '환경', '시스템', '인증', '사용자', '쓰기', '상태'];
+
+/** One table row per system, as cell texts. The number is the one rapia_systems and /rapia:connect use. */
+function listRows(systems) {
   return systems.map((s, i) => {
     let blocked = false;
     try { blocked = isAuthBlocked(s.id); } catch { /* ignore */ }
-    return `${i + 1}. ${describeSystem(s)}${blocked ? '  로그인 막힘' : ''}`;
+    const sid = String(s.sid || '').toUpperCase();
+    return [
+      String(i + 1),
+      s.name,
+      s.customer || '-',
+      s.env || '-',
+      sid ? `${sid}/${s.client}` : String(s.client || '-'),
+      s.auth || '-',
+      // The mask ends in an ellipsis whose width differs between terminals: three dots keep the columns straight.
+      s.auth === 'cookie' ? '-' : ((maskUser(s.user) || '-').replace(/…/g, '...')),
+      s.readOnly === false ? '쓰기 가능' : '읽기 전용',
+      blocked ? '로그인 막힘' : '',
+    ];
   });
+}
+
+/**
+ * The registered systems as a table: a header, a rule and one line per system, columns padded to the widest cell
+ * (Hangul counts two columns). Line ends carry no padding.
+ */
+function listLines(systems) {
+  const rows = [LIST_HEAD, ...listRows(systems)];
+  const widths = LIST_HEAD.map((_, c) => Math.max(...rows.map((r) => width(r[c]))));
+  const line = (cells) => cells.map((cell, c) => cell + ' '.repeat(widths[c] - width(cell))).join('  ').replace(/\s+$/, '');
+  const rule = widths.map((w) => '-'.repeat(w)).join('  ');
+  return [line(rows[0]), rule, ...rows.slice(1).map(line)];
 }
 
 function systemList(ctx) {
@@ -243,9 +270,9 @@ async function systemAdd(ctx) {
   const sapUser = (await optional('SAP 사용자 ID (CTS 소유자, 모르면 비워 둠)', 'SAP 사용자 ID (CTS 소유자)', existing?.sapUser)).toUpperCase();
   // The transport target new transports are created for (stored as given).
   const transportTarget = await optional('CTS 대상 (예: /XXX_ATO/, 모르면 비워 둠)', 'CTS 대상 (예: /XXX_ATO/)', existing?.transportTarget);
-  // The software component new transportable packages get (stored upper-case).
-  const softwareComponent = (await optional('소프트웨어 컴포넌트 (패키지 생성용, 예: ZCUSTOM_DEVELOPMENT, 모르면 비워 둠)',
-    '소프트웨어 컴포넌트 (패키지 생성용, 예: ZCUSTOM_DEVELOPMENT)', existing?.softwareComponent)).toUpperCase();
+  // Not asked: package creation is blocked by default, so the software component is only kept when it is already
+  // there (system edit and rapia_system_save can still set it).
+  const softwareComponent = existing?.softwareComponent ?? '';
 
   // Validate before asking for the password, so a typo does not cost two password entries.
   const cand = {

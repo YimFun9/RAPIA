@@ -38,7 +38,13 @@ test('A: system add prints the registered systems (masked, like system list) bef
   assert.equal(await runCli(['system', 'add'], io), 1);
   const t = io.text();
   const head = t.slice(0, t.indexOf('이름: '));
-  assert.ok(head.includes('등록된 시스템:\n1. alpha  user***@…\n2. beta  user***@…  읽기 전용\n'), head);
+  const rows = head.split('\n');
+  assert.equal(rows[0], '등록된 시스템:');
+  assert.match(rows[1], /^번호  이름 +고객사 +환경  시스템 +인증 +사용자 +쓰기 +상태$/);
+  assert.match(rows[2], /^-+(  -+){8}$/);
+  assert.match(rows[3], /^1 +alpha +- +dev +100 +saml +user\*\*\*@\.\.\. +쓰기 가능$/);
+  assert.match(rows[4], /^2 +beta +- +qa +100 +saml +user\*\*\*@\.\.\. +읽기 전용$/);
+  for (const r of rows.slice(1, 5)) assert.equal(r, r.trimEnd());
   assert.equal(t.includes('user1@example.invalid'), false);
 });
 
@@ -51,32 +57,33 @@ test('A: system add on an empty registry says there are none before the first qu
 test('A: updating shows every current value as the default, the login id masked; empty keeps every value', async () => {
   const s = seed('full', { customer: 'cust', sid: 'ABC', language: 'EN', sapUser: 'CB01', transportTarget: '/XXX_ATO/', softwareComponent: 'ZSC' });
   bind(s);
-  const io = ttyIo(['full', '', '', '', '', '', '', '', '', '', '', '', '', '']);
+  const io = ttyIo(['full', '', '', '', '', '', '', '', '', '', '', '', '']);
   assert.equal(await runCli(['system', 'add'], io), 0);
   const t = io.text();
   assert.ok(t.includes('기존 시스템 "full"을(를) 갱신합니다. 항목을 비워 두면 현재 값을 유지합니다.'));
   for (const p of ['고객사 [cust]: ', '[dev]: ', `[${OLDURL}]: `, '[100]: ', '[ABC]: ', '[EN]: ', '[saml]: ', '아이디 [user***@…]: ',
-    '(비우면 유지, - 입력 시 지움) [CB01]: ', '(비우면 유지, - 입력 시 지움) [/XXX_ATO/]: ', '(비우면 유지, - 입력 시 지움) [ZSC]: ']) {
+    '(비우면 유지, - 입력 시 지움) [CB01]: ', '(비우면 유지, - 입력 시 지움) [/XXX_ATO/]: ']) {
     assert.ok(t.includes(p), p);
   }
   const after = findSystem('full');
   for (const k of ['customer', 'env', 'url', 'client', 'sid', 'language', 'auth', 'user', 'sapUser', 'transportTarget', 'softwareComponent', 'readOnly']) {
     assert.deepEqual(after[k], s[k], k);
   }
+  assert.equal(t.includes('소프트웨어 컴포넌트'), false);
   assert.equal(getSecretRecord(s.id).password, 'Pw-Old');
 });
 
-test('A: updating with a single - clears the SAP user id, the CTS target and the software component', async () => {
+test('A: updating with a single - clears the SAP user id and the CTS target and leaves the software component alone', async () => {
   const s = seed('clr', { sapUser: 'CB01', transportTarget: '/XXX_ATO/', softwareComponent: 'ZSC' });
   bind(s);
-  assert.equal(await runCli(['system', 'add'], ttyIo(['clr', '', '', '', '', '', '', '', '', '-', '-', '-', '', ''])), 0);
+  assert.equal(await runCli(['system', 'add'], ttyIo(['clr', '', '', '', '', '', '', '', '', '-', '-', '', ''])), 0);
   const after = findSystem('clr');
-  assert.ok(!after.sapUser); assert.ok(!after.transportTarget); assert.ok(!after.softwareComponent);
+  assert.ok(!after.sapUser); assert.ok(!after.transportTarget); assert.equal(after.softwareComponent, 'ZSC');
   assert.equal(after.user, 'user1@example.invalid');
 });
 
 test('A: a new system keeps the plain prompts for the optional fields', async () => {
-  const io = ttyIo(['n1', '', '', 'https://n.example.invalid', '100', '', '', '', 'u@example.invalid', '', '', '', 'Pw-1', 'Pw-1']);
+  const io = ttyIo(['n1', '', '', 'https://n.example.invalid', '100', '', '', '', 'u@example.invalid', '', '', 'Pw-1', 'Pw-1']);
   assert.equal(await runCli(['system', 'add'], io), 0);
   assert.equal(io.text().includes('- 입력 시 지움'), false);
 });
@@ -85,7 +92,7 @@ const SIMILAR = '비슷한 이름의 시스템 "Acme Dev"이(가) 있습니다. 
 
 test('A: a name differing only by case or inner whitespace asks; the existing name continues as an update', async () => {
   const s = seed('Acme Dev', { customer: 'c1' }); bind(s);
-  const io = ttyIo(['acme  dev', 'Acme Dev', 'c2', '', '', '', '', '', '', '', '', '', '', '', '']);
+  const io = ttyIo(['acme  dev', 'Acme Dev', 'c2', '', '', '', '', '', '', '', '', '', '', '']);
   assert.equal(await runCli(['system', 'add'], io), 0);
   assert.ok(io.text().includes(SIMILAR), io.text());
   assert.ok(io.text().includes('기존 시스템 "Acme Dev"을(를) 갱신합니다.'));
@@ -94,7 +101,7 @@ test('A: a name differing only by case or inner whitespace asks; the existing na
 
 test('A: answering yes to the similar-name question registers a new system', async () => {
   seed('Acme Dev');
-  const io = ttyIo(['acme  dev', 'yes', '', '', NEWURL, '100', '', '', '', 'u@example.invalid', '', '', '', 'Pw-1', 'Pw-1']);
+  const io = ttyIo(['acme  dev', 'yes', '', '', NEWURL, '100', '', '', '', 'u@example.invalid', '', '', 'Pw-1', 'Pw-1']);
   assert.equal(await runCli(['system', 'add'], io), 0);
   assert.ok(findSystemByName('acme  dev')); assert.ok(findSystemByName('Acme Dev'));
   assert.notEqual(findSystemByName('acme  dev').id, findSystemByName('Acme Dev').id);
@@ -138,7 +145,9 @@ test('B: without an argument it lists the systems and asks; an empty answer canc
   seed('e1'); seed('e2');
   const io = ttyIo(['']);
   assert.equal(await runCli(['system', 'edit'], io), 1);
-  assert.ok(io.text().includes('1. e1') && io.text().includes('2. e2'));
+  const lines = io.text().split('\n');
+  assert.match(lines.find((l) => l.startsWith('번호')), /^번호  이름 +고객사 +환경  시스템 +인증 +사용자 +쓰기 +상태$/);
+  assert.ok(lines.some((l) => /^1 +e1 /.test(l)) && lines.some((l) => /^2 +e2 /.test(l)));
   assert.ok(io.text().includes('수정할 시스템 번호 또는 이름: '));
   assert.ok(io.text().trim().endsWith('취소했습니다.'));
 });

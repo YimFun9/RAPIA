@@ -70,10 +70,10 @@ test('cts create: README and the cts skill describe the separate short login and
   assert.equal(t.includes('`rapia_cts_create`로 CTS를 만드는 동작과'), false);
 });
 
-test('cli usability release: plugin.json and package.json carry the same version 0.3.7', () => {
+test('cli usability release: plugin.json and package.json carry the same version 0.3.8', () => {
   const pkg = JSON.parse(read('package.json'));
   const plugin = JSON.parse(read('.claude-plugin/plugin.json'));
-  assert.equal(pkg.version, '0.3.7'); assert.equal(plugin.version, pkg.version);
+  assert.equal(pkg.version, '0.3.8'); assert.equal(plugin.version, pkg.version);
 });
 
 test('cts target: README and the skills say the target is found from existing requests, asked otherwise, local only on request', () => {
@@ -114,7 +114,10 @@ test('software component: README and the skills say RAPIA fills the remembered v
   for (const [name, text] of [['README.md', t], ['skills/systems', systems]]) {
     for (const s of ['`sapUser`', '`transportTarget`', '`softwareComponent`']) assert.ok(text.includes(s), `${name}: ${s}`);
   }
-  assert.ok(t.includes('소프트웨어 컴포넌트 (패키지 생성용, 예: ZCUSTOM_DEVELOPMENT, 모르면 비워 둠)'));
+  // system add no longer asks for it: the question text is gone and the docs say so.
+  assert.equal(t.includes('소프트웨어 컴포넌트 (패키지 생성용'), false);
+  assert.ok(t.includes('더 이상 묻지 않습니다'));
+  assert.ok(systems.includes('묻지 않습니다'));
 });
 
 test('cli usability: README documents system edit, the list shown by system add, setup path and its consent question', () => {

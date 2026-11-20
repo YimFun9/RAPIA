@@ -10,7 +10,7 @@ export const FRAME_MS = 300;
 const realTimers = { setTimeout, clearTimeout, setInterval, clearInterval };
 
 /** Display width of a text: wide (Hangul, CJK) characters take two columns. */
-function width(text) {
+export function width(text) {
   let n = 0;
   for (const ch of text) n += ch.codePointAt(0) >= 0x1100 ? 2 : 1;
   return n;
