@@ -35,8 +35,68 @@ export const CTS_TARGET_UNKNOWN = 'CTS 대상을 알 수 없습니다. 사용자
 /** Added to CTS_TARGET_UNKNOWN when the user's requests showed more than one target. */
 export const ctsSeveralTargets = (list) => `사용자의 기존 CTS에 여러 대상이 보입니다: ${list.join(', ')}`;
 
-/** The answer line naming the target of the created request. */
-export const ctsTargetLine = (target) => `대상: ${target || '없음(로컬 요청)'}`;
+/** Added to CTS_OWNER_UNKNOWN when the user's requests showed more than one owner (nothing is guessed). */
+export const ctsSeveralOwners = (list) => `사용자의 기존 CTS에 여러 소유자가 보입니다: ${list.join(', ')}`;
+
+/** The refusal when the ListTransports lookup itself failed (reason: its short answer or error code). */
+export const ctsLookupFailed = (reason) => `기존 CTS 목록(ListTransports)을 조회하지 못해 CTS 소유자나 대상을 정하지 못했습니다: ${reason}`;
+
+/** Lines added when this call found and saved a value from the user's existing requests. */
+export const ctsOwnerSaved = (id) => `CTS 소유자 ${id}(을)를 기존 CTS에서 찾아 저장했습니다. 본인 ID가 아니면 사용자에게 알리세요.`;
+export const ctsTargetSaved = (value) => `CTS 대상 ${value}(을)를 기존 CTS에서 찾아 저장했습니다.`;
+
+const targetShown = (target) => target || '없음(로컬 요청)';
+
+/** The answer line naming the target SAP reports for the created request (read back with GetTransport). */
+export const ctsTargetVerified = (actual) => `대상: ${targetShown(actual)} (SAP에서 확인)`;
+
+/** The answer line when the created request could not be read back: the requested target, marked as such. */
+export const ctsTargetUnverified = (requested) => `대상: ${targetShown(requested)} (SAP에서 확인하지 못함)`;
+
+/** Added when SAP reports another target than the one requested (a local request included). */
+export const ctsTargetMismatch = (requested, actual) => `[RAPIA 경고] 요청한 대상(${targetShown(requested)})과 실제 대상(${targetShown(actual)})이 다릅니다. 이 CTS를 쓰지 말고 즉시 사용자에게 알리세요.`;
+
+/** True when two targets name the same thing (trimmed, any case; empty means local). */
+export function sameTarget(a, b) {
+  return String(a ?? '').trim().toUpperCase() === String(b ?? '').trim().toUpperCase();
+}
+
+const TRANSPORT_NO_RE = /\b[A-Z0-9]{3}K\d{6}\b/;
+
+/** The request number a successful creation answer names (its text or structuredContent), or null. */
+export function createdTransportOf(result) {
+  if (!result || result.isError) return null;
+  let t = resultText(result);
+  try { if (result.structuredContent) t += `\n${JSON.stringify(result.structuredContent)}`; } catch { /* ignore */ }
+  const m = TRANSPORT_NO_RE.exec(t);
+  return m ? m[0] : null;
+}
+
+/**
+ * The target of a GetTransport answer: the first "target" key (any case, any depth) of its JSON text or
+ * structuredContent; the local requests group and an empty value mean local (''). null when the answer is an error,
+ * is not JSON or has no target key.
+ */
+export function transportTargetOf(result) {
+  if (!result || result.isError) return null;
+  let found = null;
+  const walk = (v, depth) => {
+    if (found !== null || depth > 20 || v === null || typeof v !== 'object') return;
+    if (Array.isArray(v)) { for (const x of v) walk(x, depth + 1); return; }
+    for (const [k, x] of Object.entries(v)) {
+      if (found !== null) return;
+      if (k.toLowerCase() === 'target' && typeof x === 'string') found = x.trim();
+      else walk(x, depth + 1);
+    }
+  };
+  for (const c of Array.isArray(result.content) ? result.content : []) {
+    if (!c || c.type !== 'text' || typeof c.text !== 'string') continue;
+    try { walk(JSON.parse(c.text), 0); } catch { /* not JSON */ }
+  }
+  walk(result.structuredContent, 0);
+  if (found === null) return null;
+  return found.toLowerCase() === LOCAL_GROUP ? '' : found;
+}
 
 /**
  * The result with a line break at the start of every text item that follows another text item (unless one is

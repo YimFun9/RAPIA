@@ -37,12 +37,17 @@ export function terminalCommandPath(platform = process.platform) {
   return pluginCommand(platform);
 }
 
-/** The text of both shim files for a cli path. */
-export function shimTexts(cliPath = CLI_PATH) {
-  const sh = `'${cliPath.replace(/'/g, "'\\''")}'`;
+/**
+ * The text of both shim files for a cli path. Node is called by the absolute path of the node that writes the shim
+ * (process.execPath): cmd.exe looks for a bare "node" in the current folder before PATH, so a planted node.cmd there
+ * would otherwise receive the command and the password typed into it.
+ */
+export function shimTexts(cliPath = CLI_PATH, nodePath = process.execPath) {
+  const q = (p) => `'${p.replace(/'/g, "'\\''")}'`;
+  const pct = (p) => p.replace(/%/g, '%%');
   return {
-    'rapia.cmd': `@node "${cliPath.replace(/%/g, '%%')}" %*\r\n`,
-    rapia: `#!/bin/sh\nexec node ${sh} "$@"\n`,
+    'rapia.cmd': `@"${pct(nodePath)}" "${pct(cliPath)}" %*\r\n`,
+    rapia: `#!/bin/sh\nexec ${q(nodePath)} ${q(cliPath)} "$@"\n`,
   };
 }
 
@@ -50,12 +55,12 @@ export function shimTexts(cliPath = CLI_PATH) {
  * Write the shim files that differ from what they should be. Never throws.
  * @returns {{ written: string[], error?: string }}
  */
-export function ensureShim(cliPath = CLI_PATH) {
+export function ensureShim(cliPath = CLI_PATH, nodePath = process.execPath) {
   const written = [];
   try {
     const dir = shimDir();
     fs.mkdirSync(dir, { recursive: true });
-    for (const [name, text] of Object.entries(shimTexts(cliPath))) {
+    for (const [name, text] of Object.entries(shimTexts(cliPath, nodePath))) {
       const file = path.join(dir, name);
       let current = null;
       try { current = fs.readFileSync(file, 'utf8'); } catch { /* missing */ }

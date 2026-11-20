@@ -58,7 +58,7 @@ test('success: a separate child with --enable-transports gets exactly one creati
   assert.equal(r.result.isError, undefined);
   assert.match(r.result.content[0].text, new RegExp(`^Transport request ${NO} created `));
   assert.deepEqual(JSON.parse(r.result.content[0].text.replace(/^Transport request \S+ created /, '')), { type: 'create_transport', description: 'New feature X', package: 'ZPKG', target: TARGET });
-  assert.equal(r.result.content.at(-2).text, '\n대상: /XXX_ATO/');
+  assert.equal(r.result.content.at(-2).text, '\n대상: /XXX_ATO/ (SAP에서 확인하지 못함)');
   assert.equal(r.result.content.at(-1).text, '\n[RAPIA] 대상 시스템: s (ABC/100)');
 
   const [main, short] = launches();
@@ -315,7 +315,10 @@ test('cts owner: without sapUser a saml system finds the one owner of its transp
   assert.equal(h.system('s').sapUser, 'CB0000000007');
   const ev = h.events().filter((e) => e.type === 'cts_owner_detect');
   assert.equal(ev.length, 1); assert.equal(ev[0].saved, true); assert.equal(ev[0].found, 1); assert.equal(ev[0].system, 's');
-  assert.deepEqual(toolCalls(h).map((e) => e.tool), ['rapia_cts_create']);
+  // The lookup went through the guarded path: it has its own tool_call event.
+  assert.deepEqual(toolCalls(h).map((e) => e.tool), ['ListTransports', 'rapia_cts_create']);
+  assert.ok(text(r).includes('CTS 소유자 CB0000000007(을)를 기존 CTS에서 찾아 저장했습니다. 본인 ID가 아니면 사용자에게 알리세요.'), text(r));
+  assert.ok(text(r).includes('CTS 대상 /TST_ATO/(을)를 기존 CTS에서 찾아 저장했습니다.'), text(r));
   // Known from now on: no second lookup.
   assert.match(text(await create(h, { description: 'y' })), new RegExp(NO));
   assert.equal(listCalls().length, 1);
@@ -329,16 +332,26 @@ test('cts owner: cookie systems find the owner the same way', async () => {
   assert.equal(userArg(launches().find(enabled)), 'CB0000000008'); assert.equal(h.system('c').sapUser, 'CB0000000008');
 });
 
+const LOOKUP_FAILED = (reason) => `기존 CTS 목록(ListTransports)을 조회하지 못해 CTS 소유자나 대상을 정하지 못했습니다: ${reason}`;
+
 test('cts owner: no owner, two owners or a failed lookup refuse without starting the short-lived child', async () => {
-  const cases = [{ FAKE_VSP_OWNERS: '' }, { FAKE_VSP_OWNERS: 'CB0000000007,CB0000000009' }, { FAKE_VSP_LIST_MODE: 'error', FAKE_VSP_OWNERS: 'CB0000000007' }, { FAKE_VSP_TOOLS: SAP_TOOLS }];
-  for (const extra of cases) {
+  const cases = [
+    [{ FAKE_VSP_OWNERS: '' }, OWNER_UNKNOWN, 'owner_unknown'],
+    [{ FAKE_VSP_OWNERS: 'CB0000000007,CB0000000009' }, OWNER_UNKNOWN, 'owner_unknown'],
+    [{ FAKE_VSP_LIST_MODE: 'error', FAKE_VSP_OWNERS: 'CB0000000007' }, LOOKUP_FAILED('list failed'), 'lookup_failed'],
+    [{ FAKE_VSP_TOOLS: SAP_TOOLS }, OWNER_UNKNOWN, 'owner_unknown'],
+  ];
+  for (const [extra, first, blocked] of cases) {
     const h = await harness(env({ FAKE_VSP_TOOLS: OWNER_TOOLS, ...extra })); await h.init(); h.addSystem({ name: 's' }, 'pw');
     await connect(h, 's');
     const r = await create(h, { description: 'x' });
-    assert.equal(r.result.isError, true); assert.equal(text(r).split('\n')[0], OWNER_UNKNOWN, JSON.stringify(extra));
+    assert.equal(r.result.isError, true); assert.equal(text(r).split('\n')[0], first, JSON.stringify(extra));
+    // Several owners: nothing is guessed, the candidates are listed.
+    if (extra.FAKE_VSP_OWNERS === 'CB0000000007,CB0000000009') assert.ok(text(r).includes('사용자의 기존 CTS에 여러 소유자가 보입니다: CB0000000007, CB0000000009'), text(r));
+    if (blocked === 'lookup_failed') assert.equal(text(r).includes('알 수 없습니다'), false);
     assert.equal(h.spawnCount, 1); assert.equal(launches().some(enabled), false);
     assert.equal('sapUser' in h.system('s'), false);
-    assert.equal(toolCalls(h).pop().blocked, 'owner_unknown');
+    assert.equal(toolCalls(h).pop().blocked, blocked);
     assert.equal(h.events().filter((e) => e.type === 'cts_owner_detect').length, 1);
     await h.close();
     fs.rmSync(logFile, { force: true }); fs.rmSync(callsFile, { force: true });
@@ -433,23 +446,23 @@ test('cts target: without transportTarget the one target of the user\'s requests
 
 test('cts target: no target, several targets or a failed lookup refuse without starting the short-lived child; several are listed', async () => {
   const cases = [
-    [{ FAKE_VSP_TARGETS: ',Local Change Requests' }, []],
-    [{ FAKE_VSP_TARGETS: '/AAA_ATO/,/BBB_ATO/' }, ['/AAA_ATO/', '/BBB_ATO/']],
-    [{ FAKE_VSP_LIST_MODE: 'error' }, []],
-    [{ FAKE_VSP_TOOLS: SAP_TOOLS }, []],
+    [{ FAKE_VSP_TARGETS: ',Local Change Requests' }, [], TARGET_UNKNOWN],
+    [{ FAKE_VSP_TARGETS: '/AAA_ATO/,/BBB_ATO/' }, ['/AAA_ATO/', '/BBB_ATO/'], TARGET_UNKNOWN],
+    [{ FAKE_VSP_LIST_MODE: 'error' }, [], LOOKUP_FAILED('list failed')],
+    [{ FAKE_VSP_TOOLS: SAP_TOOLS }, [], TARGET_UNKNOWN],
   ];
-  for (const [extra, listed] of cases) {
+  for (const [extra, listed, first] of cases) {
     const h = await harness(env({ FAKE_VSP_TOOLS: OWNER_TOOLS, FAKE_VSP_OWNERS: `${OWNER},${OWNER}`, ...extra })); await h.init();
     h.addSystem({ name: 's', sapUser: OWNER }, 'pw');
     await connect(h, 's');
     const r = await create(h, { description: 'x' });
     const t = text(r);
-    assert.equal(r.result.isError, true); assert.equal(t.split('\n')[0], TARGET_UNKNOWN, JSON.stringify(extra));
+    assert.equal(r.result.isError, true); assert.equal(t.split('\n')[0], first, JSON.stringify(extra));
     for (const v of listed) assert.ok(t.includes(v), `${v} in ${t}`);
-    if (!listed.length) assert.equal(t, TARGET_UNKNOWN);
+    if (!listed.length) assert.equal(t, first);
     assert.equal(h.spawnCount, 1); assert.equal(launches().some(enabled), false);
     assert.equal('transportTarget' in h.system('s'), false);
-    assert.equal(toolCalls(h).pop().blocked, 'target_unknown');
+    assert.equal(toolCalls(h).pop().blocked, first === TARGET_UNKNOWN ? 'target_unknown' : 'lookup_failed');
     assert.equal(targetEvents(h).length, 1); assert.equal(targetEvents(h)[0].saved, false);
     await h.close();
     fs.rmSync(logFile, { force: true }); fs.rmSync(callsFile, { force: true });
@@ -463,7 +476,7 @@ test('cts target: local true creates without a target and says so; an explicit t
   const r = await create(h, { description: 'x', local: true });
   assert.equal(r.result.isError, undefined, text(r));
   assert.deepEqual(createParams()[0], { type: 'create_transport', description: 'x', package: 'ZPKG' });
-  assert.equal(r.result.content.at(-2).text, '\n대상: 없음(로컬 요청)');
+  assert.equal(r.result.content.at(-2).text, '\n대상: 없음(로컬 요청) (SAP에서 확인하지 못함)');
   assert.deepEqual(listCalls(), []); assert.equal('transportTarget' in h.system('s'), false);
   // local: true also ignores a registered target; anything but true is not local.
   await connect(h, 't');
@@ -483,7 +496,7 @@ test('cts target: the success answer puts the child text, the target line and th
   const shown = r.result.content.map((c) => c.text).join('').split('\n');
   assert.equal(shown.length, 3, JSON.stringify(shown));
   assert.match(shown[0], new RegExp(`^Transport request ${NO} created `));
-  assert.equal(shown[1], '대상: /XXX_ATO/'); assert.equal(shown[2], '[RAPIA] 대상 시스템: s (ABC/100)');
+  assert.equal(shown[1], '대상: /XXX_ATO/ (SAP에서 확인하지 못함)'); assert.equal(shown[2], '[RAPIA] 대상 시스템: s (ABC/100)');
   // Other write tools keep their lines as they were.
   const w = await h.call('tools/call', { name: 'EditSource', arguments: { name: 'ZCL_B' } });
   assert.equal(w.result.content.at(-1).text, '[RAPIA] 대상 시스템: s (ABC/100)');
@@ -511,4 +524,60 @@ test('cts target: rapia_system_save sets and clears transportTarget and refuses 
   const clear = await h.call('tools/call', { name: 'rapia_system_save', arguments: { name: 's', transportTarget: '' } });
   assert.match(text(clear), /transportTarget/); assert.equal(h.system('s').transportTarget, '');
   assert.equal((await status()).includes('CTS 대상'), false);
+});
+
+// --- review 2: the created request is read back (R4) and the lookup is guarded (M-10) ---
+const VERIFY_TOOLS = 'SearchObject,GetSource,EditSource,ListTransports,GetTransport,SAP';
+const getCalls = () => lines(callsFile).filter((c) => c.name === 'GetTransport');
+
+test('R4: the target SAP reports is read back on the main connection with GetTransport and shown as confirmed', async () => {
+  const h = await harness(env({ FAKE_VSP_TOOLS: VERIFY_TOOLS, FAKE_VSP_GET_TARGET: '/xxx_ato/' })); await h.init(); add(h, { name: 's', sid: 'abc' }, 'pw');
+  await connect(h, 's');
+  const r = await create(h, { description: 'x' });
+  assert.equal(r.result.isError, undefined, text(r));
+  assert.equal(r.result.content.at(-2).text, '\n대상: /xxx_ato/ (SAP에서 확인)');
+  assert.equal(text(r).includes('[RAPIA 경고]'), false);
+  const main = launches()[0];
+  assert.deepEqual(getCalls().map((c) => [c.pid, c.args]), [[main.pid, { transport: NO }]]);
+  assert.deepEqual(toolCalls(h).map((e) => e.tool), ['rapia_cts_create', 'GetTransport']);
+});
+
+test('R4: a target SAP did not set, or another one, gets the warning; local requested and local found is confirmed', async () => {
+  const h = await harness(env({ FAKE_VSP_TOOLS: VERIFY_TOOLS, FAKE_VSP_GET_TARGET: '' })); await h.init(); add(h, { name: 's' }, 'pw');
+  await connect(h, 's');
+  const r = await create(h, { description: 'x' });
+  assert.equal(r.result.content.at(-3).text, '\n대상: 없음(로컬 요청) (SAP에서 확인)');
+  assert.equal(r.result.content.at(-2).text, '\n[RAPIA 경고] 요청한 대상(/XXX_ATO/)과 실제 대상(없음(로컬 요청))이 다릅니다. 이 CTS를 쓰지 말고 즉시 사용자에게 알리세요.');
+  const local = await create(h, { description: 'y', local: true });
+  assert.equal(local.result.content.at(-2).text, '\n대상: 없음(로컬 요청) (SAP에서 확인)');
+  h.childEnv.FAKE_VSP_GET_TARGET = '/OTHER_ATO/';
+  await connect(h, 's');
+  const other = text(await create(h, { description: 'z' }));
+  assert.ok(other.includes('대상: /OTHER_ATO/ (SAP에서 확인)'));
+  assert.ok(other.includes('[RAPIA 경고] 요청한 대상(/XXX_ATO/)과 실제 대상(/OTHER_ATO/)이 다릅니다.'));
+});
+
+test('R4: a failed read-back or one without a target shows the requested target as not confirmed', async () => {
+  for (const extra of [{ FAKE_VSP_GET_MODE: 'error' }, { FAKE_VSP_GET_MODE: 'notarget' }, { FAKE_VSP_TOOLS: OWNER_TOOLS }]) {
+    const h = await harness(env({ FAKE_VSP_TOOLS: VERIFY_TOOLS, ...extra })); await h.init(); add(h, { name: 's' }, 'pw');
+    await connect(h, 's');
+    const r = await create(h, { description: 'x' });
+    assert.equal(r.result.isError, undefined, text(r));
+    assert.equal(r.result.content.at(-2).text, '\n대상: /XXX_ATO/ (SAP에서 확인하지 못함)', JSON.stringify(extra));
+    assert.equal(text(r).includes('(SAP에서 확인)'), false);
+    await h.close();
+    fs.rmSync(callsFile, { force: true });
+  }
+});
+
+test('M-10: the transport lookup is guarded: a blocked basic system sends nothing and says the lookup failed', async () => {
+  const h = await harness(env({ FAKE_VSP_TOOLS: VERIFY_TOOLS, FAKE_VSP_OWNERS: OWNER })); await h.init();
+  h.addSystem({ name: 'b', auth: 'basic', user: 'devuser' }, 'pw');
+  await connect(h, 'b');
+  recordAuthFailure(h.system('b').id); recordAuthFailure(h.system('b').id);
+  const r = await create(h, { description: 'x' });
+  assert.equal(r.result.isError, true);
+  assert.equal(text(r).split('\n')[0], LOOKUP_FAILED(BLOCK_MSG('b')));
+  assert.deepEqual(listCalls(), []); assert.equal(launches().some(enabled), false);
+  assert.equal(toolCalls(h).pop().blocked, 'lookup_failed');
 });

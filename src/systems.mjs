@@ -4,12 +4,13 @@ import { readJson, writeJsonAtomic } from './store.mjs';
 
 /**
  * Fields of an existing system that can only be changed from the terminal (or by import). sid and client pin the
- * system's identity (--expect), so an agent must not be able to remove or change them.
+ * system's identity (--expect), so an agent must not be able to remove or change them. env is here because relabelling
+ * a QA or PRD system as dev would drop the confirmation of rapia system readonly ... off.
  */
-export const PROTECTED_FIELDS = ['url', 'readOnly', 'auth', 'cookieFile', 'extraArgs', 'sid', 'client'];
+export const PROTECTED_FIELDS = ['url', 'readOnly', 'auth', 'cookieFile', 'extraArgs', 'sid', 'client', 'env'];
 
 /** Fields whose change by import is shown field by field and needs the user's yes. */
-export const IMPORT_CONFIRM_FIELDS = [...PROTECTED_FIELDS, 'user', 'env'];
+export const IMPORT_CONFIRM_FIELDS = [...PROTECTED_FIELDS, 'user'];
 
 const STRING_FIELDS = ['customer', 'url', 'client', 'sid', 'language', 'user', 'cookieFile', 'sapUser', 'transportTarget', 'softwareComponent'];
 const SYSTEM_KEYS = [
@@ -156,6 +157,19 @@ export function listSystems() {
   return load();
 }
 
+/**
+ * The current name of the record with system's id (it may have been renamed since a connection started), or
+ * system.name when the record is gone or the registry cannot be read. Never throws.
+ */
+export function currentNameOf(system) {
+  try {
+    const r = load().find((s) => s.id === system.id);
+    return r && typeof r.name === 'string' && r.name ? r.name : system.name;
+  } catch {
+    return system.name;
+  }
+}
+
 /** Exact name lookup (trimmed, case-insensitive). Never reads digits as a list number. */
 export function findSystemByName(name) {
   const key = nameKey(name);
@@ -206,6 +220,9 @@ function applyUpsert(systems, input, opts) {
     if (!allowProtected && given.auth === 'cookie') {
       throw new Error('쿠키 방식 시스템은 터미널에서만 등록할 수 있습니다');
     }
+    // Only new names: an existing name is left as it is.
+    const chars = nameCharProblems(given.name);
+    if (chars.length) throw new Error(chars[0]);
     const env = given.env ?? 'dev';
     system = {
       id: crypto.randomBytes(4).toString('hex'),
@@ -268,11 +285,42 @@ export function findSimilarSystem(name) {
   return load().find((s) => s.name !== exact && looseKey(s.name) === key) ?? null;
 }
 
+// Characters a new name may not contain: they change the meaning of a command line the user is told to paste
+// (PowerShell and cmd), or cannot be typed at all.
+const NAME_BAD_CHAR_RE = /["`$%;|&<>\u0000-\u001f\u007f]/g;
+
+/** A character as it is shown in a refusal: control characters as U+XXXX. */
+const charShown = (ch) => (/[\u0000-\u001f\u007f]/.test(ch) ? `U+${ch.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}` : ch);
+
+/** The refusal for the characters of name a new name may not contain, or [] when there are none. */
+export function nameCharProblems(name) {
+  const bad = [...new Set(String(name ?? '').match(NAME_BAD_CHAR_RE) ?? [])];
+  return bad.length ? [`이름에 쓸 수 없는 문자가 있습니다: ${bad.map(charShown).join(' ')}`] : [];
+}
+
+/** True when name can be put between double quotes in a command the user is told to run. */
+export function nameIsSafe(name) {
+  return nameCharProblems(name).length === 0;
+}
+
+/**
+ * The name as it goes into a suggested command: the name itself, or the placeholder <이름> for an older name with
+ * characters that would change the command. nameNote gives the sentence that then says where to find the name.
+ */
+export function nameInCommand(name) {
+  return nameIsSafe(name) ? String(name) : '<이름>';
+}
+export function nameNote(name) {
+  return nameIsSafe(name) ? '' : ' (이름은 rapia system list에서 확인)';
+}
+
 /** The problems of name as the name of the system exceptId (or of a new system when exceptId is null). */
 export function nameProblems(name, exceptId = null) {
   const text = String(name ?? '').trim();
   if (!text) return ['이름이 비어 있습니다.'];
   if (/^[0-9]+$/.test(text)) return ['이름을 숫자만으로 지을 수 없습니다(번호와 구분되지 않습니다).'];
+  const chars = nameCharProblems(text);
+  if (chars.length) return chars;
   const other = load().find((s) => s.id !== exceptId && nameKey(s.name) === nameKey(text));
   return other ? [`같은 이름의 시스템이 이미 있습니다: ${other.name}`] : [];
 }
@@ -291,6 +339,23 @@ export function renameSystem(id, newName) {
   systems[index] = system;
   save(systems);
   return system;
+}
+
+/**
+ * Put a record back exactly as it was (every field, by its id): the rollback of a terminal command that changed it.
+ * A record whose id is gone is added again.
+ */
+export function restoreSystem(record) {
+  const systems = load();
+  const index = systems.findIndex((s) => s.id === record.id);
+  if (index < 0) systems.push({ ...record });
+  else systems[index] = { ...record };
+  save(systems);
+}
+
+/** Remove the record with this id (the rollback of a system created by the same command). */
+export function removeSystemById(id) {
+  save(load().filter((s) => s.id !== id));
 }
 
 export function removeSystem(ref) {

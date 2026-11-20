@@ -5,10 +5,10 @@ import { fileURLToPath } from 'node:url';
 import { isMainModule } from './is-main.mjs';
 import { createLineReader, writeMessage } from './jsonrpc.mjs';
 import { dataPath } from './paths.mjs';
-import { readJson, getSetting, callTimeoutSec } from './store.mjs';
+import { readJson, getSetting } from './store.mjs';
 import {
   listSystems, upsertSystem, describeSystem, PROTECTED_FIELDS, SYSTEMS_UNREADABLE, SAP_USER_ID_RE, TRANSPORT_TARGET_RE,
-  TRANSPORT_TARGET_MESSAGE, SOFTWARE_COMPONENT_RE,
+  TRANSPORT_TARGET_MESSAGE, SOFTWARE_COMPONENT_RE, nameInCommand, nameNote,
 } from './systems.mjs';
 import { createLogger, readEvents, formatEvent, objectOf } from './log.mjs';
 import { startVspChild, redactText } from './vsp-child.mjs';
@@ -16,7 +16,8 @@ import { createConnectionManager, createLoginGuard, VERBOSE_MAX } from './primar
 import { createSecondary } from './secondary.mjs';
 import {
   createCtsCreator, CTS_TOOL, CTS_PACKAGE_REQUIRED, CTS_OWNER_UNKNOWN, CTS_TARGET_UNKNOWN, ctsOwnerHint, ctsSeveralTargets,
-  ctsTargetLine, isTaskOwnerRefusal, onSeparateLines, ownersOf, targetsOf,
+  isTaskOwnerRefusal, onSeparateLines, ownersOf, targetsOf, ctsSeveralOwners, ctsLookupFailed, ctsOwnerSaved, ctsTargetSaved,
+  ctsTargetVerified, ctsTargetUnverified, ctsTargetMismatch, sameTarget, createdTransportOf, transportTargetOf,
 } from './cts-create.mjs';
 import { OWN_TOOLS, OWN_NAMES, LOG_LIMIT_MAX } from './own-tools.mjs';
 import {
@@ -35,7 +36,7 @@ const RAPIA_VERSION = (() => {
 })();
 
 const NOT_CONNECTED = '연결된 시스템이 없습니다. 먼저 rapia_systems로 목록을 보고 rapia_connect로 연결하세요.';
-const PROTECTED_NOTE = '주소, SID, 클라이언트, 인증 방식, 쿠키 파일, 읽기 전용, 추가 옵션은 터미널에서만 바꿀 수 있습니다.';
+const PROTECTED_NOTE = '주소, SID, 클라이언트, 환경, 인증 방식, 쿠키 파일, 읽기 전용, 추가 옵션은 기존 시스템에서는 터미널에서만 바꿀 수 있습니다.';
 const AUTH_NOTE = '인증 방식은 대화로 정할 수 없습니다. 대화로 만든 시스템은 saml 방식으로 등록됩니다. basic이나 cookie 시스템은 터미널에서 rapia system add로 등록하세요.';
 const LOG_LIMIT_DEFAULT = 50;
 const SWITCH_WAIT_MS = 10000;
@@ -161,7 +162,7 @@ export function createRelay(deps) {
       return toolResult('등록된 시스템이 없습니다. 터미널에서 rapia system add 명령으로 등록하세요.');
     }
     const lines = systems.map((s, i) => `${i + 1}. ${describeSystem(s)}`);
-    lines.push(`현재: ${mgr.current ? mgr.current.system.name : '연결 없음'}`);
+    lines.push(`현재: ${mgr.current ? freshRecord(mgr.current.system).name : '연결 없음'}`);
     return toolResult(lines.join('\n'));
   }
 
@@ -182,7 +183,7 @@ export function createRelay(deps) {
     if (!vspVersion) vspVersion = env.RAPIA_VSP_PATH ? '확인 전(rapia_vsp status로 확인)' : '설치 안 됨';
     if (primary) {
       const s = primary.system;
-      lines.push(`현재 시스템: ${s.name}`);
+      lines.push(`현재 시스템: ${freshRecord(s).name}`);
       if (s.customer) lines.push(`고객사: ${s.customer}`);
       lines.push(`환경: ${String(s.env || '').toUpperCase()}`);
       lines.push(`SID/클라이언트: ${sidClient(s)}`);
@@ -226,13 +227,13 @@ export function createRelay(deps) {
     if (r.created) lines.push(`${r.system.name} 시스템을 등록했습니다.`);
     else if (r.changed.length) lines.push(`${r.system.name} 시스템을 고쳤습니다: ${r.changed.join(', ')}`);
     else lines.push(`${r.system.name} 시스템에서 바뀐 항목이 없습니다.`);
-    // Protected fields are ignored on update; on create only url, sid and client are taken.
-    const takenOnCreate = ['url', 'sid', 'client'];
+    // Protected fields are ignored on update; on create only url, sid, client and env are taken.
+    const takenOnCreate = ['url', 'sid', 'client', 'env'];
     const ignored = PROTECTED_FIELDS.filter((k) => k !== 'auth' && Object.hasOwn(args, k) && !(r.created && takenOnCreate.includes(k)));
     if (ignored.length) lines.push(PROTECTED_NOTE);
     if (authGiven) lines.push(AUTH_NOTE);
     if (Object.hasOwn(args, 'password')) lines.push('비번은 대화로 받지 않습니다. 입력한 비번은 저장하지 않았습니다.');
-    lines.push(`비번은 터미널에서 rapia system set-password "${r.system.name}" 명령으로 등록하세요.`);
+    lines.push(`비번은 터미널에서 rapia system set-password "${nameInCommand(r.system.name)}" 명령으로 등록하세요.${nameNote(r.system.name)}`);
     if (r.created || r.changed.length) log.event('system_saved', { system: r.system.name, by: 'agent', created: r.created, changed: r.changed });
     return toolResult(lines.join('\n'));
   }
@@ -252,16 +253,22 @@ export function createRelay(deps) {
     return toolResult(events.length ? events.map(formatEvent).join('\n') : '해당하는 로그가 없습니다.');
   }
 
+  /** The first line of a result's text, cut short (a failed lookup's reason). */
+  const shortReason = (result) => (resultText(result).split(/\r?\n/).map((l) => l.trim()).find(Boolean) || '원인 불명').slice(0, 200);
+
   /**
    * The owner and the transport target of a new transport request.
    * Owner (the SAP user id of the task): the record's sapUser; for basic systems the login user; otherwise (saml or
    * cookie without sapUser) the one distinct owner of the connection user's transports, saved as sapUser.
    * Target: the explicit one when given; none when local; else the record's transportTarget; otherwise the one
    * distinct target of those transports (empty ones and the local requests group ignored), saved as transportTarget.
-   * When something has to be found, ONE ListTransports call on the main child (with target grouping) serves both.
+   * When something has to be found, ONE ListTransports call on the main child (with target grouping) serves both. It
+   * goes through the guarded forward path (block re-check, expiry, login rejection counting, tool_call event).
    * Each lookup is logged as one cts_owner_detect / cts_target_detect event; the list's content is never returned.
-   * @returns {Promise<{ owner: string | null, target: string | null, targets: string[] }>} target '' means local;
-   *   null means unknown (targets: the distinct targets found then, for the refusal)
+   * @returns {Promise<{ owner: string | null, target: string | null, targets: string[], owners: string[],
+   *   failed: string | null, saved: string[] }>} target '' means local; null means unknown (targets and owners: the
+   *   distinct values found then, for the refusal); failed: the short reason when the lookup itself failed;
+   *   saved: the answer lines for values found and saved in this call
    */
   async function ctsLookup(conn, { explicitTarget, local }) {
     const record = freshRecord(conn.system);
@@ -273,16 +280,22 @@ export function createRelay(deps) {
     }
     const needOwner = !owner;
     const needTarget = target === null;
-    if (!needOwner && !needTarget) return { owner, target, targets: [] };
+    const none = { owner, target, targets: [], owners: [], failed: null, saved: [] };
+    if (!needOwner && !needTarget) return none;
 
     let result = null;
     let reason;
+    let failed = null;
     if (conn.tools.some((t) => t && t.name === 'ListTransports')) {
-      try {
-        result = await conn.forwardCall({ name: 'ListTransports', arguments: { request_status: 'DR', targets: true } }, callTimeoutSec() * 1000);
-        if (result && result.isError) reason = 'list_failed';
-      } catch (e) {
-        reason = e && e.code ? String(e.code) : 'list_failed';
+      const listArgs = { request_status: 'DR', targets: true };
+      result = await mgr.guardedCall(conn, {
+        params: { name: 'ListTransports', arguments: listArgs },
+        fields: callFields(conn.system.name, 'ListTransports', listArgs),
+        write: false,
+      });
+      if (!result || result.isError) {
+        reason = 'list_failed';
+        failed = shortReason(result);
       }
     } else {
       reason = 'no_list_tool';
@@ -296,20 +309,49 @@ export function createRelay(deps) {
       } catch { return false; } // used for this creation only
     };
 
+    const saved = [];
+    let owners = [];
     if (needOwner) {
-      const owners = ownersOf(result);
+      owners = ownersOf(result);
       owner = owners.length === 1 && SAP_USER_ID_RE.test(owners[0]) ? owners[0] : null;
-      const saved = owner ? save('sapUser', owner) : false;
-      log.event('cts_owner_detect', { system: conn.system.name, found: owners.length, saved, ...extra });
+      const ok = owner ? save('sapUser', owner) : false;
+      if (ok) saved.push(ctsOwnerSaved(owner));
+      log.event('cts_owner_detect', { system: conn.system.name, found: owners.length, saved: ok, ...extra });
     }
     let targets = [];
     if (needTarget) {
       targets = targetsOf(result);
       target = targets.length === 1 && TRANSPORT_TARGET_RE.test(targets[0]) ? targets[0] : null;
-      const saved = target ? save('transportTarget', target) : false;
-      log.event('cts_target_detect', { system: conn.system.name, found: targets.length, saved, ...extra });
+      const ok = target ? save('transportTarget', target) : false;
+      if (ok) saved.push(ctsTargetSaved(target));
+      log.event('cts_target_detect', { system: conn.system.name, found: targets.length, saved: ok, ...extra });
     }
-    return { owner, target, targets };
+    return { owner, target, targets, owners, failed, saved };
+  }
+
+  /**
+   * Read the created request back on the main connection (GetTransport, guarded like any call) and say which target
+   * SAP reports. Without a read-back the requested target is shown as not confirmed; it is never shown as confirmed.
+   * @returns {Promise<string[]>} the answer lines
+   */
+  async function verifiedTargetLines(conn, created, requested) {
+    const no = createdTransportOf(created);
+    if (!no || !conn.tools.some((t) => t && t.name === 'GetTransport')) return [ctsTargetUnverified(requested)];
+    const getArgs = { transport: no };
+    let back = null;
+    try {
+      back = await mgr.guardedCall(conn, {
+        params: { name: 'GetTransport', arguments: getArgs },
+        fields: callFields(conn.system.name, 'GetTransport', getArgs),
+        write: false,
+      });
+    } catch { /* not confirmed */ }
+    const actual = transportTargetOf(back);
+    log.event('cts_target_verify', { system: conn.system.name, verified: actual !== null, same: actual !== null && sameTarget(actual, requested) });
+    if (actual === null) return [ctsTargetUnverified(requested)];
+    const lines = [ctsTargetVerified(actual)];
+    if (!sameTarget(actual, requested)) lines.push(ctsTargetMismatch(requested, actual));
+    return lines;
   }
 
   /**
@@ -335,26 +377,33 @@ export function createRelay(deps) {
     const explicitTarget = typeof args.target === 'string' ? args.target.trim() : '';
     if (explicitTarget && !TRANSPORT_TARGET_RE.test(explicitTarget)) return no(TRANSPORT_TARGET_MESSAGE, 'bad_target');
     const local = args.local === true;
-    const { owner, target, targets } = await ctsLookup(conn, { explicitTarget, local });
+    const { owner, target, targets, owners, failed, saved } = await ctsLookup(conn, { explicitTarget, local });
+    const withSaved = (textValue) => [textValue, ...saved].join('\n');
+    // A failed lookup says so: the owner or target is not unknown, the list could not be read.
+    if ((!owner || target === null) && failed) return no(withSaved(ctsLookupFailed(failed)), 'lookup_failed');
+    const ownerUnknown = owners.length > 1 ? `${CTS_OWNER_UNKNOWN}\n${ctsSeveralOwners(owners)}` : CTS_OWNER_UNKNOWN;
     const targetUnknown = targets.length > 1 ? `${CTS_TARGET_UNKNOWN}\n${ctsSeveralTargets(targets)}` : CTS_TARGET_UNKNOWN;
     // Both unknown: both are said at once, so the user is asked one time.
-    if (!owner) return no(target === null ? `${CTS_OWNER_UNKNOWN}\n${targetUnknown}` : CTS_OWNER_UNKNOWN, 'owner_unknown');
-    if (target === null) return no(targetUnknown, 'target_unknown');
+    if (!owner) return no(withSaved(target === null ? `${ownerUnknown}\n${targetUnknown}` : ownerUnknown), 'owner_unknown');
+    if (target === null) return no(withSaved(targetUnknown), 'target_unknown');
     const creation = { type: 'create_transport', description, package: pkg, ...(target ? { target } : {}) };
     const params = { name: sap, arguments: { action: 'system', params: creation } };
     const started = now();
-    const r = await cts.create(conn.system, params, { ownerUser: owner });
+    // The block message names the record's current name (it may have been renamed since the connect).
+    const r = await cts.create({ ...conn.system, name: freshRecord(conn.system).name }, params, { ownerUser: owner });
     let result = r.result ? redactAll(r.result) : toolResult(r.text, true);
     const add = (line) => ({ ...result, content: [...(Array.isArray(result.content) ? result.content : []), { type: 'text', text: line }] });
     if (result && result.isError && isTaskOwnerRefusal(resultText(result))) result = add(ctsOwnerHint(owner));
-    if (result && !result.isError) result = add(ctsTargetLine(target));
-    const done = { ...fields, ok: !(result && result.isError), ms: now() - started };
+    for (const line of saved) result = add(line);
+    const createdOk = Boolean(result && !result.isError);
+    const done = { ...fields, ok: createdOk, ms: now() - started };
     if (r.blocked) done.blocked = r.blocked;
     try { done.bytes = Buffer.byteLength(JSON.stringify(result ?? null)); } catch { /* unserializable */ }
     if (log.verbose) {
       try { done.result = JSON.stringify(result ?? null).slice(0, VERBOSE_MAX); } catch { /* unserializable */ }
     }
     log.event('tool_call', done);
+    if (createdOk) for (const line of await verifiedTargetLines(conn, r.result, target)) result = add(line);
     // RAPIA's lines go on lines of their own also in clients that join the text items without a separator.
     return onSeparateLines(decorateResult(result, { tool: CTS_TOOL, system: conn.system, write: true }));
   }

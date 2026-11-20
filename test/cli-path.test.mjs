@@ -50,8 +50,10 @@ test('C: ensureShim writes rapia.cmd and a 755 POSIX script that run the current
   assert.equal(shimDir(), dataPath('bin'));
   const cmd = fs.readFileSync(path.join(shimDir(), 'rapia.cmd'), 'utf8');
   const sh = fs.readFileSync(path.join(shimDir(), 'rapia'), 'utf8');
-  assert.equal(cmd, `@node "${CLI}" %*\r\n`);
-  assert.ok(sh.startsWith('#!/bin/sh\n')); assert.ok(sh.includes(`exec node '${CLI}' "$@"`));
+  // Review 2 (I-1): node by the absolute path of the node that wrote the shim, never a bare name.
+  assert.equal(cmd, `@"${process.execPath}" "${CLI}" %*\r\n`);
+  assert.ok(sh.startsWith('#!/bin/sh\n')); assert.ok(sh.includes(`exec '${process.execPath}' '${CLI}' "$@"`));
+  assert.equal(cmd.startsWith('@node'), false); assert.equal(sh.includes('exec node'), false);
   if (process.platform !== 'win32') assert.equal(fs.statSync(path.join(shimDir(), 'rapia')).mode & 0o777, 0o755);
   assert.deepEqual(ensureShim().written, []);
   fs.writeFileSync(path.join(shimDir(), 'rapia.cmd'), '@node "C:\\old\\cli.mjs" %*\r\n');
@@ -61,10 +63,12 @@ test('C: ensureShim writes rapia.cmd and a 755 POSIX script that run the current
   assert.equal(pluginCommand('win32'), path.join(path.dirname(path.dirname(CLI)), 'bin', 'rapia.cmd'));
 });
 
-test('C: ensureShim quotes a single quote and a percent sign in the plugin path', () => {
-  ensureShim("C:\\it's 100%\\cli.mjs");
-  assert.ok(fs.readFileSync(path.join(shimDir(), 'rapia'), 'utf8').includes(`exec node 'C:\\it'\\''s 100%\\cli.mjs' "$@"`));
-  assert.ok(fs.readFileSync(path.join(shimDir(), 'rapia.cmd'), 'utf8').includes('"C:\\it\'s 100%%\\cli.mjs"'));
+test('C: ensureShim quotes a single quote and a percent sign in the plugin path and the node path', () => {
+  ensureShim("C:\\it's 100%\\cli.mjs", "C:\\n'o 5%\\node.exe");
+  assert.ok(fs.readFileSync(path.join(shimDir(), 'rapia'), 'utf8').includes(`exec 'C:\\n'\\''o 5%\\node.exe' 'C:\\it'\\''s 100%\\cli.mjs' "$@"`));
+  assert.equal(fs.readFileSync(path.join(shimDir(), 'rapia.cmd'), 'utf8'), '@"C:\\n\'o 5%%\\node.exe" "C:\\it\'s 100%%\\cli.mjs" %*\r\n');
+  // A shim written by another node is rewritten to follow the node that runs now.
+  assert.deepEqual(ensureShim("C:\\it's 100%\\cli.mjs", 'C:\\other\\node.exe').written.sort(), ['rapia', 'rapia.cmd']);
 });
 
 test('C: ensureShim never throws; every rapia command still runs and logs the failure', async () => {

@@ -3,7 +3,7 @@
 // connection and the read-only secondary connection. Login-failure accounting is shared by both (same account).
 import { dataPath } from './paths.mjs';
 import { writeJsonAtomic } from './store.mjs';
-import { findSystem, SYSTEMS_UNREADABLE } from './systems.mjs';
+import { findSystem, SYSTEMS_UNREADABLE, currentNameOf } from './systems.mjs';
 import { prepareConnection, startConnection, callTimeoutSec } from './connection.mjs';
 import {
   recordAuthFailure, clearAuthFailures, isAuthBlocked, isNetworkError, MAX_AUTH_FAILURES, reserveAttempt, releaseAttempt,
@@ -37,6 +37,12 @@ function stderrLines(e) {
 /** A text that says the login did not work: SAP refused it (401, logon failed, ...) or answered with its login page. */
 const saysLoginRejected = (t) => isAuthRejectedText(t) || isExpiredText(t);
 
+/** Whether a start failure's probe answer (or, without one, a stderr line) says the login was refused or expired. */
+function saysLoggedOut(e) {
+  if (e && typeof e.probeText === 'string') return saysLoginRejected(e.probeText);
+  return stderrLines(e).some(saysLoginRejected);
+}
+
 /**
  * Whether a start failure of a reserved attempt (network errors and a refused identity pin are checked before this)
  * stays counted as a failed login. It stays only when:
@@ -62,7 +68,7 @@ export function createLoginGuard({ log, redact }) {
 
   /** The block text for a blocked system. The in-session block cannot be lifted with rapia system unblock. */
   function blockMessage(system) {
-    return unrecorded.has(system.id) ? MSG.authBlockedSession : MSG.authBlocked(system.name);
+    return unrecorded.has(system.id) ? MSG.authBlockedSession : MSG.authBlocked(currentNameOf(system));
   }
 
   /** Block text when the system is blocked by login failures (and the auth_blocked event), else null. */
@@ -280,6 +286,10 @@ export function createConnectionManager(deps) {
     event('connect_failed', { system: system.name, auth: system.auth, reason: reason.slice(0, 500), authFailure: Boolean(counted) });
     notifyIfChanged();
     const rejected = Boolean(counted) && isAuthRejectedText(e && e.probeText);
+    // A cookie system whose cookies no longer log in is told how to get new ones (never counted: R7).
+    if (system.auth === 'cookie' && saysLoggedOut(e)) {
+      return { reason: MSG.cookieExpired(currentNameOf(system), system.cookieFile), rejected: false, blocked: false };
+    }
     return { reason: rejected ? MSG.authRejected : reason, rejected, blocked: Boolean(counted && counted.blocked) };
   }
 
@@ -426,7 +436,7 @@ export function createConnectionManager(deps) {
     if (system.auth === 'cookie') {
       expired({ retried: false });
       await enqueue(async () => { if (current === conn) { await stopCurrent('expired'); notifyIfChanged(); } });
-      return toolResult(MSG.cookieExpired(system.name, system.cookieFile), true);
+      return toolResult(MSG.cookieExpired(currentNameOf(system), system.cookieFile), true);
     }
     const r = await enqueue(() => relogin(conn));
     if (!r.conn) {

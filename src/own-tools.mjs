@@ -31,13 +31,13 @@ export const OWN_TOOLS = [
   },
   {
     name: 'rapia_system_save',
-    description: 'SAP 시스템을 등록하거나 정보를 고칩니다. 비번은 받지 않으며 터미널에서 등록해야 합니다. 이 도구로 만든 시스템의 인증 방식은 항상 saml입니다. 주소, SID, 클라이언트, 인증 방식 등 보호 항목은 기존 시스템에서 바꿀 수 없습니다.',
+    description: 'SAP 시스템을 등록하거나 정보를 고칩니다. 비번은 받지 않으며 터미널에서 등록해야 합니다. 이 도구로 만든 시스템의 인증 방식은 항상 saml입니다. 주소, SID, 클라이언트, 환경, 인증 방식 등 보호 항목은 기존 시스템에서 바꿀 수 없습니다. 환경은 새 시스템을 만들 때만 정합니다.',
     inputSchema: {
       type: 'object',
       properties: {
         name: { type: 'string', description: '시스템 이름' },
         customer: { type: 'string', description: '고객사' },
-        env: { type: 'string', enum: ['dev', 'qa', 'prd'], description: '환경' },
+        env: { type: 'string', enum: ['dev', 'qa', 'prd'], description: '환경 (새 시스템에만 적용)' },
         url: { type: 'string', description: 'https:// 로 시작하는 주소 (새 시스템에만 적용)' },
         client: { type: 'string', description: '클라이언트 (숫자 3자리, 새 시스템에만 적용)' },
         sid: { type: 'string', description: 'SID (영숫자 3자, 새 시스템에만 적용)' },

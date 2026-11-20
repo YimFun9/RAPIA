@@ -108,6 +108,19 @@ function handleList(args, send) {
   return send({ content: [{ type: 'text', text: JSON.stringify({ source: 'params', count: requests.length, requests }) }] });
 }
 
+/**
+ * GetTransport, answered only when FAKE_VSP_GET_TARGET or FAKE_VSP_GET_MODE is set (otherwise the generic ok text):
+ * JSON with the request number and FAKE_VSP_GET_TARGET as its target. FAKE_VSP_GET_MODE=error answers with an error
+ * result, =notarget with JSON that has no target.
+ */
+function handleGet(args, send) {
+  const getMode = process.env.FAKE_VSP_GET_MODE || '';
+  if (getMode === 'error') return send({ content: [{ type: 'text', text: 'get transport failed' }], isError: true });
+  const transport = { number: args && args.transport, owner: 'MADEUP', description: 'made-up' };
+  if (getMode !== 'notarget') transport.target = process.env.FAKE_VSP_GET_TARGET ?? '';
+  return send({ content: [{ type: 'text', text: JSON.stringify({ transport }) }] });
+}
+
 // SAP's answer to a transportable package without a software component (it is not taken from the parent package).
 const NO_SOFTWARE_COMPONENT_TEXT = 'CreatePackage failed: ADT API error: status 400 at /sap/bc/adt/packages: '
   + '소프트웨어 컴포넌트를 입력하십시오(입력 도움말 사용).';
@@ -136,6 +149,7 @@ function handleCall(msg) {
 
   if (isCreateTransport(name, args)) return handleCreate(args, send);
   if (name === 'ListTransports') return handleList(args, send);
+  if (name === 'GetTransport' && (process.env.FAKE_VSP_GET_TARGET !== undefined || process.env.FAKE_VSP_GET_MODE)) return handleGet(args, send);
   if (typeof name === 'string' && name.toLowerCase() === 'createpackage' && callCount > 1) return handlePackage(name, args, send);
   if (mode === 'probe-fail' || callCount === 1) {
     // The relay's connect probe is always normal except in probe-fail mode; its answer can be held back.

@@ -11,7 +11,7 @@ afterEach(cleanupHarnesses);
 
 const OWN = ['rapia_systems', 'rapia_connect', 'rapia_disconnect', 'rapia_status', 'rapia_system_save', 'rapia_log', 'rapia_cts_create', 'rapia_read_other', 'rapia_vsp'];
 const SAP_REFUSAL = '범용 SAP 도구는 RAPIA에서 사용할 수 없습니다. 개별 도구를 사용하세요.';
-const PROTECTED_NOTE = '주소, SID, 클라이언트, 인증 방식, 쿠키 파일, 읽기 전용, 추가 옵션은 터미널에서만 바꿀 수 있습니다.'; // M10: SID, 클라이언트 added
+const PROTECTED_NOTE = '주소, SID, 클라이언트, 환경, 인증 방식, 쿠키 파일, 읽기 전용, 추가 옵션은 기존 시스템에서는 터미널에서만 바꿀 수 있습니다.'; // M10: SID, 클라이언트 added
 
 test('before connect: only own tools are listed, vsp tool call explains how to connect', async () => {
   const h = await harness(); await h.init();
@@ -250,7 +250,7 @@ test('I1: a password stored without a binding (or in the old format) is refused 
   assert.match(text(await connectTo(h, 's')), /s 연결됨/);
 });
 
-const PROTECTED_NOTE_2 = '주소, SID, 클라이언트, 인증 방식, 쿠키 파일, 읽기 전용, 추가 옵션은 터미널에서만 바꿀 수 있습니다.';
+const PROTECTED_NOTE_2 = '주소, SID, 클라이언트, 환경, 인증 방식, 쿠키 파일, 읽기 전용, 추가 옵션은 기존 시스템에서는 터미널에서만 바꿀 수 있습니다.';
 const AUTH_NOTE = '인증 방식은 대화로 정할 수 없습니다. 대화로 만든 시스템은 saml 방식으로 등록됩니다. basic이나 cookie 시스템은 터미널에서 rapia system add로 등록하세요.';
 
 test('M10: rapia_system_save never takes auth, and cannot change sid or client of an existing system', async () => {
@@ -263,6 +263,20 @@ test('M10: rapia_system_save never takes auth, and cannot change sid or client o
   assert.match(text(r), /rapia system set-password "p"/);
   const desc = (await h.call('tools/list', {})).result.tools.find((t) => t.name === 'rapia_system_save');
   assert.equal('auth' in desc.inputSchema.properties, false); assert.match(desc.description, /saml/);
+});
+
+test('review 2 (P-1): rapia_system_save cannot change env of an existing system, may set it on a new one; names are checked', async () => {
+  const h = await harness(); await h.init(); h.addSystem({ name: 'q', env: 'qa' }, 'pw');
+  const r = await h.call('tools/call', { name: 'rapia_system_save', arguments: { name: 'q', env: 'dev', customer: 'acme' } });
+  assert.equal(r.result.isError, undefined); assert.equal(h.system('q').env, 'qa'); assert.equal(h.system('q').customer, 'acme');
+  assert.ok(text(r).includes(PROTECTED_NOTE_2)); assert.match(text(r), /고쳤습니다: customer$/m);
+  const c = await h.call('tools/call', { name: 'rapia_system_save', arguments: { name: 'n', env: 'prd', url: 'https://n.example.invalid', client: '100', user: 'u@example.invalid' } });
+  assert.equal(h.system('n').env, 'prd'); assert.equal(text(c).includes(PROTECTED_NOTE_2), false);
+  const desc = (await h.call('tools/list', {})).result.tools.find((t) => t.name === 'rapia_system_save');
+  assert.match(desc.description, /환경/); assert.match(desc.inputSchema.properties.env.description, /새 시스템에만/);
+  const bad = await h.call('tools/call', { name: 'rapia_system_save', arguments: { name: 'QA$(Start-Process calc)', url: 'https://b.example.invalid', client: '100', user: 'u@example.invalid' } });
+  assert.equal(bad.result.isError, true); assert.equal(text(bad), '이름에 쓸 수 없는 문자가 있습니다: $');
+  assert.equal(h.system('QA$(Start-Process calc)'), null);
 });
 
 test('M4: the values of a cookie connection\'s cookie file are redacted like passwords', async () => {

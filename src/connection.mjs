@@ -1,10 +1,10 @@
 // One connection to a registered SAP system: a vsp child that passed the connect probe.
 import fs from 'node:fs';
 import { getSecretRecord } from './secrets.mjs';
-import { validateSystem } from './systems.mjs';
+import { validateSystem, nameInCommand, nameNote } from './systems.mjs';
 import { callTimeoutSec } from './store.mjs';
 import { buildLaunch, PROBE } from './vsp-launch.mjs';
-import { resultText } from './guards.mjs';
+import { resultText, MSG } from './guards.mjs';
 
 export { callTimeoutSec };
 
@@ -67,7 +67,8 @@ export async function prepareConnection(opts) {
   const problems = validateSystem(system);
   if (problems.length > 0) {
     const list = problems.map((p) => p.replace(/\.$/, '')).join(', ');
-    throw new Error(`등록 정보가 올바르지 않아 연결하지 않았습니다: ${list}. 터미널에서 rapia system readonly "${system.name}" on|off, rapia system options "${system.name}" -- 또는 rapia system add로 고치세요.`);
+    const n = nameInCommand(system.name);
+    throw new Error(`등록 정보가 올바르지 않아 연결하지 않았습니다: ${list}. 터미널에서 rapia system readonly "${n}" on|off, rapia system options "${n}" -- 또는 rapia system add로 고치세요.${nameNote(system.name)}`);
   }
 
   const vsp = await resolveVsp();
@@ -78,7 +79,7 @@ export async function prepareConnection(opts) {
     const rec = getSecretRecord(system.id);
     // The password goes only to the address and account it was registered for.
     if (rec && (rec.url !== system.url || rec.user !== system.user)) {
-      throw new Error(`등록 뒤에 주소나 아이디가 바뀌었습니다. 터미널에서 rapia system set-password "${system.name}"으로 비번을 다시 등록하세요.`);
+      throw new Error(`등록 뒤에 주소나 아이디가 바뀌었습니다. 터미널에서 rapia system set-password "${nameInCommand(system.name)}"으로 비번을 다시 등록하세요.${nameNote(system.name)}`);
     }
     secret = rec ? rec.password : null;
   }
@@ -86,12 +87,15 @@ export async function prepareConnection(opts) {
   const redact = system.auth === 'cookie' ? cookieValues(system.cookieFile) : secret ? [secret] : [];
   if (opts.onSecret) for (const s of redact) opts.onSecret(s);
 
+  // A cookie system without its cookie file: the user is told how to get the cookies (R7).
+  if (system.auth === 'cookie' && !fs.existsSync(system.cookieFile)) throw new Error(MSG.cookieMissing(system.name));
+
   let launch;
   try {
     launch = buildLaunch(system, { vspPath: vsp.path, secret, baseEnv, forceReadOnly, transportsForCreate, ownerUser });
   } catch (e) {
     if (e.message === '비번이 등록되지 않았습니다') {
-      throw new Error(`비번이 등록되지 않았습니다. 터미널에서 rapia system set-password "${system.name}" 명령으로 등록하세요.`);
+      throw new Error(`비번이 등록되지 않았습니다. 터미널에서 rapia system set-password "${nameInCommand(system.name)}" 명령으로 등록하세요.${nameNote(system.name)}`);
     }
     throw e;
   }

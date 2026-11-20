@@ -31,11 +31,37 @@ test('upsert by same name (case and spaces ignored) updates in place, keeps id, 
   assert.equal(b.created, false); assert.equal(b.system.id, a.system.id); assert.deepEqual(b.changed, ['user']); assert.equal(listSystems().length, 1);
 });
 test('protected fields cannot be changed on update without allowProtected', () => {
-  assert.deepEqual(PROTECTED_FIELDS, ['url', 'readOnly', 'auth', 'cookieFile', 'extraArgs', 'sid', 'client']); // M10: sid and client added
+  // M10: sid and client added; review 2 (P-1): env added
+  assert.deepEqual(PROTECTED_FIELDS, ['url', 'readOnly', 'auth', 'cookieFile', 'extraArgs', 'sid', 'client', 'env']);
   upsertSystem({ name: 'p', env: 'prd', url: 'https://p.example.invalid', client: '100', user: 'u' });
-  const r = upsertSystem({ name: 'p', readOnly: false, auth: 'basic', extraArgs: ['--block-free-sql'] });
+  const r = upsertSystem({ name: 'p', readOnly: false, auth: 'basic', extraArgs: ['--block-free-sql'], env: 'dev' });
   assert.equal(r.system.readOnly, true); assert.equal(r.system.auth, 'saml'); assert.deepEqual(r.system.extraArgs, []);
+  assert.equal(r.system.env, 'prd'); assert.deepEqual(r.changed, []);
   assert.equal(upsertSystem({ name: 'p', readOnly: false }, { allowProtected: true }).system.readOnly, false);
+  assert.equal(upsertSystem({ name: 'p', env: 'qa' }, { allowProtected: true }).system.env, 'qa');
+  // A new system may still set it.
+  assert.equal(upsertSystem({ name: 'n', env: 'qa', url: 'https://n.example.invalid', client: '100', user: 'u' }).system.env, 'qa');
+});
+test('review 2 (M-9): new names and renames refuse command characters; an existing name is left alone', async () => {
+  const { nameProblems, renameSystem, nameInCommand, nameNote } = await import('../src/systems.mjs');
+  const base = { url: 'https://n.example.invalid', client: '100', user: 'u' };
+  for (const bad of ['QA$(x)', 'a"b', 'a`b', 'a%b', 'a;b', 'a|b', 'a&b', 'a<b', 'a>b', 'a\u0001b']) {
+    assert.throws(() => upsertSystem({ name: bad, ...base }), /이름에 쓸 수 없는 문자가 있습니다: /, JSON.stringify(bad));
+    assert.match(nameProblems(bad)[0], /^이름에 쓸 수 없는 문자가 있습니다: /);
+  }
+  assert.equal(nameProblems('a$b;c$')[0], '이름에 쓸 수 없는 문자가 있습니다: $ ;');
+  assert.equal(nameProblems('a\u0001b')[0], '이름에 쓸 수 없는 문자가 있습니다: U+0001');
+  assert.equal(listSystems().length, 0);
+  const ok = upsertSystem({ name: 'ACME QA (100)', ...base }).system;
+  assert.throws(() => renameSystem(ok.id, 'x$y'), /이름에 쓸 수 없는 문자가 있습니다/);
+  // A legacy name (written before the rule) still updates, and suggested commands carry a placeholder for it.
+  const file = dataPath('systems.json');
+  const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+  data.systems[0].name = 'old$name';
+  fs.writeFileSync(file, JSON.stringify(data));
+  assert.equal(upsertSystem({ name: 'old$name', customer: 'c' }).system.customer, 'c');
+  assert.equal(nameInCommand('old$name'), '<이름>'); assert.equal(nameNote('old$name'), ' (이름은 rapia system list에서 확인)');
+  assert.equal(nameInCommand('ACME QA'), 'ACME QA'); assert.equal(nameNote('ACME QA'), '');
 });
 test('create ignores readOnly, extraArgs, cookieFile; cookie create needs allowProtected', () => {
   const input = { name: 'c', url: 'https://c.example.invalid', client: '100', auth: 'cookie', cookieFile: '/tmp/c.txt', env: 'qa' };
