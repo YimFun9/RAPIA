@@ -24,7 +24,7 @@ beforeEach(() => {
 afterEach(() => {
   // Windows releases a folder a moment after the last process using it has ended (the tests that hold the run
   // folder with a real process end it first): retry for a few seconds.
-  fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
+  fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 60, retryDelay: 250 });
   if (saved === undefined) delete process.env.RAPIA_HOME; else process.env.RAPIA_HOME = saved;
 });
 
@@ -337,7 +337,7 @@ test('review 2 (R6): system login drops the session of another client and stores
 async function gone(pid, ms = 10000) {
   const end = Date.now() + ms;
   for (;;) {
-    try { process.kill(pid, 0); } catch { return; }
+    try { process.kill(pid, 0); } catch (e) { if (e.code !== 'EPERM') return; } // EPERM: still there
     if (Date.now() > end) return;
     await new Promise((r) => setTimeout(r, 100));
   }
@@ -396,7 +396,11 @@ test('A: the terminal command stores the session and prints the leftover folder 
   assert.equal(await runCli(['system', 'login', 'c'], io, deps), 0, io.text());
   assert.ok(fs.readFileSync(s.cookieFile, 'utf8').includes('SAP_SESSIONID_ABC_080'));
   if (process.platform === 'win32') assert.ok(io.text().includes(`지우지 못한 파일이 있습니다. 직접 지우세요: ${workDir(s)}`), io.text());
-  if (holder) { holder.kill(); await gone(holder.pid); }
+  if (holder) {
+    const exited = holder.exitCode !== null || holder.signalCode !== null ? Promise.resolve() : new Promise((r) => holder.once('exit', r));
+    holder.kill();
+    await exited; await gone(holder.pid);
+  }
 });
 
 test('review 3 (T-4): in a real process an interruption during the login ends it with 130 and removes the cache and run folder', async () => {
