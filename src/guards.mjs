@@ -73,7 +73,7 @@ export const MSG = Object.freeze({
   noTransport: 'CTS 번호가 없습니다. 임의로 고르지 말고 사용자에게 "사용할 CTS가 있습니까?"라고 물으세요. 있으면 번호를 받아 transport 인자로 넘기고, 없으면 새 CTS의 설명을 받아 rapia_cts_create로 만든 뒤 그 번호를 넘기세요. 로컬($TMP) 오브젝트라면 transport에 "$TMP"를 넘기세요.',
   timeout: (tool, sec) => `${tool}가 ${sec}초 안에 끝나지 않았습니다. 대상 범위를 줄여 다시 시도하세요.`,
   childGone: 'vsp가 종료됐습니다. 다시 연결하세요.',
-  cookieExpired: (file) => `쿠키가 만료됐습니다. 이 파일을 갱신한 뒤 다시 연결하세요: ${file}`,
+  cookieExpired: (name, file) => `쿠키가 만료됐습니다. 브라우저에서 이 시스템에 로그인하고 쿠키 확장 프로그램의 Copy를 누른 뒤, 터미널에서 rapia system cookie "${name}"을 실행하고 다시 연결하세요. (쿠키 파일: ${file})`,
   reloginFailed: '세션이 만료됐고 다시 로그인하지 못했습니다. 비번이 바뀌었는지 확인한 뒤 다시 연결하세요.',
   authBlocked: (name) => `로그인이 2번 연속 실패해 이 시스템의 연결을 막았습니다(SAP 계정 잠금 방지). 터미널에서 rapia system set-password "${name}"으로 비번을 다시 등록하거나, 비번이 맞다면 rapia system unblock "${name}"을 실행한 뒤 다시 연결하세요.`,
   keepConnection: (name) => `기존 연결(${name})은 그대로입니다.`,

@@ -70,10 +70,10 @@ test('cts create: README and the cts skill describe the separate short login and
   assert.equal(t.includes('`rapia_cts_create`로 CTS를 만드는 동작과'), false);
 });
 
-test('cli usability release: plugin.json and package.json carry the same version 0.3.6', () => {
+test('cli usability release: plugin.json and package.json carry the same version 0.3.7', () => {
   const pkg = JSON.parse(read('package.json'));
   const plugin = JSON.parse(read('.claude-plugin/plugin.json'));
-  assert.equal(pkg.version, '0.3.6'); assert.equal(plugin.version, pkg.version);
+  assert.equal(pkg.version, '0.3.7'); assert.equal(plugin.version, pkg.version);
 });
 
 test('cts target: README and the skills say the target is found from existing requests, asked otherwise, local only on request', () => {

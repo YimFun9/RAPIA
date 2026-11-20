@@ -426,7 +426,7 @@ export function createConnectionManager(deps) {
     if (system.auth === 'cookie') {
       expired({ retried: false });
       await enqueue(async () => { if (current === conn) { await stopCurrent('expired'); notifyIfChanged(); } });
-      return toolResult(MSG.cookieExpired(system.cookieFile), true);
+      return toolResult(MSG.cookieExpired(system.name, system.cookieFile), true);
     }
     const r = await enqueue(() => relogin(conn));
     if (!r.conn) {

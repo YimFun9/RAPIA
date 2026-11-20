@@ -18,6 +18,7 @@ import { migratePermissions, detectIndent } from './permissions.mjs';
 import { doctorReport } from './doctor.mjs';
 import { ask, askHidden, isAbort, markBusy } from './prompt.mjs';
 import { withProgress } from './progress.mjs';
+import { selectCookies, writeCookieFile, hostOf, realClipboard } from './cookie-paste.mjs';
 import {
   ensureShim, shimDir, pathHasDir, withDirAdded, withDirRemoved, realPathSetup, registryHasShimDir,
 } from './shim.mjs';
@@ -30,6 +31,7 @@ export const USAGE = [
   '  rapia system add                               시스템 등록 또는 갱신(같은 이름이면 갱신)',
   '  rapia system edit [이름|번호]                   항목을 골라 하나씩 고치기(이름 바꾸기 포함)',
   '  rapia system set-password <이름|번호>           비밀번호 등록(가려진 입력)',
+  '  rapia system cookie <이름|번호> [파일]          브라우저에서 복사한 쿠키를 저장(파일이 없으면 클립보드에서)',
   '  rapia system set-url <이름|번호> <https://...>  주소 변경(같은 실행에서 비번 다시 입력)',
   '  rapia system readonly <이름|번호> on|off        읽기 전용 켜기/끄기',
   '  rapia system options <이름|번호> [-- <옵션...>]  vsp 추가 옵션 보기/저장(-- 뒤가 비면 비움)',
@@ -78,7 +80,7 @@ function needsTerminal(argv) {
   const [cmd, sub, ...rest] = argv;
   switch (cmd) {
     case 'system':
-      return ['add', 'edit', 'set-password', 'set-url', 'readonly', 'unblock', 'remove', 'import', 'import-mcp'].includes(sub)
+      return ['add', 'edit', 'set-password', 'cookie', 'set-url', 'readonly', 'unblock', 'remove', 'import', 'import-mcp'].includes(sub)
         || (sub === 'options' && rest.includes('--'));
     case 'tools': return sub === 'unblock';
     case 'vsp': return ['install', 'update', 'rollback'].includes(sub);
@@ -330,7 +332,8 @@ async function systemAdd(ctx) {
   }
   ctx.out(`${r.created ? '등록했습니다' : '갱신했습니다'}: ${system.name}${system.readOnly ? ' (읽기 전용)' : ''}`);
   if (envLocked) ctx.out(`환경이 ${env}로 바뀌어 읽기 전용으로 설정했습니다. 쓰기를 허용하려면 rapia system readonly "${system.name}" off를 실행하세요.`);
-  if (auth === 'cookie') ctx.out(`쿠키 파일 위치: ${system.cookieFile} (브라우저에서 받은 쿠키를 이 파일에 저장하세요)`);
+  if (auth === 'cookie') ctx.out(`쿠키 파일 위치: ${system.cookieFile}`);
+  if (auth === 'cookie') ctx.out(`브라우저에서 이 시스템에 로그인하고 쿠키 확장 프로그램의 Copy를 누른 뒤 rapia system cookie "${system.name}"을 실행하면 이 파일에 저장됩니다.`);
   if (password) secretNotice(ctx);
   return 0;
 }
@@ -355,6 +358,70 @@ async function systemSetPassword(ctx, args) {
   ctx.log('system_saved', { system: s.name, created: false, changed: ['password'] });
   ctx.out(`비밀번호를 저장했습니다: ${s.name} (로그인 막힘도 풀렸습니다)`);
   secretNotice(ctx);
+  return 0;
+}
+
+const COOKIE_HOW = '브라우저에서 이 시스템 화면을 연 채로 쿠키 확장 프로그램의 Copy를 누른 뒤 다시 실행하세요.';
+
+/**
+ * Store cookies copied from a logged-in browser for a cookie-auth system: from the clipboard, or from a file the
+ * user exported. Only the cookies of this system are kept, a login session cookie must be among them, and a
+ * session cookie that names another system or client is refused. Values are never printed or logged.
+ * deps.clipboard = { read, clear } replaces the real clipboard (tests).
+ */
+async function systemCookie(ctx, args) {
+  if (args.length > 2) throw usage();
+  const s = needSystem(ctx, args[0]);
+  if (!s) return 1;
+  if (s.auth !== 'cookie') {
+    ctx.out(`${s.name}은(는) 쿠키 방식이 아닙니다(인증 방식: ${s.auth}). 쿠키 방식으로 쓰려면 rapia system add로 인증 방식을 cookie로 다시 등록하세요.`);
+    return 1;
+  }
+  ctx.out(`시스템: ${s.name}`);
+  ctx.out(`주소: ${s.url}`);
+  const file = args[1];
+  const clipboard = file ? null : (ctx.deps.clipboard === undefined ? realClipboard() : ctx.deps.clipboard);
+  let text;
+  if (file) {
+    try { text = fs.readFileSync(file, 'utf8'); } catch { ctx.out(`파일을 읽지 못했습니다: ${file}`); return 1; }
+  } else {
+    if (!clipboard) {
+      ctx.out('이 환경에서는 클립보드를 읽을 수 없습니다. 쿠키를 파일로 내보낸 뒤 rapia system cookie "<이름>" <파일>로 실행하세요.');
+      return 1;
+    }
+    try { text = await withProgress(ctx.io, '클립보드를 읽는 중', async () => clipboard.read()); }
+    catch (err) { ctx.out(err?.message ?? String(err)); return 1; }
+  }
+  const picked = selectCookies(text, s);
+  if (!picked.ok) {
+    const where = file ? '파일' : '클립보드';
+    if (picked.reason === 'none') ctx.out(`${where}에 쿠키가 없습니다. ${COOKIE_HOW}`);
+    else if (picked.reason === 'other_site') ctx.out(`${where}의 쿠키가 이 시스템(${hostOf(s.url)})의 것이 아닙니다(복사된 사이트: ${picked.domains.join(', ')}). ${COOKIE_HOW}`);
+    else if (picked.reason === 'no_session') ctx.out(`로그인 세션 쿠키(SAP_SESSIONID_...)가 없습니다. 브라우저에서 이 시스템에 로그인한 뒤 다시 복사하세요.`);
+    else ctx.out(`쿠키가 다른 시스템의 것입니다(쿠키: ${picked.found.sid}/${picked.found.client}, 등록: ${String(s.sid || '-').toUpperCase()}/${s.client}). 저장하지 않았습니다.`);
+    ctx.out('저장하지 않았습니다.');
+    return 1;
+  }
+  // The values must never reach a log line.
+  for (const c of picked.cookies) if (c.value) ctx.secrets.push(c.value);
+  try {
+    writeCookieFile(s.cookieFile, picked.text);
+  } catch (err) {
+    ctx.out(`쿠키 파일에 쓰지 못했습니다: ${s.cookieFile} (${err?.code ?? '오류'})`);
+    return 1;
+  }
+  ctx.log('system_saved', { system: s.name, created: false, changed: ['cookie'] });
+  ctx.out(`쿠키 ${picked.cookies.length}개를 저장했습니다(세션: ${picked.sessionNames.join(', ')}).`);
+  ctx.out(`쿠키 파일: ${s.cookieFile}`);
+  if (clipboard) {
+    try {
+      await withProgress(ctx.io, '클립보드를 비우는 중', async () => clipboard.clear());
+      ctx.out('클립보드를 비웠습니다.');
+    } catch {
+      ctx.out('클립보드를 비우지 못했습니다. 다른 것을 한 번 복사해 쿠키가 남지 않게 하세요.');
+    }
+  }
+  ctx.out(RECONNECT_NOTE);
   return 0;
 }
 
@@ -801,6 +868,7 @@ async function systemCommand(ctx, args) {
     case 'list': return systemList(ctx);
     case 'add': return systemAdd(ctx);
     case 'set-password': return systemSetPassword(ctx, rest);
+    case 'cookie': return systemCookie(ctx, rest);
     case 'set-url': return systemSetUrl(ctx, rest);
     case 'edit': return systemEdit(ctx, rest);
     case 'readonly': return systemReadonly(ctx, rest);
