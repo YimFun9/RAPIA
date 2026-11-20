@@ -22,7 +22,9 @@ beforeEach(() => {
   process.env.RAPIA_HOME = path.join(tmp, 'home');
 });
 afterEach(() => {
-  fs.rmSync(tmp, { recursive: true, force: true });
+  // Windows releases a folder a moment after the last process using it has ended (the tests that hold the run
+  // folder with a real process end it first): retry for a few seconds.
+  fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
   if (saved === undefined) delete process.env.RAPIA_HOME; else process.env.RAPIA_HOME = saved;
 });
 
