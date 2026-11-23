@@ -28,6 +28,11 @@ export function isConfirmed(s) {
   return !s || s.confirmed !== false;
 }
 
+/** True when the record has a confirmed value that is not a boolean (hand-edited); rapia system edit repairs it. */
+export function confirmedInvalid(s) {
+  return Boolean(s) && s.confirmed !== undefined && typeof s.confirmed !== 'boolean';
+}
+
 /** Writable only when the record says exactly readOnly false and the system is confirmed. */
 export function isWritableRecord(s) {
   return Boolean(s) && s.readOnly === false && isConfirmed(s);
@@ -320,7 +325,7 @@ export function upsertSystem(input, opts = {}) {
  * trimmed. rapia system add asks about such a name; rapia_system_save refuses to create one.
  */
 function looseKey(name) {
-  return String(name ?? '').normalize('NFC').toLowerCase().replace(/\s+/g, ' ').trim();
+  return String(name ?? '').normalize('NFC').replace(/\p{Cf}/gu, '').toLowerCase().replace(/\s+/g, ' ').trim();
 }
 
 /**
@@ -335,11 +340,12 @@ export function findSimilarSystem(name) {
 }
 
 // Characters a new name may not contain: they change the meaning of a command line the user is told to paste
-// (PowerShell and cmd), or cannot be typed at all.
-const NAME_BAD_CHAR_RE = /["`$%;|&<>\u0000-\u001f\u007f]/g;
+// (PowerShell and cmd), cannot be typed at all, or are invisible (control and format characters such as zero-width
+// spaces and bidi marks, which make two names look the same).
+const NAME_BAD_CHAR_RE = /["`$%;|&<>\p{Cc}\p{Cf}]/gu;
 
-/** A character as it is shown in a refusal: control characters as U+XXXX. */
-const charShown = (ch) => (/[\u0000-\u001f\u007f]/.test(ch) ? `U+${ch.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}` : ch);
+/** A character as it is shown in a refusal: control and format characters as U+XXXX. */
+const charShown = (ch) => (/[\p{Cc}\p{Cf}]/u.test(ch) ? `U+${ch.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}` : ch);
 
 /** The refusal for the characters of name a new name may not contain, or [] when there are none. */
 export function nameCharProblems(name) {
@@ -501,7 +507,10 @@ function planImport(data, skip) {
         items.push({ name: label, created: false, skipped: true, badName: true, changes: [] });
         return;
       }
-      const r = applyUpsert(systems, rest, { allowProtected: true });
+      // A NEW system from a file is unconfirmed whatever the file says: the user confirms it when registering its
+      // password or cookies (an export file can be written by anyone). Existing systems keep their state unless the
+      // file changes it, which is shown for the per-system yes.
+      const r = applyUpsert(systems, before ? rest : { ...rest, confirmed: false }, { allowProtected: true });
       const changes = before
         ? IMPORT_CONFIRM_FIELDS.filter((k) => (k === 'confirmed' ? isConfirmed(before) !== isConfirmed(r.system) : !sameValue(before[k], r.system[k]))).map((k) => ({ field: k, from: before[k], to: r.system[k] }))
         : [];

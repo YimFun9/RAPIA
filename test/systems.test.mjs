@@ -294,3 +294,13 @@ test('review 5 O1: confirmed is protected; a record without it counts as confirm
   assert.ok(items[0].changes.some((c) => c.field === 'confirmed'));
   assert.equal(items[1].changes.some((c) => c.field === 'confirmed'), false);
 });
+
+test('final round N2: lookalike names ignore format characters; new names refuse format and control characters', async () => {
+  const { findSimilarSystem, nameCharProblems } = await import('../src/systems.mjs');
+  upsertSystem({ name: '에이크미 운영', url: 'https://c.example.invalid', client: '100', user: 'u' }, { allowProtected: true });
+  assert.equal(findSimilarSystem('에이크미​ 운영').name, '에이크미 운영');
+  for (const ch of ['​', '‮', '﻿', '\u0085']) {
+    assert.match(nameCharProblems(`a${ch}b`)[0] ?? '', /^이름에 쓸 수 없는 문자가 있습니다: U\+/, JSON.stringify(ch));
+  }
+  assert.throws(() => upsertSystem({ name: 'x​y', url: 'https://c.example.invalid', client: '100', user: 'u' }), /이름에 쓸 수 없는 문자가 있습니다: U\+200B/);
+});

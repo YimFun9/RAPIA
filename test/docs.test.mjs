@@ -107,10 +107,10 @@ test('cts create: the cts doc and the cts skill describe the separate short logi
   assert.equal(guide.includes('`rapia_cts_create`로 CTS를 만드는 동작과'), false);
 });
 
-test('review 5 fixes: plugin.json and package.json carry the same version 0.6.1', () => {
+test('review 5 final round: plugin.json and package.json carry the same version 0.6.2', () => {
   const pkg = JSON.parse(read('package.json'));
   const plugin = JSON.parse(read('.claude-plugin/plugin.json'));
-  assert.equal(pkg.version, '0.6.1'); assert.equal(plugin.version, pkg.version);
+  assert.equal(pkg.version, '0.6.2'); assert.equal(plugin.version, pkg.version);
 });
 
 test('cts target: the cts doc and the skills say the target is found from existing requests, asked otherwise, local only on request', () => {
@@ -278,4 +278,12 @@ test('review 5 O6: the docs describe the unconfirmed state, name the cookie file
       '비슷한 이름의 시스템이 이미 있습니다'],
     'README.md': ['| 대화로 등록한 시스템 확인 |'],
   });
+});
+
+test('review 5 final round N9: the docs say where rapia_status, setup status and the list show an unconfirmed system', () => {
+  for (const p of ['docs/commands.md', 'docs/safety.md']) {
+    for (const s of ['`터미널 확인: 확인 전 (대화에서 등록한 시스템이라 읽기 전용)`', '` · 확인 전`', '상태 열에 `확인 전`']) assert.ok(docs[p].includes(s), `${p}: ${s}`);
+    assert.equal(docs[p].includes('`rapia_status`와 `rapia_setup_status`와 `rapia system list`의 상태 열'), false, p);
+  }
+  expectIn({ 'docs/commands.md': ['`시스템 ID: <SID> (쿠키에서 확인)`', '가져온 새 시스템은', '이 시스템은 아직 확인 전입니다'] });
 });

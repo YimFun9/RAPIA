@@ -80,8 +80,9 @@ test('O1: cookie on an unconfirmed system stores nothing without yes, confirms w
   assert.equal(findSystem('ACME QA').confirmed, true);
 });
 
-test('O1: login on an unconfirmed system runs nothing without yes, confirms with yes', async () => {
-  const s = fromTool({ name: 'ACME Dev', auth: 'cookie' });
+test('O1: login on an unconfirmed system with a registered SID runs nothing without yes, confirms with yes', async () => {
+  // With a registered SID the question comes first (without one it comes after the login, see N5 below).
+  const s = fromTool({ name: 'ACME Dev', auth: 'cookie', sid: 'ABC' });
   const never = { ...vspDeps(), browserLogin: async () => { throw new Error('must not run'); } };
   const no = ttyIo(['']);
   assert.equal(await runCli(['system', 'login', 'ACME Dev'], no, never), 1);
@@ -161,4 +162,101 @@ test('O1: Ctrl+C or end of input at the confirmation question cancels and stores
   const ended = ttyIo([]);
   assert.equal(await runCli(['system', 'set-password', 'ACME Dev'], ended, { setSecret: f.setSecret }), 1);
   assert.ok(ended.text().includes('취소했습니다.')); assert.equal(f.stored.size, 0); assert.equal(findSystem('ACME Dev').confirmed, false);
+});
+
+// --- Final round (fix round check N4, N5, N6, N8) ---
+
+const IMPORT_NOTE = '가져온 새 시스템은 터미널에서 비밀번호나 쿠키를 등록할 때 주소와 환경을 확인한 뒤 쓰기 가능이 됩니다.';
+
+test('N8: a NEW system from rapia system import is unconfirmed whatever the file says; existing systems keep their state', async () => {
+  upsertSystem({ name: 'Kept', url: `https://${HOST}`, client: '100', user: 'u@example.invalid' }, { allowProtected: true });
+  fromTool({ name: 'Kept Unconfirmed', user: 'u@example.invalid' });
+  const file = path.join(tmp, 'export.json');
+  fs.writeFileSync(file, JSON.stringify({ rapiaExport: 1, systems: [
+    { name: 'ACME New', env: 'dev', url: `https://${HOST}`, client: '100', auth: 'saml', user: 'u@example.invalid', readOnly: false, confirmed: true },
+    { name: 'Kept', customer: 'ACME' },
+    { name: 'Kept Unconfirmed', customer: 'ACME' },
+  ] }));
+  const io = ttyIo([]);
+  assert.equal(await runCli(['system', 'import', file], io), 0);
+  assert.equal(findSystem('ACME New').confirmed, false);
+  assert.equal(findSystem('Kept').confirmed, true); assert.equal(findSystem('Kept Unconfirmed').confirmed, false);
+  assert.equal(io.text().split(IMPORT_NOTE).length - 1, 1);
+  const none = ttyIo([]);
+  fs.writeFileSync(file, JSON.stringify({ rapiaExport: 1, systems: [{ name: 'Kept', customer: 'ACME2' }] }));
+  assert.equal(await runCli(['system', 'import', file], none), 0);
+  assert.equal(none.text().includes(IMPORT_NOTE), false);
+});
+
+test('N8: a NEW system from rapia system import-mcp is unconfirmed, and the command says so once', async () => {
+  const mcpFile = path.join(tmp, '.mcp.json');
+  fs.writeFileSync(mcpFile, JSON.stringify({ mcpServers: {
+    a: { command: 'vsp', env: { SAP_URL: 'https://a.example.invalid', SAP_CLIENT: '100', SAP_USER: 'DEV' } },
+    b: { command: 'vsp', env: { SAP_URL: 'https://b.example.invalid', SAP_CLIENT: '100', SAP_USER: 'DEV' } },
+  } }));
+  const io = ttyIo(['y', 'y']);
+  assert.equal(await runCli(['system', 'import-mcp', mcpFile], io), 0);
+  assert.equal(findSystem('a (a)').confirmed, false); assert.equal(findSystem('b (b)').confirmed, false);
+  assert.equal(io.text().split(IMPORT_NOTE).length - 1, 1);
+});
+
+test('N6: system add over an existing unconfirmed system says it stays unconfirmed', async () => {
+  fromTool({ name: 'ACME Dev', auth: 'cookie' });
+  const io = ttyIo(['ACME Dev', '', '', '', '', '', '', '', '', '', '']);
+  assert.equal(await runCli(['system', 'add'], io), 0);
+  assert.ok(io.text().includes('이 시스템은 아직 확인 전입니다. 비밀번호나 쿠키를 등록할 때 확인합니다.'));
+  assert.equal(findSystem('ACME Dev').confirmed, false);
+});
+
+test('N5: the confirmation screen shows the client and the system ID', async () => {
+  fromTool({ name: 'ACME Dev', user: 'u@example.invalid', sid: 'XYZ' });
+  const io = ttyIo(['no']);
+  await runCli(['system', 'set-password', 'ACME Dev'], io);
+  const t = io.text();
+  assert.ok(t.indexOf(`주소: https://${HOST}`) < t.indexOf('클라이언트: 100'));
+  assert.ok(t.indexOf('클라이언트: 100') < t.indexOf('시스템 ID: XYZ') && t.indexOf('시스템 ID: XYZ') < t.indexOf('환경: DEV'));
+  fromTool({ name: 'ACME QA', user: 'u@example.invalid' });
+  const qa = ttyIo(['no']);
+  await runCli(['system', 'edit', 'ACME QA'], qa);
+  assert.ok(qa.text().includes('클라이언트: 100')); assert.ok(qa.text().includes('시스템 ID: 없음'));
+});
+
+test('N5: cookie on an unconfirmed system without SID asks after reading the cookies and shows the SID they carry', async () => {
+  const s = fromTool({ name: 'ACME Dev', auth: 'cookie' });
+  const no = ttyIo(['no']);
+  assert.equal(await runCli(['system', 'cookie', 'ACME Dev'], no, { clipboard: clip(COPIED) }), 1);
+  const t = no.text();
+  assert.ok(t.includes('시스템 ID: ABC (쿠키에서 확인)'));
+  assert.ok(t.indexOf('시스템 ID: ABC (쿠키에서 확인)') < t.indexOf(QUESTION));
+  assert.ok(t.includes('취소했습니다.'));
+  assert.equal(fs.existsSync(s.cookieFile), false); assert.equal(findSystem('ACME Dev').sid, ''); assert.equal(findSystem('ACME Dev').confirmed, false);
+});
+
+test('N5: login on an unconfirmed system without SID asks after the login and shows the SID from the cookies', async () => {
+  const s = fromTool({ name: 'ACME Dev', auth: 'cookie' });
+  const deps = { ...vspDeps(), browserLogin: async (system) => ({ ok: true, text: cacheToCookieText(CACHE, system), leftovers: [] }) };
+  const no = ttyIo(['no']);
+  assert.equal(await runCli(['system', 'login', 'ACME Dev'], no, deps), 1);
+  const t = no.text();
+  assert.ok(t.indexOf('시스템 ID: ABC (쿠키에서 확인)') >= 0 && t.indexOf('시스템 ID: ABC (쿠키에서 확인)') < t.indexOf(QUESTION));
+  assert.equal(fs.existsSync(s.cookieFile), false); assert.equal(findSystem('ACME Dev').sid, '');
+  const yes = ttyIo(['yes']);
+  assert.equal(await runCli(['system', 'login', 'ACME Dev'], yes, deps), 0);
+  assert.equal(findSystem('ACME Dev').sid, 'ABC'); assert.equal(findSystem('ACME Dev').confirmed, true);
+});
+
+test('N4: a confirmed value that is not a boolean is refused naming system edit, and edit repairs it with the question', async () => {
+  upsertSystem({ name: 'Broken', url: `https://${HOST}`, client: '100', user: 'u@example.invalid' }, { allowProtected: true });
+  const sys = path.join(process.env.RAPIA_HOME, 'systems.json');
+  const setRaw = (v) => { const d = JSON.parse(fs.readFileSync(sys, 'utf8')); d.systems[0].confirmed = v; fs.writeFileSync(sys, JSON.stringify(d)); };
+  setRaw('false');
+  const { prepareConnection } = await import('../src/connection.mjs');
+  await assert.rejects(prepareConnection({ system: findSystem('Broken'), resolveVsp: async () => ({ path: 'x', version: '2.62.1' }) }), /rapia system edit "Broken"/);
+  const yes = ttyIo(['yes', '']);
+  await runCli(['system', 'edit', 'Broken'], yes);
+  assert.ok(yes.text().includes(QUESTION)); assert.equal(findSystem('Broken').confirmed, true);
+  setRaw(0);
+  const no = ttyIo(['no', '']);
+  await runCli(['system', 'edit', 'Broken'], no);
+  assert.equal(findSystem('Broken').confirmed, false);
 });

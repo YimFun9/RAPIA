@@ -8,7 +8,7 @@ import {
   listSystems, findSystem, upsertSystem, removeSystem, validateSystem, maskUser,
   exportSystems, importSystems, previewImport, rejectedExtraArgs, extraArgsMessage,
   canonicalExtraArgs, findSimilarSystem, nameProblems, renameSystem, envShown, restoreSystem, removeSystemById,
-  nameInCommand, nameNote, nameCharProblems, normalizeEnv, defaultCookieFile, isConfirmed,
+  nameInCommand, nameNote, nameCharProblems, normalizeEnv, defaultCookieFile, isConfirmed, confirmedInvalid,
 } from './systems.mjs';
 import { setSecretAsync, deleteSecret, secretBackend, hasSecret } from './secrets.mjs';
 import { clearAuthFailures, isAuthBlocked } from './authguard.mjs';
@@ -312,6 +312,8 @@ async function systemAdd(ctx) {
     }
   }
   if (existing) ctx.out(`기존 시스템 "${existing.name}"을(를) 갱신합니다. 항목을 비워 두면 현재 값을 유지합니다.`);
+  // Updating does not confirm a system registered from the conversation (the credential commands do).
+  if (existing && !isConfirmed(existing)) ctx.out('이 시스템은 아직 확인 전입니다. 비밀번호나 쿠키를 등록할 때 확인합니다.');
   // The optional fields: empty keeps the current value, a single - clears it (and is never stored).
   const optional = async (labelNew, labelExisting, current) => {
     const label = existing ? `${labelExisting} ${KEEP_OR_CLEAR}` : labelNew;
@@ -452,14 +454,19 @@ async function systemAdd(ctx) {
 }
 
 const CONFIRM_QUESTION = '이 시스템은 대화에서 등록됐습니다. 주소와 환경이 맞습니까? (yes 입력)';
+const IMPORTED_NEW_NOTE = '가져온 새 시스템은 터미널에서 비밀번호나 쿠키를 등록할 때 주소와 환경을 확인한 뒤 쓰기 가능이 됩니다.';
 
 /**
  * What a credential command (set-password, cookie, login) shows before it takes anything: the system may have been
  * made by the agent. The writable state is the one the system has once it is confirmed.
  */
-function showTarget(ctx, s) {
+function showTarget(ctx, s, cookieSid = '') {
   ctx.out(`시스템: ${s.name}`);
   ctx.out(`주소: ${s.url}`);
+  ctx.out(`클라이언트: ${s.client || '없음'}`);
+  // A SID read from the cookies (no SID registered) is shown as such, so the user sees whose session it is.
+  if (cookieSid) ctx.out(`시스템 ID: ${cookieSid} (쿠키에서 확인)`);
+  else ctx.out(`시스템 ID: ${s.sid ? String(s.sid).toUpperCase() : '없음'}`);
   ctx.out(`환경: ${envShown(s.env)}`);
   ctx.out(`인증 방식: ${s.auth}`);
   ctx.out(s.readOnly === false ? '쓰기 가능' : '읽기 전용');
@@ -490,6 +497,17 @@ function saveConfirmation(ctx, s, extra = {}) {
   ctx.log('system_saved', { system: s.name, created: false, changed: Object.keys(input).filter((k) => k !== 'name') });
   if (extra.sid) ctx.out(`시스템 ID를 쿠키에서 확인해 저장했습니다: ${extra.sid}`);
   if (input.confirmed) ctx.out(`시스템을 확인했습니다. 이제 등록된 대로(${s.readOnly === false ? '쓰기 가능' : '읽기 전용'}) 연결됩니다.`);
+}
+
+/**
+ * The confirmation of an unconfirmed cookie system without a registered SID, asked after its cookies were read: the
+ * screen again, now with the SID the session cookies carry. False (and `취소했습니다.`) unless the user typed yes.
+ */
+async function confirmAfterCookies(ctx, s, picked) {
+  showTarget(ctx, s, sidFromCookies(s, picked.sessionNames));
+  if (await ctx.yes(CONFIRM_QUESTION)) return true;
+  ctx.out('취소했습니다.');
+  return false;
 }
 
 /** The one SID the stored session cookies carry for this client, when the system has none registered; else ''. */
@@ -542,7 +560,10 @@ async function systemCookie(ctx, args) {
     return 1;
   }
   showTarget(ctx, s);
-  if (!(await confirmedByUser(ctx, s))) { ctx.out('취소했습니다.'); return 1; }
+  // Unconfirmed and no SID registered: the question waits until the cookies are read, so the screen can show the SID
+  // the session really belongs to. Nothing is stored before the yes.
+  const askLater = !isConfirmed(s) && !s.sid;
+  if (!askLater && !(await confirmedByUser(ctx, s))) { ctx.out('취소했습니다.'); return 1; }
   if (!(await confirmSharedCookieFile(ctx, s))) return 1;
   const file = args[1];
   const clipboard = file ? null : (ctx.deps.clipboard === undefined ? realClipboard() : ctx.deps.clipboard);
@@ -580,6 +601,7 @@ async function systemCookie(ctx, args) {
   }
   // The values must never reach a log line.
   for (const c of picked.cookies) if (c.value) ctx.secrets.push(c.value);
+  if (askLater && !(await confirmAfterCookies(ctx, s, picked))) { await emptyClipboard(); return 1; }
   try {
     writeCookieFile(s.cookieFile, picked.text);
   } catch (err) {
@@ -618,7 +640,10 @@ async function systemLogin(ctx, args) {
     return 1;
   }
   showTarget(ctx, s);
-  if (!(await confirmedByUser(ctx, s))) { ctx.out('취소했습니다.'); return 1; }
+  // Unconfirmed and no SID registered: the question waits until the cookies are read, so the screen can show the SID
+  // the session really belongs to. Nothing is stored before the yes.
+  const askLater = !isConfirmed(s) && !s.sid;
+  if (!askLater && !(await confirmedByUser(ctx, s))) { ctx.out('취소했습니다.'); return 1; }
   if (!(await confirmSharedCookieFile(ctx, s))) return 1;
   const vsp = await withProgress(ctx.io, 'vsp를 확인하는 중', () => resolveVsp(ctx.vspDeps));
   if (vsp.error) { ctx.out(vsp.error); return 1; }
@@ -653,6 +678,7 @@ async function systemLogin(ctx, args) {
   }
   // The values must never reach a log line.
   for (const c of picked.cookies) if (c.value) ctx.secrets.push(c.value);
+  if (askLater && !(await confirmAfterCookies(ctx, s, picked))) return 1;
   try {
     writeCookieFile(s.cookieFile, picked.text);
   } catch (err) {
@@ -905,7 +931,18 @@ async function systemEdit(ctx, args) {
     if (!s) { ctx.out(`시스템을 찾을 수 없습니다: ${ref}`); return 1; }
   }
   // A system registered from the conversation: shown and confirmed here on a typed yes, like the credential commands.
-  if (!isConfirmed(s)) {
+  // A confirmed value that is not a boolean (hand-edited) is repaired the same way: yes sets true, anything else false.
+  if (confirmedInvalid(s)) {
+    showTarget(ctx, s);
+    const yes = await ctx.yes(CONFIRM_QUESTION);
+    try {
+      upsertSystem({ name: s.name, confirmed: yes }, { allowProtected: true });
+      ctx.log('system_saved', { system: s.name, created: false, changed: ['confirmed'] });
+      ctx.out(yes ? '시스템을 확인했습니다.' : '확인 전으로 고쳤습니다. 확인하기 전에는 읽기 전용으로 연결됩니다.');
+    } catch (err) {
+      ctx.out(`등록 정보를 갱신하지 못했습니다: ${err.message}`);
+    }
+  } else if (!isConfirmed(s)) {
     showTarget(ctx, s);
     if (await ctx.yes(CONFIRM_QUESTION)) saveConfirmation(ctx, s);
     else ctx.out('확인하지 않았습니다. 확인하기 전에는 읽기 전용으로 연결됩니다.');
@@ -1051,6 +1088,7 @@ async function systemImport(ctx, args) {
   for (const name of added) ctx.log('system_saved', { system: name, created: true, changed: [], via: 'import' });
   for (const name of updated) ctx.log('system_saved', { system: name, created: false, changed: [], via: 'import' });
   ctx.out(`추가: ${added.length ? added.join(', ') : '없음'}`);
+  if (added.length) ctx.out(IMPORTED_NEW_NOTE);
   ctx.out(`갱신: ${updated.length ? updated.join(', ') : '없음'}`);
   ctx.out('비밀번호는 가져오지 않습니다. rapia system set-password "<이름>" 으로 따로 등록하세요.');
   for (const name of rebound) ctx.out(`${name}: 주소나 아이디가 바뀌어 비번을 다시 등록해야 연결됩니다: rapia system set-password ${quoted(name)}${nameNote(name)}`);
@@ -1094,6 +1132,7 @@ async function systemImportMcp(ctx, args) {
   if (candidates.length === 0) { ctx.out('가져올 SAP 서버 항목이 없습니다.'); return 0; }
   let failed = 0;
   let registered = 0;
+  let createdNew = 0;
   for (const c of candidates) {
     if (!/^https:\/\//i.test(c.url)) {
       ctx.out(`건너뜀: ${c.name} - 주소가 https가 아닙니다.`);
@@ -1121,8 +1160,11 @@ async function systemImportMcp(ctx, args) {
     const answer = (await ask('등록할까요? (y/n) ', ctx.io)).trim().toLowerCase();
     if (answer !== 'y' && answer !== 'yes') { ctx.out('건너뛰었습니다.'); continue; }
     try {
-      const r = upsertSystem({ ...c, readOnly: true }, { allowProtected: true });
+      // A NEW system from the file is unconfirmed: the user confirms it when registering its password or cookies.
+      const isNew = !findSystem(c.name);
+      const r = upsertSystem({ ...c, readOnly: true, ...(isNew ? { confirmed: false } : {}) }, { allowProtected: true });
       registered++;
+      if (r.created) createdNew++;
       ctx.log('system_saved', { system: r.system.name, created: r.created, changed: r.changed, via: 'import-mcp' });
       ctx.out(`${r.created ? '등록' : '갱신'}했습니다: ${r.system.name} (환경 ${envShown(r.system.env)})`);
       if (!r.created && r.changed.includes('readOnly')) ctx.out(`${r.system.name}: 기존 시스템을 읽기 전용으로 바꿨습니다.`);
@@ -1133,6 +1175,7 @@ async function systemImportMcp(ctx, args) {
     }
   }
   if (registered > 0) ctx.out('가져온 시스템은 읽기 전용으로 등록했습니다. 개발 시스템이면 rapia system readonly "<이름>" off로 푸세요.');
+  if (createdNew > 0) ctx.out(IMPORTED_NEW_NOTE);
   return failed > 0 ? 1 : 0;
 }
 
