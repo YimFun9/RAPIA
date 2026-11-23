@@ -230,8 +230,9 @@ test('workspace: the README section with the four rules, the example and the aut
   const sec = t.slice(t.indexOf('## 작업 폴더'), t.indexOf('\n## ', t.indexOf('## 작업 폴더') + 1));
   for (const s of ['프로그램마다 `Dev/고객사-앱 한글명/` 폴더를 둔다.', '새 요청이 오면 그 폴더부터 읽고 시작한다. 없으면 폴더와 README, HISTORY 뼈대를 만든다.',
     '부산물은 정해진 하위 폴더로 분류한다 (`mail`, `spec`, `design`, `source`, `frontend`, `data`, `notes`).',
-    '작업이 끝나면 README를 현행화하고 HISTORY에 무엇을 왜 바꿨는지 기록한다.', 'Dev/ACME-매출정산', '매번 시키지 않아도', '덮어쓰지 않습니다',
-    '](docs/workspace.md)']) assert.ok(sec.includes(s), s);
+    '작업이 끝나면 README를 현행화하고 HISTORY에 무엇을 왜 바꿨는지 기록한다.', 'Dev/ACME-매출정산', '매번 시키지 않아도', '](docs/workspace.md)']) {
+    assert.ok(sec.includes(s), s);
+  }
   assert.ok(t.includes('| `/rapia:workspace` | Claude Code |'));
   assert.ok(t.includes('스킬 일곱 개(onboarding, list, connect, systems, doctor, cts, workspace)'));
   expectIn({
@@ -241,4 +242,30 @@ test('workspace: the README section with the four rules, the example and the aut
       '`rapia_app_create { root, customer, name, programIds, package? }`', '`rapia_app_history { root, folder, date?, title, what, why, transport?, objects? }`',
       '프로그램을 알 수 없는 폴더', '앱 폴더가 아직 없습니다.', '예약 이름', '드라이브 문자', '파일 내용과 기록 내용은 남기지 않습니다'],
   });
+});
+
+test('review 5 W9: README and the workspace doc say what the tools and the agent may change; no append-only claim about the README', () => {
+  const t = docs['README.md'];
+  const sec = t.slice(t.indexOf('## 작업 폴더'), t.indexOf('\n## ', t.indexOf('## 작업 폴더') + 1));
+  const ws = docs['docs/workspace.md'];
+  for (const [name, text] of [['README', sec], ['docs/workspace.md', ws]]) {
+    for (const s of ['앱 폴더 도구 세 개는 기존 내용을 바꾸거나 줄이지 않습니다(새 파일을 만들고 이력에 기록을 덧붙이기만 합니다).',
+      '앱 폴더의 README는 에이전트가 평소의 파일 도구로 현행화하며, 적힌 내용을 바로잡을 수는 있지만 사용자가 쓴 섹션은 지우지 않습니다.']) {
+      assert.ok(text.includes(s), `${name}: ${s}`);
+    }
+    assert.equal(text.includes('덮어쓰지 않습니다(덧붙이기만 합니다)'), false, name);
+    assert.equal(text.includes('기존 파일은 덮어쓰지 않고 덧붙이기만 합니다'), false, name);
+  }
+});
+
+test('review 5 W1, W3, W4, W7, W8: the workspace doc and the README limits state the new rules', () => {
+  expectIn({
+    'docs/workspace.md': ['네트워크 공유 폴더는 작업 폴더로 쓸 수 없습니다.', '`- 프로그램 ID:` 줄뿐입니다', '연결 미확인', 'README에 이 ID가 나오는 폴더 (연결 미확인)',
+      '`외 <n>개`', '같은 고객사의 폴더가 이미 이 프로그램에 연결돼 있습니다: <폴더>', '참고: 이 ID가 나오는 다른 폴더', '빈 목록',
+      '이력 파일이 UTF-8이 아니어서 추가하지 않았습니다: <파일>. UTF-8로 저장한 뒤 다시 시도하세요.',
+      '이력 파일이 다른 위치와 하드 링크로 이어져 있어 쓰지 않았습니다: <파일>', '서식 문자', '배타적 생성'],
+  });
+  const limits = docs['README.md'].slice(docs['README.md'].indexOf('## 꼭 알아야 할 한계'), docs['README.md'].indexOf('## 앞으로 추가할 것'));
+  assert.ok(limits.includes('네트워크 공유 폴더'));
+  assert.equal(docs['docs/workspace.md'].includes('임시 파일에 쓴 뒤'), false);
 });

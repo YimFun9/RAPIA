@@ -209,6 +209,15 @@ test('workspace skill: find first, ask before creating, file by-products, record
   assert.ok(t.indexOf('`rapia_app_find`를') < t.indexOf('`rapia_app_create`를') && t.indexOf('`rapia_app_create`를') < t.indexOf('`rapia_app_history`를'));
 });
 
+test('review 5 W1, W2, W8: the workspace skill treats only the header as a link, lets the user choose, and handles a missing ID', () => {
+  const t = read('workspace');
+  has('workspace', '`- 프로그램 ID:` 줄뿐입니다', '`README에 이 ID가 나오는 폴더 (연결 미확인)`', '`프로그램을 알 수 없는 폴더`', '사용자에게 보여주고 고르게 합니다',
+    '짐작해서 폴더를 정하지 않습니다', '고객사가 작업하는 시스템의 고객사와 다른 폴더는 사용자가 그 폴더를 쓰라고 말하기 전에는 읽어 들이거나 기록하지 않습니다',
+    '`같은 고객사의 폴더가 이미 이 프로그램에 연결돼 있습니다`', '그 폴더를 쓸지 묻습니다', '`참고: 이 ID가 나오는 다른 폴더`', '빈 목록 `[]`', '그 한 줄만 파일 도구로 채웁니다');
+  assert.equal(t.includes('그 폴더를 씁니다'), false);
+  assert.equal(t.includes('기존 파일에는 덧붙이기만 합니다'), false);
+});
+
 test('workspace: the cts skill records finished writes and the onboarding final message names the app folder', () => {
   has('cts', '쓰기 작업이 끝나면 workspace 스킬이 말하는 대로');
   has('onboarding', '프로그램 작업은 작업 폴더의 Dev/고객사-앱 한글명 폴더에 정리되고, 작업이 끝나면 자동으로 기록됩니다.');

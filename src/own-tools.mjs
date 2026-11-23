@@ -110,7 +110,7 @@ export const OWN_TOOLS = [
   },
   {
     name: 'rapia_app_find',
-    description: '작업 폴더의 Dev 아래에서 앱 폴더를 찾습니다. 프로그램 ID, 폴더 이름의 일부로 찾고, query가 비어 있으면 전부 보여줍니다. 폴더마다 고객사, 프로그램 ID, 이력 파일, README 여부, 하위 폴더를 알려줍니다. SAP 연결 없이 동작하며 폴더 이름과 README 앞 40줄만 읽습니다.',
+    description: '작업 폴더의 Dev 아래에서 앱 폴더를 찾습니다. 프로그램 ID, 폴더 이름의 일부로 찾고, query가 비어 있으면 전부 보여줍니다. 폴더마다 고객사, 프로그램 ID, 이력 파일, README 여부, 하위 폴더를 알려줍니다. README 머리말의 프로그램 ID로 연결된 폴더, README에 그 ID가 나오기만 하는 폴더(연결 미확인), 프로그램을 알 수 없는 폴더를 나눠 보여줍니다. SAP 연결 없이 동작하며 폴더 이름과 README 앞 40줄만 읽습니다.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -122,14 +122,14 @@ export const OWN_TOOLS = [
   },
   {
     name: 'rapia_app_create',
-    description: '작업 폴더의 Dev 아래에 앱 폴더(Dev/<고객사>-<앱 한글명>)를 만들고 README.md와 HISTORY.md 뼈대만 넣습니다. 앱 한글명은 사용자에게 받은 것만 넣고 지어내지 마세요. 같은 이름의 폴더가 있거나 프로그램 ID가 이미 다른 폴더와 연결돼 있으면 거절합니다. SAP 연결 없이 동작합니다.',
+    description: '작업 폴더의 Dev 아래에 앱 폴더(Dev/<고객사>-<앱 한글명>)를 만들고 README.md와 HISTORY.md 뼈대만 넣습니다. 앱 한글명은 사용자에게 받은 것만 넣고 지어내지 마세요. 같은 이름의 폴더가 있거나 같은 고객사의 폴더가 README 머리말로 이미 그 프로그램 ID에 연결돼 있으면 거절합니다. 다른 고객사의 폴더나 README에 그 ID가 나오는 폴더는 결과에 참고로 보여줍니다. SAP 연결 없이 동작합니다.',
     inputSchema: {
       type: 'object',
       properties: {
         root: { type: 'string', description: '작업 폴더(Claude Code를 연 폴더)의 절대 경로' },
         customer: { type: 'string', description: '고객사 (연결된 시스템의 고객사, 비어 있으면 사용자에게 물은 값)' },
         name: { type: 'string', description: '사용자가 알려준 앱 한글명' },
-        programIds: { type: 'array', items: { type: 'string' }, description: '프로그램 ID 목록 (예: ["ZSD0100"])' },
+        programIds: { type: 'array', items: { type: 'string' }, description: '프로그램 ID 목록 (예: ["ZSD0100"]). 신규 개발이라 아직 ID가 없으면 빈 목록 []' },
         package: { type: 'string', description: '패키지 (모르면 넘기지 않음)' },
       },
       required: ['root', 'customer', 'name', 'programIds'],

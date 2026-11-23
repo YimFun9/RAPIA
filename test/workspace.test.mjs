@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  findApps, createApp, appendHistory, checkSegment, NO_APPS, ROOT_INVALID, README_HEADER_SECTIONS,
+  findApps, createApp, appendHistory, checkSegment, createNewFile, NO_APPS, ROOT_INVALID, README_HEADER_SECTIONS, OUTSIDE, UNC_ROOT,
 } from '../src/workspace.mjs';
 
 const dirs = [];
@@ -145,7 +145,83 @@ test('links: a history file that is a link to a file outside Dev is refused and 
     throw e;
   }
   const r = appendHistory({ root, folder: 'Dev/ACME-매출정산', ...entry }, { now: NOW });
-  assert.equal(r.isError, true); assert.equal(read(target), 'keep\n');
+  // W10: the refusal must be the link check itself (a failed create on the existing link would also be an error).
+  assert.equal(r.isError, true); assert.equal(r.text, OUTSIDE); assert.equal(read(target), 'keep\n');
+});
+
+test('W3: a history file hard-linked to another place is refused with the fixed text and left alone', () => {
+  const root = work();
+  createApp({ root, ...base });
+  const app = path.join(root, 'Dev', 'ACME-매출정산');
+  fs.rmSync(path.join(app, 'HISTORY.md'));
+  const target = path.join(root, 'outside.md'); put(target, 'keep\n');
+  fs.linkSync(target, path.join(app, 'HISTORY.md'));
+  const r = appendHistory({ root, folder: 'Dev/ACME-매출정산', ...entry }, { now: NOW });
+  assert.equal(r.isError, true);
+  assert.equal(r.text, '이력 파일이 다른 위치와 하드 링크로 이어져 있어 쓰지 않았습니다: Dev/ACME-매출정산/HISTORY.md');
+  assert.equal(read(target), 'keep\n');
+});
+
+test('W4: a history file that is not UTF-8 is refused; a UTF-8 BOM is fine and kept', () => {
+  const root = work();
+  const dir = path.join(root, 'Dev', 'ACME-출하요청'); put(path.join(dir, 'README.md'), 'x\n');
+  const file = path.join(dir, 'HISTORY.md');
+  const refusal = '이력 파일이 UTF-8이 아니어서 추가하지 않았습니다: Dev/ACME-출하요청/HISTORY.md. UTF-8로 저장한 뒤 다시 시도하세요.';
+  const cases = [
+    Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('# 이력\n', 'utf16le')]),
+    Buffer.concat([Buffer.from([0xfe, 0xff]), Buffer.from([0x00, 0x23, 0x00, 0x0a])]),
+    Buffer.from([0x23, 0x20, 0xc0, 0xcc, 0xb7, 0xc2, 0x0a]), // CP949 bytes of a Korean word
+  ];
+  for (const bytes of cases) {
+    fs.writeFileSync(file, bytes);
+    const r = appendHistory({ root, folder: 'Dev/ACME-출하요청', ...entry }, { now: NOW });
+    assert.equal(r.isError, true); assert.equal(r.text, refusal);
+    assert.deepEqual(fs.readFileSync(file), bytes);
+  }
+  const bom = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('# 이력\n', 'utf8')]);
+  fs.writeFileSync(file, bom);
+  assert.equal(appendHistory({ root, folder: 'Dev/ACME-출하요청', ...entry }, { now: NOW }).isError, undefined);
+  const after = fs.readFileSync(file);
+  assert.deepEqual(after.subarray(0, bom.length), bom);
+  assert.ok(after.toString('utf8').includes('## 2026-11-23 청구 보류 해제 수정\n'));
+});
+
+test('W5: new files use an exclusive create; an existing file is never replaced and no temp file is left', () => {
+  const root = work();
+  const file = path.join(root, 'Dev', 'x.md'); put(file, 'mine\n');
+  assert.throws(() => createNewFile(file, 'new\n'), (e) => e.code === 'EEXIST');
+  assert.equal(read(file), 'mine\n');
+  createNewFile(path.join(root, 'Dev', 'y.md'), 'new\n');
+  assert.equal(read(path.join(root, 'Dev', 'y.md')), 'new\n');
+  assert.deepEqual(fs.readdirSync(path.join(root, 'Dev')).sort(), ['x.md', 'y.md']);
+  const src = fs.readFileSync(new URL('../src/workspace.mjs', import.meta.url), 'utf8');
+  for (const s of ['linkSync', 'renameSync', '.tmp']) assert.equal(src.includes(s), false, s);
+});
+
+test('W6: format and control characters (zero-width, bidi) are refused like forbidden characters', () => {
+  const forbidden = checkSegment('a<b');
+  for (const s of ['ACME-\u202e산정출매', 'ACME-매출\u200b정산', '\ufeffACME', 'a\u200db', 'a\u061cb', 'a\u0085b']) {
+    assert.equal(checkSegment(s), forbidden, JSON.stringify(s));
+  }
+  const root = work();
+  assert.equal(createApp({ root, ...base, name: '매출\u200b정산' }).isError, true);
+  assert.deepEqual(tree(root), ['Dev']);
+});
+
+test('W6: names are compared in NFC ignoring case', () => {
+  const root = work();
+  put(path.join(root, 'Dev', 'acme-매출정산'.normalize('NFD'), 'README.md'), 'mine\n');
+  assert.equal(createApp({ root, ...base, name: '매출정산'.normalize('NFC') }).isError, true);
+});
+
+test('W7: a network share root is refused before anything is opened', () => {
+  for (const r of ['\\\\example.invalid\\share', '//example.invalid/share', '\\\\?\\C:\\x']) {
+    for (const res of [findApps({ root: r, query: '' }), createApp({ root: r, ...base }),
+      appendHistory({ root: r, folder: 'Dev/ACME-매출정산', ...entry }, { now: NOW })]) {
+      assert.equal(res.isError, true, r); assert.equal(res.text, UNC_ROOT, r);
+    }
+  }
+  assert.equal(UNC_ROOT, '네트워크 공유 폴더는 작업 폴더로 쓸 수 없습니다.');
 });
 
 // --- Find ---
@@ -176,10 +252,14 @@ test('find: header README, header-less README by ID shape, unknown folders liste
   assert.ok(t.includes('고객사: ACME'));
   assert.ok(t.includes('이력 파일: HISTORY.md'));
   assert.ok(t.includes('하위 폴더: mail'));
-  assert.ok(t.includes('Dev/ACME-출하요청'));
-  assert.ok(t.includes('프로그램 ID: ZSD0130'));
-  assert.ok(t.includes('이력 파일: 변경이력.md'));
-  assert.ok(t.includes('하위 폴더: QA 검증데이터'));
+  // W1: an ID-shaped word without the header line makes a candidate, not a link.
+  const cand = t.slice(t.indexOf('README에 프로그램 ID가 나오는 폴더 (연결 미확인)'), t.indexOf('프로그램을 알 수 없는 폴더'));
+  assert.ok(t.indexOf('README에 프로그램 ID가 나오는 폴더 (연결 미확인)') > t.indexOf('Dev/ACME-매출정산'), t);
+  assert.ok(cand.includes('Dev/ACME-출하요청'));
+  assert.ok(cand.includes('README에 나오는 ID: ZSD0130'));
+  assert.equal(t.includes('프로그램 ID: ZSD0130'), false);
+  assert.ok(cand.includes('이력 파일: 변경이력.md'));
+  assert.ok(cand.includes('하위 폴더: QA 검증데이터'));
   const unknown = t.slice(t.indexOf('프로그램을 알 수 없는 폴더'));
   assert.ok(t.indexOf('프로그램을 알 수 없는 폴더') > t.indexOf('Dev/ACME-출하요청'));
   assert.ok(unknown.includes('Dev/ACME-메모')); assert.ok(unknown.includes('README: 없음'));
@@ -192,13 +272,53 @@ test('find: by program ID (any case), by part of the name, by exact ID in an old
   const old = path.join(root, 'Dev', 'ACME-구매');
   put(path.join(old, 'README.md'), '# 구매\n\n관련 클래스 ZCL_MM_PO_SEND 참고\n');
   const byId = findApps({ root, query: 'zsd0100' }).text;
-  assert.ok(byId.includes('Dev/ACME-매출정산')); assert.equal(byId.includes('ACME-구매'), false);
+  assert.ok(byId.startsWith('앱 폴더 1개\n1. Dev/ACME-매출정산'), byId);
+  // W2: the unknown folder is listed by name only under its own heading.
+  assert.ok(byId.slice(byId.indexOf('프로그램을 알 수 없는 폴더')).includes('- Dev/ACME-구매'));
   const byName = findApps({ root, query: '매출' }).text;
   assert.ok(byName.includes('Dev/ACME-매출정산')); assert.equal(byName.includes('ACME-구매'), false);
   const exact = findApps({ root, query: 'ZCL_MM_PO_SEND' }).text;
-  assert.ok(exact.includes('Dev/ACME-구매')); assert.ok(exact.includes('프로그램 ID: ZCL_MM_PO_SEND'));
-  const none = findApps({ root, query: 'ZSD0999' });
+  assert.ok(exact.startsWith('README에 이 ID가 나오는 폴더 (연결 미확인) 1개\n1. Dev/ACME-구매'), exact);
+  assert.equal(exact.includes('프로그램 ID: ZCL_MM_PO_SEND'), false);
+  const root2 = work();
+  createApp({ root: root2, ...base });
+  const none = findApps({ root: root2, query: 'ZSD0999' });
   assert.equal(none.isError, undefined); assert.match(none.text, /ZSD0999/); assert.match(none.text, /없습니다/);
+});
+
+test('W1: an ID search gives linked folders, candidates and unknown folders, each group only when non-empty', () => {
+  const root = work();
+  createApp({ root, ...base });
+  put(path.join(root, 'Dev', 'GIGA-제조원가', 'README.md'), '# 제조원가\n\n- ACME ZSD0100 참조해서 만든 앱\n');
+  put(path.join(root, 'Dev', 'ACME-메모', 'README.md'), '메모\n');
+  const t = findApps({ root, query: 'ZSD0100' }).text;
+  const a = t.indexOf('앱 폴더 1개');
+  const b = t.indexOf('README에 이 ID가 나오는 폴더 (연결 미확인) 1개');
+  const c = t.indexOf('프로그램을 알 수 없는 폴더 1개');
+  assert.ok(a === 0 && b > a && c > b, t);
+  assert.ok(t.slice(a, b).includes('Dev/ACME-매출정산'));
+  assert.ok(t.slice(b, c).includes('Dev/GIGA-제조원가')); assert.ok(t.slice(b, c).includes('고객사: GIGA'));
+  assert.ok(t.slice(c).includes('- Dev/ACME-메모'));
+  const only = findApps({ root, query: 'ZSD0101' }).text;
+  assert.equal(only.includes('앱 폴더 '), false);
+  assert.equal(only.includes('README에 이 ID가 나오는 폴더'), false);
+  assert.ok(only.startsWith('프로그램을 알 수 없는 폴더 1개'), only);
+  // A header folder whose README mentions another ID in its body is a candidate for that ID, not linked.
+  fs.appendFileSync(path.join(root, 'Dev', 'ACME-매출정산', 'README.md'), '\n이전 버전은 ZSD0050\n');
+  const old = findApps({ root, query: 'ZSD0050' }).text;
+  assert.ok(old.startsWith('README에 이 ID가 나오는 폴더 (연결 미확인) 1개\n1. Dev/ACME-매출정산'), old);
+});
+
+test('W2: an ID search lists at most 30 unknown folders by name, with the rest counted', () => {
+  const root = work();
+  createApp({ root, ...base });
+  for (let i = 0; i < 35; i++) fs.mkdirSync(path.join(root, 'Dev', `ACME-폴더${String(i).padStart(2, '0')}`));
+  const t = findApps({ root, query: 'ZSD0100' }).text;
+  const sec = t.slice(t.indexOf('프로그램을 알 수 없는 폴더 35개'));
+  assert.ok(t.includes('프로그램을 알 수 없는 폴더 35개'), t);
+  assert.equal(sec.split('\n').filter((l) => l.startsWith('- Dev/')).length, 30);
+  assert.ok(sec.trimEnd().endsWith('외 5개'));
+  assert.equal(sec.includes('하위 폴더'), false);
 });
 
 test('find: only the first 40 lines of a README are read', () => {
@@ -256,17 +376,40 @@ test('create: refuses an existing folder name ignoring case, and leaves it untou
   assert.equal(read(path.join(dir, 'README.md')), 'mine\n');
 });
 
-test('create: refuses when another folder is already linked to one of the program IDs and names it', () => {
+test('W1 create: refuses only when a linked folder of the same customer has one of the IDs, and names it', () => {
   const root = work();
-  put(path.join(root, 'Dev', 'ACME-옛정산', 'README.md'), '# 옛정산\n\nZSD0100 정산 프로그램\n');
+  put(path.join(root, 'Dev', 'ACME-옛정산', 'README.md'), '# 옛정산\n\n- 고객사:  acme \n- 프로그램 ID: ZSD0100\n');
   const r = createApp({ root, ...base, programIds: ['ZSD0101', 'zsd0100'] });
-  assert.equal(r.isError, true); assert.ok(r.text.includes('Dev/ACME-옛정산')); assert.ok(r.text.includes('ZSD0100'));
+  assert.equal(r.isError, true);
+  assert.equal(r.text, '같은 고객사의 폴더가 이미 이 프로그램에 연결돼 있습니다: Dev/ACME-옛정산');
   assert.equal(fs.existsSync(path.join(root, 'Dev', 'ACME-매출정산')), false);
 });
 
-test('create: refuses empty or malformed program IDs and a malformed package', () => {
+test('W1 create: a linked folder of another customer and a candidate do not block; the result lists them', () => {
   const root = work();
-  for (const programIds of [[], [''], ['ZSD 0100'], ['ZSD0100,ZSD0101'], ['a\nb'], 'ZSD0100', undefined]) {
+  put(path.join(root, 'Dev', 'GIGA-정산', 'README.md'), '# 정산\n\n- 고객사: GIGA\n- 프로그램 ID: ZSD0100\n');
+  put(path.join(root, 'Dev', 'GIGA-제조원가', 'README.md'), '# 제조원가\n\n- ACME ZSD0100 참조해서 만든 앱\n');
+  const r = createApp({ root, ...base });
+  assert.equal(r.isError, undefined, r.text);
+  const note = r.text.slice(r.text.indexOf('참고: 이 ID가 나오는 다른 폴더'));
+  assert.ok(r.text.includes('참고: 이 ID가 나오는 다른 폴더'));
+  assert.ok(note.includes('Dev/GIGA-정산')); assert.ok(note.includes('Dev/GIGA-제조원가'));
+  assert.equal(r.text.includes('쓰세요'), false);
+  assert.ok(fs.existsSync(path.join(root, 'Dev', 'ACME-매출정산', 'README.md')));
+});
+
+test('W8 create: an empty program ID list makes a header line with nothing after it', () => {
+  const root = work();
+  const r = createApp({ root, ...base, programIds: [] });
+  assert.equal(r.isError, undefined, r.text);
+  const t = read(path.join(root, 'Dev', 'ACME-매출정산', 'README.md'));
+  assert.ok(t.includes('\n- 프로그램 ID:\n'), t);
+  assert.equal(createApp({ root, customer: 'ACME', name: '구매' }).isError, undefined);
+});
+
+test('create: refuses malformed program IDs and a malformed package', () => {
+  const root = work();
+  for (const programIds of [[''], ['ZSD 0100'], ['ZSD0100,ZSD0101'], ['a\nb'], 'ZSD0100']) {
     assert.equal(createApp({ root, ...base, programIds }).isError, true, JSON.stringify(programIds));
   }
   assert.equal(createApp({ root, ...base, package: 'ZSD\nPKG' }).isError, true);
