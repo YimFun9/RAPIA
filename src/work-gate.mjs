@@ -166,6 +166,9 @@ export function sameObjectType(hitType, expected) {
   const main = full.split('/')[0];
   if (expected === 'FUNC') return full === 'FUGR/FF';
   if (expected === 'FUGR') return main === 'FUGR' && full !== 'FUGR/FF';
+  // An include is listed as PROG/I, a program as PROG/P (the include case is not verified on a real system).
+  if (expected === 'INCL') return full === 'PROG/I';
+  if (expected === 'PROG') return main === 'PROG' && full !== 'PROG/I';
   return main === expected;
 }
 

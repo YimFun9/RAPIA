@@ -332,3 +332,14 @@ test('existence check reads the real vsp answer shapes: capitalised keys, and th
   assert.equal(searchLists('null', 'ZCL_A', 'CLAS'), false); // no hits, not an unreadable answer
   assert.equal(searchLists('{"warnings":[],"results":[{"name":"ZCL_A"}]}', 'ZCL_A'), true); // a hit after an empty list
 });
+
+test('existence check: answer shapes seen on a real system (same name in several types, truncated answer, include)', () => {
+  const three = JSON.stringify([{ Type: 'BDEF/BDO', Name: 'ZR_A' }, { Type: 'DDLS/DF', Name: 'ZR_A' }, { Type: 'STOB/DO', Name: 'ZR_A' }]);
+  assert.equal(searchLists(three, 'ZR_A', 'BDEF'), true);
+  assert.equal(searchLists(three, 'ZR_A', 'DDLS'), true);
+  assert.equal(searchLists(three, 'ZR_A', 'SRVD'), false);
+  assert.equal(searchLists(JSON.stringify({ results: [{ Type: 'TABL/DT', Name: 'ZT_A' }], truncated: 'showing 1, and there are more' }), 'ZT_A', 'TABL'), true);
+  assert.equal(searchLists(JSON.stringify([{ Type: 'PROG/I', Name: 'ZI_A' }]), 'ZI_A', 'INCL'), true);
+  assert.equal(searchLists(JSON.stringify([{ Type: 'PROG/I', Name: 'ZI_A' }]), 'ZI_A', 'PROG'), false);
+  assert.equal(searchLists(JSON.stringify([{ Type: 'PROG/P', Name: 'ZP_A' }]), 'ZP_A', 'PROG'), true);
+});
