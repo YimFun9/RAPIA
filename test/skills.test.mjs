@@ -241,3 +241,8 @@ test('change skill: new object names follow existing objects, are never invented
   has('change', '이름을 지어내지 않습니다', '`GetPackage`', '근거가 된 기존 오브젝트 이름', '네이밍 규칙 문서가 있으면 그 규칙이 기존 이름보다 먼저',
     '이름을 제안하지 않고 사용자에게 묻습니다', '사용자가 이름을 확인하기 전에는 그 오브젝트를 만들지 않습니다', '다른 이름으로 만들지 않고 멈추고 묻습니다');
 });
+
+test('workspace skill: verification data files are named [customer]-env-content-date and renamed only after the user confirms', () => {
+  has('workspace', '[고객사]-환경-내용-날짜.확장자', '`DEV`, `QA`, `PRD` 가운데 하나', '검증 데이터에만 적용합니다', '짐작하지 않습니다',
+    '`원래 이름 -> 새 이름`으로 보여주고 사용자가 확인한 뒤에만', '기존 파일을 덮어쓰지 않습니다', '` (2)`', '`rapia_status`가 보여주는 연결된 시스템의 값');
+});
