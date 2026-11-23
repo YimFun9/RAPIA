@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { USAGE } from '../src/cli.mjs';
 
-const names = ['connect', 'systems', 'doctor', 'cts', 'list', 'onboarding'];
+const names = ['connect', 'systems', 'doctor', 'cts', 'list', 'onboarding', 'workspace'];
 const read = (n) => fs.readFileSync(new URL(`../skills/${n}/SKILL.md`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 const has = (n, ...parts) => { for (const p of parts) assert.ok(read(n).includes(p), `${n}: ${p}`); };
 const desc = (n) => read(n).match(/\ndescription: (.+)/)[1];
@@ -37,7 +37,8 @@ test('cts skill asks the fixed question and leaves release to the user', () => {
 
 test('skills reference only tools the relay defines', () => {
   const defined = ['rapia_systems', 'rapia_connect', 'rapia_disconnect', 'rapia_status', 'rapia_system_save',
-    'rapia_log', 'rapia_cts_create', 'rapia_read_other', 'rapia_vsp', 'rapia_setup_status'];
+    'rapia_log', 'rapia_cts_create', 'rapia_read_other', 'rapia_vsp', 'rapia_setup_status', 'rapia_app_find', 'rapia_app_create',
+    'rapia_app_history'];
   for (const n of names) for (const u of read(n).match(/rapia_[a-z_]+/g) ?? []) assert.ok(defined.includes(u), `${n}: ${u}`);
 });
 
@@ -62,11 +63,11 @@ test('item 1: gitattributes forces LF for text', () => {
 });
 
 test('item 2: universal SAP tool is unusable', () => {
-  for (const n of ['connect', 'cts', 'onboarding']) assert.match(read(n), /범용 `SAP` 도구는 사용할 수 없/, n);
+  for (const n of ['connect', 'cts', 'onboarding', 'workspace']) assert.match(read(n), /범용 `SAP` 도구는 사용할 수 없/, n);
 });
 
 test('item 3: refusals are reported and never worked around', () => {
-  for (const n of ['connect', 'cts', 'onboarding']) assert.match(read(n), /RAPIA가 거절한 일은 .*우회하지 않/, n);
+  for (const n of ['connect', 'cts', 'onboarding', 'workspace']) assert.match(read(n), /RAPIA가 거절한 일은 .*우회하지 않/, n);
   has('connect', '주 연결을 그 시스템으로 바꾸지 않', '이번 세션', '`unblock`을 권하지 않');
 });
 
@@ -190,4 +191,27 @@ test('onboarding skill: the flow with its binding strings, one question at a tim
 
 test('onboarding: list and connect continue the flow and pass the first-time hint on', () => {
   for (const n of ['list', 'connect']) has(n, 'onboarding 스킬의 초기 설정이 진행 중이면', '/rapia:onboarding');
+});
+
+test('workspace skill: find first, ask before creating, file by-products, record at the end', () => {
+  const t = read('workspace');
+  const d = desc('workspace');
+  assert.ok(!d.includes(':'));
+  for (const w of ['프로그램', '앱 폴더', '질문', '분석', '수정', '신규 개발', '기록']) assert.ok(d.includes(w), w);
+  has('workspace', '`rapia_app_find`', '`rapia_app_create`', '`rapia_app_history`', '`root`', '절대 경로', '고객사', '묻습니다',
+    'README와 이력 파일', '한 줄로 말합니다', '어느 폴더인지 묻습니다', '사용자가 동의할 때만', '맨 위에',
+    '이 프로그램의 앱 폴더가 없습니다. 만들까요? 폴더 이름에 쓸 한글 이름을 알려 주세요.', '한글 이름을 알려준 뒤에만', '지어내지 않습니다',
+    '사용자가 폴더 없이 하자고 말한 경우', '`mail`', '`spec`', '`design`', '`source`', '`frontend`', '`data`', '`notes`',
+    '`Mail`', '`plan`', '`refactoring`', '`export-raw`', '`import-ready`', '`src`', '`QA 검증데이터`', '`troubleshooting`', '`guide`', '`reference`',
+    'README와 이력 파일 말고는 두지 않습니다', '빈 폴더를 만들지 않습니다', '비번, 쿠키, 세션 값은 어떤 파일에도 넣지 않습니다',
+    '묻지 않고 작업의 일부로', '사용자가 쓴 섹션은 지우지 않습니다', '무엇을 기록했는지 한 줄로', '읽기만 한 질문에는 이력을 남기지 않습니다',
+    '- 고객사: <고객사>', '- 프로그램 ID:', '- 패키지:', '- 이력 파일:', 'list, connect 스킬', 'systems, onboarding 스킬', 'doctor 스킬');
+  assert.ok(t.indexOf('`rapia_app_find`를') < t.indexOf('`rapia_app_create`를') && t.indexOf('`rapia_app_create`를') < t.indexOf('`rapia_app_history`를'));
+});
+
+test('workspace: the cts skill records finished writes and the onboarding final message names the app folder', () => {
+  has('cts', '쓰기 작업이 끝나면 workspace 스킬이 말하는 대로');
+  has('onboarding', '프로그램 작업은 작업 폴더의 Dev/고객사-앱 한글명 폴더에 정리되고, 작업이 끝나면 자동으로 기록됩니다.');
+  const t = read('onboarding');
+  assert.ok(t.indexOf('조회도 정상입니다') < t.indexOf('Dev/고객사-앱 한글명') && t.indexOf('Dev/고객사-앱 한글명') < t.indexOf('다른 시스템을 등록하려면'));
 });

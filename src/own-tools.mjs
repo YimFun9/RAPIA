@@ -108,6 +108,51 @@ export const OWN_TOOLS = [
     description: '처음 설정에 필요한 상태(vsp 설치, rapia 명령의 PATH 등록, 등록된 시스템과 각 시스템의 비밀번호나 쿠키 준비 여부, 현재 연결)를 읽기만 해서 보여줍니다. 비번, 쿠키 내용, 로그인 아이디는 보여주지 않습니다.',
     inputSchema: noInput,
   },
+  {
+    name: 'rapia_app_find',
+    description: '작업 폴더의 Dev 아래에서 앱 폴더를 찾습니다. 프로그램 ID, 폴더 이름의 일부로 찾고, query가 비어 있으면 전부 보여줍니다. 폴더마다 고객사, 프로그램 ID, 이력 파일, README 여부, 하위 폴더를 알려줍니다. SAP 연결 없이 동작하며 폴더 이름과 README 앞 40줄만 읽습니다.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        root: { type: 'string', description: '작업 폴더(Claude Code를 연 폴더)의 절대 경로' },
+        query: { type: 'string', description: '프로그램 ID(예: ZSD0100) 또는 폴더 이름의 일부. 비우면 전부' },
+      },
+      required: ['root'],
+    },
+  },
+  {
+    name: 'rapia_app_create',
+    description: '작업 폴더의 Dev 아래에 앱 폴더(Dev/<고객사>-<앱 한글명>)를 만들고 README.md와 HISTORY.md 뼈대만 넣습니다. 앱 한글명은 사용자에게 받은 것만 넣고 지어내지 마세요. 같은 이름의 폴더가 있거나 프로그램 ID가 이미 다른 폴더와 연결돼 있으면 거절합니다. SAP 연결 없이 동작합니다.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        root: { type: 'string', description: '작업 폴더(Claude Code를 연 폴더)의 절대 경로' },
+        customer: { type: 'string', description: '고객사 (연결된 시스템의 고객사, 비어 있으면 사용자에게 물은 값)' },
+        name: { type: 'string', description: '사용자가 알려준 앱 한글명' },
+        programIds: { type: 'array', items: { type: 'string' }, description: '프로그램 ID 목록 (예: ["ZSD0100"])' },
+        package: { type: 'string', description: '패키지 (모르면 넘기지 않음)' },
+      },
+      required: ['root', 'customer', 'name', 'programIds'],
+    },
+  },
+  {
+    name: 'rapia_app_history',
+    description: '앱 폴더의 이력 파일(HISTORY.md, 변경이력.md, CHANGELOG.md 가운데 있는 것)의 맨 아래에 기록 하나를 추가합니다. 이력 파일이 없을 때만 HISTORY.md를 만듭니다. 기존 줄은 바꾸지 않습니다. SAP 연결 없이 동작합니다.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        root: { type: 'string', description: '작업 폴더(Claude Code를 연 폴더)의 절대 경로' },
+        folder: { type: 'string', description: 'rapia_app_find나 rapia_app_create가 돌려준 앱 폴더 경로 (예: Dev/ACME-매출정산)' },
+        date: { type: 'string', description: '날짜 YYYY-MM-DD (기본 오늘)' },
+        title: { type: 'string', description: '한 줄 제목' },
+        what: { type: 'string', description: '무엇을 바꿨는지' },
+        why: { type: 'string', description: '왜 바꿨는지' },
+        transport: { type: 'string', description: 'CTS 번호 (없으면 넘기지 않음)' },
+        objects: { type: 'array', items: { type: 'string' }, description: '바꾼 오브젝트 이름들' },
+      },
+      required: ['root', 'folder', 'title', 'what', 'why'],
+    },
+  },
 ];
 export const OWN_NAMES = new Set(OWN_TOOLS.map((t) => t.name));
 

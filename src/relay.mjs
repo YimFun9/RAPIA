@@ -26,6 +26,7 @@ import {
   ensureShim, shimDir, terminalCommandPath, pathHasDir, pathValueOf, registryHasShimDir, pasteCommand, realPathSetup,
 } from './shim.mjs';
 import { vspFunctions, createVspTool, VSP_CHECK_MS } from './vsp-tool.mjs';
+import { findApps, createApp, appendHistory } from './workspace.mjs';
 import {
   MSG, refusalFor, applyTransportRule, validateCallParams, unblockedFrom, visibleChildTools,
   universalToolName, redactDeep, sidClient, isWriteTool, decorateResult, resultText, needsSoftwareComponent,
@@ -44,7 +45,8 @@ const AUTH_NOTE = '대화로는 새 시스템을 saml이나 cookie 방식으로�
 const NEW_SYSTEM_AUTHS = ['saml', 'cookie'];
 // The instructions of the initialize answer (the relay sent none before).
 const INSTRUCTIONS = 'RAPIA는 등록해 둔 SAP 시스템 가운데 하나에 연결해 vsp의 ABAP 도구를 중계하는 서버입니다. '
-  + '등록된 시스템이 없으면(rapia_systems가 그렇게 답하면) 사용자에게 /rapia:onboarding 실행을 권하세요.';
+  + '등록된 시스템이 없으면(rapia_systems가 그렇게 답하면) 사용자에게 /rapia:onboarding 실행을 권하세요. '
+  + '요청이 특정 SAP 프로그램이나 앱에 관한 것이면 먼저 workspace 스킬로 작업 폴더의 Dev/ 아래에 있는 그 앱 폴더를 읽으세요.';
 const LOG_LIMIT_DEFAULT = 50;
 const SWITCH_WAIT_MS = 10000;
 
@@ -502,6 +504,22 @@ export function createRelay(deps) {
     return onSeparateLines(decorateResult(result, { tool: CTS_TOOL, system: conn.system, write: true }));
   }
 
+  /**
+   * rapia_app_find, rapia_app_create, rapia_app_history: app folders under <root>/Dev (src/workspace.mjs). They never
+   * touch SAP. One app_folder event per call with the folder name, never a file's content.
+   */
+  function appFolderTool(name, args) {
+    let r;
+    if (name === 'rapia_app_find') r = findApps(args);
+    else if (name === 'rapia_app_create') r = createApp(args);
+    else r = appendHistory(args, { now: () => new Date(now()) });
+    const fields = { tool: name, ok: !r.isError };
+    if (r.folder) fields.folder = r.folder;
+    if (typeof r.found === 'number') fields.found = r.found;
+    log.event('app_folder', fields);
+    return toolResult(r.text, Boolean(r.isError));
+  }
+
   async function callOwnTool(name, args) {
     switch (name) {
       case 'rapia_systems': return systemsTool();
@@ -517,6 +535,9 @@ export function createRelay(deps) {
       case 'rapia_read_other': return sec.readOther(args);
       case 'rapia_vsp': return vspTool.call(args);
       case 'rapia_setup_status': return setupStatusTool();
+      case 'rapia_app_find':
+      case 'rapia_app_create':
+      case 'rapia_app_history': return appFolderTool(name, args);
       default: throw new Error(`unknown own tool ${name}`);
     }
   }

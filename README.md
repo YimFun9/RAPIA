@@ -34,7 +34,7 @@ rapia vsp install
 
 Claude Code에게 시킬 수도 있습니다. 이때 에이전트가 부르는 `rapia_vsp`의 `install`은 부르는 즉시 내려받습니다.
 
-터미널 명령 `rapia`와 스킬 여섯 개(onboarding, list, connect, systems, doctor, cts)가 함께 설치됩니다. `rapia`를 PATH에 등록하기 전에는 Claude Code에게 `rapia_status`를 부르게 해서 전체 경로를 알아내 실행합니다. 등록 방법(`rapia setup path`)과 개발자용 로컬 폴더 설치는 [docs/commands.md](docs/commands.md)에 있습니다.
+터미널 명령 `rapia`와 스킬 일곱 개(onboarding, list, connect, systems, doctor, cts, workspace)가 함께 설치됩니다. `rapia`를 PATH에 등록하기 전에는 Claude Code에게 `rapia_status`를 부르게 해서 전체 경로를 알아내 실행합니다. 등록 방법(`rapia setup path`)과 개발자용 로컬 폴더 설치는 [docs/commands.md](docs/commands.md)에 있습니다.
 
 ## 시스템 등록과 연결
 
@@ -71,6 +71,7 @@ vsp 설치부터 시스템 등록, 비밀번호나 쿠키 넣기, 첫 연결 확
 | `/rapia:onboarding` | Claude Code | 처음 설정(하나씩 물어 등록부터 첫 연결까지) |
 | `/rapia:list` | Claude Code | 등록된 시스템 목록과 번호(연결하지 않음) |
 | `/rapia:connect <번호\|이름>` | Claude Code | 연결 또는 다른 시스템으로 바꾸기 |
+| `/rapia:workspace` | Claude Code | 앱 폴더 찾기와 만들기, 작업 기록(보통은 묻지 않아도 자동) |
 | `rapia system list` | 터미널 | 등록된 시스템 표 |
 | `rapia system add` | 터미널 | 시스템 등록 또는 갱신(같은 이름이면 갱신) |
 | `rapia system edit [번호\|이름]` | 터미널 | 항목을 골라 하나씩 고치기 |
@@ -94,6 +95,19 @@ vsp 설치부터 시스템 등록, 비밀번호나 쿠키 넣기, 첫 연결 확
 - 패키지 생성은 막혀 있습니다. vsp가 패키지의 전송 계층을 항상 빈 값으로 보내 SAP가 거절하기 때문이며, 패키지는 ADT에서 직접 만듭니다.
 
 소유자(`sapUser`), 대상(`transportTarget`), `$TMP`는 [docs/cts.md](docs/cts.md)에 있습니다.
+
+## 작업 폴더
+
+프로그램 작업은 작업 폴더(Claude Code를 연 폴더)의 `Dev` 아래에 앱마다 폴더를 두고 정리합니다. 규칙은 네 가지입니다.
+
+1. 프로그램마다 `Dev/고객사-앱 한글명/` 폴더를 둔다.
+2. 새 요청이 오면 그 폴더부터 읽고 시작한다. 없으면 폴더와 README, HISTORY 뼈대를 만든다.
+3. 부산물은 정해진 하위 폴더로 분류한다 (`mail`, `spec`, `design`, `source`, `frontend`, `data`, `notes`).
+4. 작업이 끝나면 README를 현행화하고 HISTORY에 무엇을 왜 바꿨는지 기록한다.
+
+예: `Dev/ACME-매출정산/README.md`, `Dev/ACME-매출정산/HISTORY.md`, `Dev/ACME-매출정산/spec/`
+
+매번 시키지 않아도 에이전트가 workspace 스킬에 따라 이렇게 하며, 기존 폴더는 옮기거나 이름을 바꾸지 않고 기존 파일은 덮어쓰지 않습니다(덧붙이기만 합니다). 자세한 내용은 [docs/workspace.md](docs/workspace.md)에 있습니다.
 
 ## 안전 장치
 
@@ -141,6 +155,7 @@ vsp 설치부터 시스템 등록, 비밀번호나 쿠키 넣기, 첫 연결 확
 - [docs/cts.md](docs/cts.md): CTS 만들기, 소유자, 대상, `$TMP`, 패키지 생성
 - [docs/safety.md](docs/safety.md): 안전 장치 전체와 막지 못하는 것
 - [docs/limits.md](docs/limits.md): 알려진 한계 전체
+- [docs/workspace.md](docs/workspace.md): 앱 폴더의 위치, README 머리말, 이력 파일, 하위 폴더, 앱 폴더 도구
 
 ## 개발
 

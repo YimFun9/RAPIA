@@ -4,8 +4,8 @@ import fs from 'node:fs';
 import { USAGE } from '../src/cli.mjs';
 
 const read = (p) => fs.readFileSync(new URL(`../${p}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
-// The README is the short guide; the details live in four doc files under docs/.
-const DOC_FILES = ['docs/commands.md', 'docs/cts.md', 'docs/safety.md', 'docs/limits.md'];
+// The README is the short guide; the details live in five doc files under docs/.
+const DOC_FILES = ['docs/commands.md', 'docs/cts.md', 'docs/safety.md', 'docs/limits.md', 'docs/workspace.md'];
 const docs = Object.fromEntries(['README.md', ...DOC_FILES, 'docs/spikes/2026-11-vsp.md'].map((p) => [p, read(p)]));
 // "The documentation says X somewhere" (and negative checks): the README and the four doc files together.
 const guide = ['README.md', ...DOC_FILES].map((p) => docs[p]).join('\n');
@@ -27,7 +27,8 @@ test('every rapia command in the README and the doc files exists in the usage te
 
 test('the README and the doc files name only tools the relay defines', () => {
   const defined = ['rapia_systems', 'rapia_connect', 'rapia_disconnect', 'rapia_status', 'rapia_system_save',
-    'rapia_log', 'rapia_cts_create', 'rapia_read_other', 'rapia_vsp', 'rapia_setup_status'];
+    'rapia_log', 'rapia_cts_create', 'rapia_read_other', 'rapia_vsp', 'rapia_setup_status', 'rapia_app_find', 'rapia_app_create',
+    'rapia_app_history'];
   for (const u of guide.match(/(?<![a-z_])rapia_[a-z_]+/g) ?? []) assert.ok(defined.includes(u), u);
 });
 
@@ -35,7 +36,7 @@ test('the README and the doc files name only tools the relay defines', () => {
 const REAL_LOOKING = [/my\d{5,}\.s4hana/i, /\.cloud\.sap\b/i, /\b[A-Z]{3}K9\d{5}\b/];
 
 test('the documents contain no customer host, system id or transport number', () => {
-  const skills = Object.fromEntries(['connect', 'systems', 'doctor', 'cts', 'list', 'onboarding'].map((n) => [`skills/${n}`, read(`skills/${n}/SKILL.md`)]));
+  const skills = Object.fromEntries(['connect', 'systems', 'doctor', 'cts', 'list', 'onboarding', 'workspace'].map((n) => [`skills/${n}`, read(`skills/${n}/SKILL.md`)]));
   for (const [name, text] of Object.entries({ ...docs, ...skills })) {
     for (const re of REAL_LOOKING) assert.equal(re.test(text), false, `${name}: ${re}`);
   }
@@ -45,7 +46,7 @@ test('no Hanja and no emoji in the documents', () => {
   for (const [name, text] of Object.entries(docs)) assert.equal(/[一-鿿\u{1F300}-\u{1FAFF}]/u.test(text), false, name);
 });
 
-test('doc split: the README is short, links to the four doc files, and each exists and is non-empty', () => {
+test('doc split: the README is short, links to the five doc files, and each exists and is non-empty', () => {
   const t = docs['README.md'];
   assert.ok(t.length <= 14000, `README.md is ${t.length} characters`);
   for (const p of DOC_FILES) {
@@ -106,10 +107,10 @@ test('cts create: the cts doc and the cts skill describe the separate short logi
   assert.equal(guide.includes('`rapia_cts_create`로 CTS를 만드는 동작과'), false);
 });
 
-test('onboarding release: plugin.json and package.json carry the same version 0.5.0', () => {
+test('workspace release: plugin.json and package.json carry the same version 0.6.0', () => {
   const pkg = JSON.parse(read('package.json'));
   const plugin = JSON.parse(read('.claude-plugin/plugin.json'));
-  assert.equal(pkg.version, '0.5.0'); assert.equal(plugin.version, pkg.version);
+  assert.equal(pkg.version, '0.6.0'); assert.equal(plugin.version, pkg.version);
 });
 
 test('cts target: the cts doc and the skills say the target is found from existing requests, asked otherwise, local only on request', () => {
@@ -203,12 +204,12 @@ test('review 3: the docs name the remaining limits and the systems skill follows
   assert.ok(systems.includes('고객사, SAP 사용자 ID, CTS 대상은 질문에'));
 });
 
-test('onboarding: the README starts registration with /rapia:onboarding, lists it, counts six skills, and writes the number first', () => {
+test('onboarding: the README starts registration with /rapia:onboarding, lists it, counts seven skills, and writes the number first', () => {
   const t = docs['README.md'];
   const sec = t.slice(t.indexOf('## 시스템 등록과 연결'), t.indexOf('## 자주 쓰는 명령'));
   assert.ok(sec.indexOf('/rapia:onboarding') >= 0 && sec.indexOf('/rapia:onboarding') < sec.indexOf('### 직접 등록하기'));
   assert.ok(t.includes('| `/rapia:onboarding` | Claude Code |'));
-  assert.ok(t.includes('스킬 여섯 개'));
+  assert.ok(t.includes('스킬 일곱 개'));
   assert.ok(t.includes('rapia system cookie 3'));
   assert.equal(/이름\\?\|번호/.test(guide), false);
   expectIn({ 'docs/commands.md': ['rapia_setup_status', '/rapia:onboarding', '환경 (개발 DEV / 품질 QA / 운영 PRD)',
@@ -221,4 +222,23 @@ test('README planned updates: a section after the limits and before the docs, ma
   assert.ok(start > t.indexOf('## 꼭 알아야 할 한계') && start < t.indexOf('## 문서'));
   const sec = t.slice(start, t.indexOf('## 문서'));
   for (const s of ['아직 들어 있지 않습니다', 'openwiki', '네이밍 규칙', '템플릿']) assert.ok(sec.includes(s), s);
+  assert.equal(sec.includes('앱 폴더'), false);
+});
+
+test('workspace: the README section with the four rules, the example and the automatic note; the command row; the details doc', () => {
+  const t = docs['README.md'];
+  const sec = t.slice(t.indexOf('## 작업 폴더'), t.indexOf('\n## ', t.indexOf('## 작업 폴더') + 1));
+  for (const s of ['프로그램마다 `Dev/고객사-앱 한글명/` 폴더를 둔다.', '새 요청이 오면 그 폴더부터 읽고 시작한다. 없으면 폴더와 README, HISTORY 뼈대를 만든다.',
+    '부산물은 정해진 하위 폴더로 분류한다 (`mail`, `spec`, `design`, `source`, `frontend`, `data`, `notes`).',
+    '작업이 끝나면 README를 현행화하고 HISTORY에 무엇을 왜 바꿨는지 기록한다.', 'Dev/ACME-매출정산', '매번 시키지 않아도', '덮어쓰지 않습니다',
+    '](docs/workspace.md)']) assert.ok(sec.includes(s), s);
+  assert.ok(t.includes('| `/rapia:workspace` | Claude Code |'));
+  assert.ok(t.includes('스킬 일곱 개(onboarding, list, connect, systems, doctor, cts, workspace)'));
+  expectIn({
+    'docs/workspace.md': ['<root>/Dev', '- 고객사: <고객사>', '- 프로그램 ID: <ID들>', '- 패키지: <패키지>', '- 이력 파일: HISTORY.md', '## 목적', '## 오브젝트 구조',
+      '## 주요 필터와 필드', '## 사용 방법', '앞 40줄', '`HISTORY.md`, `변경이력.md`, `CHANGELOG.md`', '# 변경 이력', '- 무엇을: <바꾼 것>', '- 왜: <이유>',
+      '- CTS: <번호 또는 없음>', '- 오브젝트: <이름들>', '`QA 검증데이터`', '`refactoring`', '`import-ready`', '`troubleshooting`', '`rapia_app_find { root, query }`',
+      '`rapia_app_create { root, customer, name, programIds, package? }`', '`rapia_app_history { root, folder, date?, title, what, why, transport?, objects? }`',
+      '프로그램을 알 수 없는 폴더', '앱 폴더가 아직 없습니다.', '예약 이름', '드라이브 문자', '파일 내용과 기록 내용은 남기지 않습니다'],
+  });
 });
