@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { USAGE } from '../src/cli.mjs';
 
-const names = ['connect', 'systems', 'doctor', 'cts', 'list'];
+const names = ['connect', 'systems', 'doctor', 'cts', 'list', 'onboarding', 'workspace'];
 const read = (n) => fs.readFileSync(new URL(`../skills/${n}/SKILL.md`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 const has = (n, ...parts) => { for (const p of parts) assert.ok(read(n).includes(p), `${n}: ${p}`); };
 const desc = (n) => read(n).match(/\ndescription: (.+)/)[1];
@@ -37,7 +37,8 @@ test('cts skill asks the fixed question and leaves release to the user', () => {
 
 test('skills reference only tools the relay defines', () => {
   const defined = ['rapia_systems', 'rapia_connect', 'rapia_disconnect', 'rapia_status', 'rapia_system_save',
-    'rapia_log', 'rapia_cts_create', 'rapia_read_other', 'rapia_vsp'];
+    'rapia_log', 'rapia_cts_create', 'rapia_read_other', 'rapia_vsp', 'rapia_setup_status', 'rapia_app_find', 'rapia_app_create',
+    'rapia_app_history'];
   for (const n of names) for (const u of read(n).match(/rapia_[a-z_]+/g) ?? []) assert.ok(defined.includes(u), `${n}: ${u}`);
 });
 
@@ -62,11 +63,11 @@ test('item 1: gitattributes forces LF for text', () => {
 });
 
 test('item 2: universal SAP tool is unusable', () => {
-  for (const n of ['connect', 'cts']) assert.match(read(n), /범용 `SAP` 도구는 사용할 수 없/, n);
+  for (const n of ['connect', 'cts', 'onboarding', 'workspace']) assert.match(read(n), /범용 `SAP` 도구는 사용할 수 없/, n);
 });
 
 test('item 3: refusals are reported and never worked around', () => {
-  for (const n of ['connect', 'cts']) assert.match(read(n), /RAPIA가 거절한 일은 .*우회하지 않/, n);
+  for (const n of ['connect', 'cts', 'onboarding', 'workspace']) assert.match(read(n), /RAPIA가 거절한 일은 .*우회하지 않/, n);
   has('connect', '주 연결을 그 시스템으로 바꾸지 않', '이번 세션', '`unblock`을 권하지 않');
 });
 
@@ -99,7 +100,7 @@ test('item 9: passwords never repeated', () => {
 
 test('item 10: rapia_system_save described per schema', () => {
   has('systems', '대화로는 이름을 바꿀 수 없', '`customer`', '`env`', '`client`', '`sid`', '`language`', '`user`',
-    '`https://`', '3자리', 'dev, qa, prd', '기본 인증 방식으로 등록', 'basic이나 cookie');
+    '`https://`', '3자리', 'dev, qa, prd', '기본 인증 방식으로 등록', '`saml`이나 `cookie`', 'basic 시스템은');
   assert.ok(!/이름[^\n]*고칩니다/.test(read('systems')));
 });
 
@@ -133,7 +134,7 @@ test('item 14: descriptions carry trigger words', () => {
 
 test('final review: skills say terminal-only commands are refused outside a real terminal and show the new rules', () => {
   has('systems', '실제 터미널이 아니면', 'rapia system options "<이름>" -- <옵션>', '--allowed-packages <패키지>', '--block-free-sql', '--disallowed-ops <글자>',
-    'rapia system export <파일>', 'rapia system import <파일>', '`sid`, `client`는 대화로 바꿀 수 없습니다', '항상 saml');
+    'rapia system export <파일>', 'rapia system import <파일>', '`sid`, `client`는 대화로 바꿀 수 없습니다', '기존 시스템의 `auth`는 대화로 바꿀 수 없습니다');
   has('doctor', '실제 터미널이 아니면 거절');
   has('cts', '아직 확인하지 못했습니다', '[RAPIA 경고]', 'CallRFC', 'Release로 시작', 'Remove, Drop, Undeploy, Purge');
   has('connect', 'SAP가 로그인을 거부했습니다', '읽기 전용으로 등록돼 있습니다');
@@ -162,4 +163,70 @@ test('list skill only shows the list; connect takes a number or name written in 
   assert.ok(desc('list').includes('목록') && !desc('list').includes(': '));
   has('connect', '`/rapia:connect 2`', '`/rapia:list`', '목록을 보여주거나 묻지 않고 바로 3번으로', '사용자의 답을 기다립니다',
     '대상을 짐작하지 않습니다', '등록된 시스템이 하나뿐이어도 묻습니다', '사용자가 적은 그대로 넘깁니다');
+});
+
+test('onboarding skill: the flow with its binding strings, one question at a time', () => {
+  const t = read('onboarding');
+  assert.ok(!desc('onboarding').includes(':'));
+  for (const w of ['처음', '등록된 시스템이 없을 때', '시작']) assert.ok(desc('onboarding').includes(w), w);
+  has('onboarding', '질문은 하나만', '건너뜁니다', '`rapia_setup_status`', 'RAPIA 초기 설정을 시작합니다. 지금 상태를 확인했습니다.',
+    '1단계. vsp를 설치할까요? (SAP에 접속하는 프로그램이며 GitHub에서 내려받습니다)', "{ action: 'install' }",
+    '등록된 시스템이 있습니다. 하나 더 등록할까요?', '2단계. 연결할 SAP 시스템을 등록합니다. 몇 가지만 여쭙겠습니다.',
+    '시스템 이름을 정해 주세요. (예: ACME Dev)', '고객사 이름을 알려 주세요. (비워도 됩니다)',
+    '어느 환경입니까? 개발(DEV), 품질(QA), 운영(PRD) 중에서 골라 주세요.', '품질과 운영 환경은 읽기 전용으로 등록됩니다.',
+    '접속 주소를 알려 주세요. (브라우저 주소창의 https://로 시작하는 부분)',
+    '클라이언트 번호를 알려 주세요. (숫자 3자리, 모르면 SAP 화면 오른쪽 위 사용자 메뉴의 정보에서 볼 수 있습니다)',
+    '로그인할 때 휴대폰 패스코드 같은 2단계 인증을 넣습니까?', '로그인 아이디를 알려 주세요. (이메일 형식)', '이대로 등록할까요?',
+    '`rapia_system_save`', '등록했습니다. 이제 비밀번호만 남았습니다. 비밀번호는 대화에 적지 않습니다. 터미널(Cursor나 VS Code라면 아래쪽 터미널 패널)에서 이 명령을 실행하고 입력해 주세요.',
+    'rapia system set-password <번호>', '끝나면 "했어"라고 말씀해 주세요.', '등록했습니다. 이제 로그인 정보(쿠키)만 남았습니다. 방법은 둘 중 하나입니다.',
+    'rapia system cookie <번호>', 'rapia system login <번호>', 'rapia setup path', '연결을 시도하지 않습니다',
+    '3단계. 이제 직접 연결해 보겠습니다. 먼저 /rapia:list 를 실행해 보세요.', '목록에서 번호를 확인하셨으면 /rapia:connect <번호> 를 실행해 보세요.',
+    '`rapia_connect`를 부르지 않습니다', '연결을 확인해 보겠습니다.', "{ query: 'CL_ABAP_TYPEDESCR', exact: true }",
+    '조회도 정상입니다. 초기 설정이 끝났습니다.', '다른 시스템을 등록하려면 /rapia:onboarding 을 다시 실행하세요.',
+    '주소, 클라이언트, SID, 환경, 인증 방식, 읽기 전용 상태를 바꾸려 하지 않습니다');
+  assert.ok(t.indexOf('시스템 이름을 정해') < t.indexOf('고객사 이름을') && t.indexOf('고객사 이름을') < t.indexOf('어느 환경입니까')
+    && t.indexOf('어느 환경입니까') < t.indexOf('접속 주소를') && t.indexOf('접속 주소를') < t.indexOf('클라이언트 번호를')
+    && t.indexOf('클라이언트 번호를') < t.indexOf('2단계 인증을 넣습니까') && t.indexOf('2단계 인증을 넣습니까') < t.indexOf('로그인 아이디를'));
+});
+
+test('onboarding: list and connect continue the flow and pass the first-time hint on', () => {
+  for (const n of ['list', 'connect']) has(n, 'onboarding 스킬의 초기 설정이 진행 중이면', '/rapia:onboarding');
+});
+
+test('workspace skill: find first, ask before creating, file by-products, record at the end', () => {
+  const t = read('workspace');
+  const d = desc('workspace');
+  assert.ok(!d.includes(':'));
+  for (const w of ['프로그램', '앱 폴더', '질문', '분석', '수정', '신규 개발', '기록']) assert.ok(d.includes(w), w);
+  has('workspace', '`rapia_app_find`', '`rapia_app_create`', '`rapia_app_history`', '`root`', '절대 경로', '고객사', '묻습니다',
+    'README와 이력 파일', '한 줄로 말합니다', '어느 폴더인지 묻습니다', '사용자가 동의할 때만', '맨 위에',
+    '이 프로그램의 앱 폴더가 없습니다. 만들까요? 폴더 이름에 쓸 한글 이름을 알려 주세요.', '한글 이름을 알려준 뒤에만', '지어내지 않습니다',
+    '사용자가 폴더 없이 하자고 말한 경우', '`mail`', '`spec`', '`design`', '`source`', '`frontend`', '`data`', '`notes`',
+    '`Mail`', '`plan`', '`refactoring`', '`export-raw`', '`import-ready`', '`src`', '`QA 검증데이터`', '`troubleshooting`', '`guide`', '`reference`',
+    'README와 이력 파일 말고는 두지 않습니다', '빈 폴더를 만들지 않습니다', '비번, 쿠키, 세션 값은 어떤 파일에도 넣지 않습니다',
+    '묻지 않고 작업의 일부로', '사용자가 쓴 섹션은 지우지 않습니다', '무엇을 기록했는지 한 줄로', '읽기만 한 질문에는 이력을 남기지 않습니다',
+    '- 고객사: <고객사>', '- 프로그램 ID:', '- 패키지:', '- 이력 파일:', 'list, connect 스킬', 'systems, onboarding 스킬', 'doctor 스킬');
+  assert.ok(t.indexOf('`rapia_app_find`를') < t.indexOf('`rapia_app_create`를') && t.indexOf('`rapia_app_create`를') < t.indexOf('`rapia_app_history`를'));
+});
+
+test('review 5 W1, W2, W8: the workspace skill treats only the header as a link, lets the user choose, and handles a missing ID', () => {
+  const t = read('workspace');
+  has('workspace', '`- 프로그램 ID:` 줄뿐입니다', '`README에 이 ID가 나오는 폴더 (연결 미확인)`', '`프로그램을 알 수 없는 폴더`', '사용자에게 보여주고 고르게 합니다',
+    '짐작해서 폴더를 정하지 않습니다', '고객사가 작업하는 시스템의 고객사와 다른 폴더는 사용자가 그 폴더를 쓰라고 말하기 전에는 읽어 들이거나 기록하지 않습니다',
+    '`같은 고객사의 폴더가 이미 이 프로그램에 연결돼 있습니다`', '그 폴더를 쓸지 묻습니다', '`참고: 이 ID가 나오는 다른 폴더`', '빈 목록 `[]`', '그 한 줄만 파일 도구로 채웁니다');
+  assert.equal(t.includes('그 폴더를 씁니다'), false);
+  assert.equal(t.includes('기존 파일에는 덧붙이기만 합니다'), false);
+});
+
+test('workspace: the cts skill records finished writes and the onboarding final message names the app folder', () => {
+  has('cts', '쓰기 작업이 끝나면 workspace 스킬이 말하는 대로');
+  has('onboarding', '프로그램 작업은 작업 폴더의 Dev/고객사-앱 한글명 폴더에 정리되고, 작업이 끝나면 자동으로 기록됩니다.');
+  const t = read('onboarding');
+  assert.ok(t.indexOf('조회도 정상입니다') < t.indexOf('Dev/고객사-앱 한글명') && t.indexOf('Dev/고객사-앱 한글명') < t.indexOf('다른 시스템을 등록하려면'));
+});
+
+test('review 5 O4: onboarding refuses an existing name, keeps the port, announces the terminal yes and explains the read-only note', () => {
+  has('onboarding', '같은 이름', '다른 이름을 묻습니다', '이미 있는 시스템을 고치지 않습니다', '포트', 'https://acme.example.invalid:44300',
+    '`yes` 입력을 받는다고 미리 알려줍니다', '대화에서 등록했으니', '터미널에서 확인하기 전이라 읽기 전용');
+  has('systems', '확인 전', '확인 여부는 대화로 정하거나 바꿀 수 없습니다');
 });

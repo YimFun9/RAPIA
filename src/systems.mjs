@@ -5,9 +5,10 @@ import { readJson, writeJsonAtomic } from './store.mjs';
 /**
  * Fields of an existing system that can only be changed from the terminal (or by import). sid and client pin the
  * system's identity (--expect), so an agent must not be able to remove or change them. env is here because relabelling
- * a QA or PRD system as dev would drop the confirmation of rapia system readonly ... off.
+ * a QA or PRD system as dev would drop the confirmation of rapia system readonly ... off. confirmed is here because
+ * only the user, in a real terminal, may confirm a system registered from the conversation.
  */
-export const PROTECTED_FIELDS = ['url', 'readOnly', 'auth', 'cookieFile', 'extraArgs', 'sid', 'client', 'env'];
+export const PROTECTED_FIELDS = ['url', 'readOnly', 'auth', 'cookieFile', 'extraArgs', 'sid', 'client', 'env', 'confirmed'];
 
 /** Fields whose change by import is shown field by field and needs the user's yes. */
 export const IMPORT_CONFIRM_FIELDS = [...PROTECTED_FIELDS, 'user'];
@@ -15,8 +16,27 @@ export const IMPORT_CONFIRM_FIELDS = [...PROTECTED_FIELDS, 'user'];
 const STRING_FIELDS = ['customer', 'url', 'client', 'sid', 'language', 'user', 'cookieFile', 'sapUser', 'transportTarget', 'softwareComponent'];
 const SYSTEM_KEYS = [
   'id', 'name', 'customer', 'env', 'url', 'client', 'sid', 'language', 'auth', 'user', 'sapUser', 'transportTarget',
-  'softwareComponent', 'cookieFile', 'readOnly', 'extraArgs',
+  'softwareComponent', 'cookieFile', 'readOnly', 'extraArgs', 'confirmed',
 ];
+
+/**
+ * A system registered from the conversation (rapia_system_save) is unconfirmed (confirmed: false) until the user
+ * confirms its address and environment in a real terminal. A record without the field counts as confirmed (it was
+ * made before the field existed, or in the terminal).
+ */
+export function isConfirmed(s) {
+  return !s || s.confirmed !== false;
+}
+
+/** True when the record has a confirmed value that is not a boolean (hand-edited); rapia system edit repairs it. */
+export function confirmedInvalid(s) {
+  return Boolean(s) && s.confirmed !== undefined && typeof s.confirmed !== 'boolean';
+}
+
+/** Writable only when the record says exactly readOnly false and the system is confirmed. */
+export function isWritableRecord(s) {
+  return Boolean(s) && s.readOnly === false && isConfirmed(s);
+}
 
 /**
  * sapUser: the SAP user id that owns the tasks of transports RAPIA creates (vsp writes it as the task owner). It is
@@ -40,6 +60,25 @@ export const SOFTWARE_COMPONENT_RE = /^[A-Za-z0-9_/]{1,30}$/;
 export const SOFTWARE_COMPONENT_MESSAGE = '소프트웨어 컴포넌트는 비우거나 영문, 숫자, 밑줄, 슬래시로 된 30자 이내여야 합니다.';
 const ENVS = ['dev', 'qa', 'prd'];
 const AUTHS = ['saml', 'basic', 'cookie'];
+
+/** The Korean environment words a terminal answer may use for dev, qa and prd. */
+const ENV_WORDS = { '개발': 'dev', '품질': 'qa', '운영': 'prd' };
+
+/**
+ * A typed environment answer as it is stored: the Korean words for development, quality and production become dev,
+ * qa and prd; anything else is trimmed and lower-cased (DEV, QA, PRD in any case). Other values stay invalid.
+ */
+export function normalizeEnv(value) {
+  const text = String(value ?? '').trim();
+  return Object.hasOwn(ENV_WORDS, text) ? ENV_WORDS[text] : text.toLowerCase();
+}
+
+export const ENV_MESSAGE = '환경은 개발(DEV), 품질(QA), 운영(PRD) 중 하나여야 합니다.';
+
+/** The cookie file RAPIA chooses for a cookie system with this id (rapia system add with an empty answer). */
+export function defaultCookieFile(id) {
+  return dataPath('cookies', `${id}.txt`);
+}
 
 /**
  * The name of an option element: lower case, _ read as -, without an =value part. Shared by the extra-option
@@ -190,7 +229,7 @@ export function findSystem(ref) {
 function normalizeField(key, value) {
   if (key === 'name') return String(value ?? '').trim();
   // readOnly, env and auth are kept as given so validateSystem can reject bad values.
-  if (key === 'readOnly' || key === 'env' || key === 'auth') return value;
+  if (key === 'readOnly' || key === 'env' || key === 'auth' || key === 'confirmed') return value;
   if (key === 'extraArgs') return Array.isArray(value) ? canonicalExtraArgs(value) : value;
   let text = String(value ?? '').trim();
   if (key === 'url') text = text.replace(/\/+$/, '');
@@ -202,30 +241,40 @@ function sameValue(a, b) {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
-/** Apply one upsert to the in-memory list. Validates; does not save. */
+/**
+ * Apply one upsert to the in-memory list. Validates; does not save.
+ * opts.allowProtected: every field is taken (terminal and import). opts.allowNewCookie: a NEW system may be created
+ * with auth cookie; its cookie file is then always defaultCookieFile(id), never a given one. Nothing else changes:
+ * an existing system's auth stays protected.
+ */
 function applyUpsert(systems, input, opts) {
   const allowProtected = opts.allowProtected === true;
+  const allowNewCookie = opts.allowNewCookie === true;
   const key = nameKey(input.name);
   const index = systems.findIndex((s) => nameKey(s.name) === key);
   const created = index < 0;
 
   const given = {};
-  for (const k of ['env', 'name', 'auth', ...STRING_FIELDS, 'readOnly', 'extraArgs']) {
+  for (const k of ['env', 'name', 'auth', ...STRING_FIELDS, 'readOnly', 'extraArgs', 'confirmed']) {
     if (input[k] !== undefined) given[k] = normalizeField(k, input[k]);
   }
 
   let system;
   const changed = [];
   if (created) {
-    if (!allowProtected && given.auth === 'cookie') {
+    if (!allowProtected && !allowNewCookie && given.auth === 'cookie') {
       throw new Error('쿠키 방식 시스템은 터미널에서만 등록할 수 있습니다');
     }
     // Only new names: an existing name is left as it is.
     const chars = nameCharProblems(given.name);
     if (chars.length) throw new Error(chars[0]);
     const env = given.env ?? 'dev';
+    const id = crypto.randomBytes(4).toString('hex');
+    let cookieFile = '';
+    if (allowProtected) cookieFile = given.cookieFile ?? '';
+    else if (given.auth === 'cookie') cookieFile = defaultCookieFile(id);
     system = {
-      id: crypto.randomBytes(4).toString('hex'),
+      id,
       name: given.name ?? '',
       customer: given.customer ?? '',
       env,
@@ -235,9 +284,11 @@ function applyUpsert(systems, input, opts) {
       language: given.language ?? '',
       auth: given.auth ?? 'saml',
       user: given.user ?? '',
-      cookieFile: allowProtected ? given.cookieFile ?? '' : '',
+      cookieFile,
       readOnly: allowProtected && given.readOnly !== undefined ? given.readOnly : env !== 'dev',
       extraArgs: allowProtected && given.extraArgs !== undefined ? given.extraArgs : [],
+      // Made outside the terminal (rapia_system_save): unconfirmed. The terminal and import may say otherwise.
+      confirmed: allowProtected ? given.confirmed ?? true : false,
       ...(given.sapUser ? { sapUser: given.sapUser } : {}),
       ...(given.transportTarget ? { transportTarget: given.transportTarget } : {}),
       ...(given.softwareComponent ? { softwareComponent: given.softwareComponent } : {}),
@@ -269,14 +320,17 @@ export function upsertSystem(input, opts = {}) {
   return result;
 }
 
-/** The key two names are "similar" by: lower case without any whitespace. */
+/**
+ * The key two names are "similar" by: NFC normalised, lower case, every run of whitespace (any kind) one space,
+ * trimmed. rapia system add asks about such a name; rapia_system_save refuses to create one.
+ */
 function looseKey(name) {
-  return String(name ?? '').replace(/\s+/g, '').toLowerCase();
+  return String(name ?? '').normalize('NFC').replace(/\p{Cf}/gu, '').toLowerCase().replace(/\s+/g, ' ').trim();
 }
 
 /**
- * An existing system whose name differs from name only by letter case or whitespace (anywhere), but is not the same
- * trimmed name. Null when there is none.
+ * An existing system whose name differs from name only by Unicode normalisation, letter case or whitespace, but is
+ * not the same trimmed name. Null when there is none.
  */
 export function findSimilarSystem(name) {
   const exact = String(name ?? '').trim();
@@ -286,11 +340,12 @@ export function findSimilarSystem(name) {
 }
 
 // Characters a new name may not contain: they change the meaning of a command line the user is told to paste
-// (PowerShell and cmd), or cannot be typed at all.
-const NAME_BAD_CHAR_RE = /["`$%;|&<>\u0000-\u001f\u007f]/g;
+// (PowerShell and cmd), cannot be typed at all, or are invisible (control and format characters such as zero-width
+// spaces and bidi marks, which make two names look the same).
+const NAME_BAD_CHAR_RE = /["`$%;|&<>\p{Cc}\p{Cf}]/gu;
 
-/** A character as it is shown in a refusal: control characters as U+XXXX. */
-const charShown = (ch) => (/[\u0000-\u001f\u007f]/.test(ch) ? `U+${ch.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}` : ch);
+/** A character as it is shown in a refusal: control and format characters as U+XXXX. */
+const charShown = (ch) => (/[\p{Cc}\p{Cf}]/u.test(ch) ? `U+${ch.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}` : ch);
 
 /** The refusal for the characters of name a new name may not contain, or [] when there are none. */
 export function nameCharProblems(name) {
@@ -373,7 +428,7 @@ export function validateSystem(s) {
   if (!/^https:\/\/\S+$/.test(s.url ?? '')) problems.push('주소는 https:// 로 시작해야 합니다.');
   else if (/^https:\/\/[^/?#]*@/.test(s.url)) problems.push('주소에 계정 정보를 넣을 수 없습니다');
   if (!/^\d{3}$/.test(s.client ?? '')) problems.push('클라이언트는 숫자 3자리여야 합니다.');
-  if (!ENVS.includes(s.env)) problems.push('환경은 DEV, QA, PRD 중 하나여야 합니다.');
+  if (!ENVS.includes(s.env)) problems.push(ENV_MESSAGE);
   if (!AUTHS.includes(s.auth)) problems.push('인증 방식은 saml, basic, cookie 중 하나여야 합니다.');
   if ((s.auth === 'saml' || s.auth === 'basic') && !s.user) problems.push('이 인증 방식에는 사용자가 필요합니다.');
   if (s.auth === 'cookie' && !s.cookieFile) problems.push('쿠키 인증에는 쿠키 파일이 필요합니다.');
@@ -391,6 +446,7 @@ export function validateSystem(s) {
     problems.push(SOFTWARE_COMPONENT_MESSAGE);
   }
   if (typeof s.readOnly !== 'boolean') problems.push('읽기 전용은 true 또는 false여야 합니다');
+  if (s.confirmed !== undefined && typeof s.confirmed !== 'boolean') problems.push('확인 여부는 true 또는 false여야 합니다');
   const args = s.extraArgs === undefined ? [] : s.extraArgs;
   if (!Array.isArray(args) || args.some((a) => typeof a !== 'string')) {
     problems.push('추가 옵션은 문자열 목록이어야 합니다.');
@@ -451,9 +507,12 @@ function planImport(data, skip) {
         items.push({ name: label, created: false, skipped: true, badName: true, changes: [] });
         return;
       }
-      const r = applyUpsert(systems, rest, { allowProtected: true });
+      // A NEW system from a file is unconfirmed whatever the file says: the user confirms it when registering its
+      // password or cookies (an export file can be written by anyone). Existing systems keep their state unless the
+      // file changes it, which is shown for the per-system yes.
+      const r = applyUpsert(systems, before ? rest : { ...rest, confirmed: false }, { allowProtected: true });
       const changes = before
-        ? IMPORT_CONFIRM_FIELDS.filter((k) => !sameValue(before[k], r.system[k])).map((k) => ({ field: k, from: before[k], to: r.system[k] }))
+        ? IMPORT_CONFIRM_FIELDS.filter((k) => (k === 'confirmed' ? isConfirmed(before) !== isConfirmed(r.system) : !sameValue(before[k], r.system[k]))).map((k) => ({ field: k, from: before[k], to: r.system[k] }))
         : [];
       items.push({ name: r.system.name, created: r.created, skipped: false, changes });
     } catch (e) {

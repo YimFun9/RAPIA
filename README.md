@@ -34,25 +34,30 @@ rapia vsp install
 
 Claude Code에게 시킬 수도 있습니다. 이때 에이전트가 부르는 `rapia_vsp`의 `install`은 부르는 즉시 내려받습니다.
 
-터미널 명령 `rapia`와 스킬 다섯 개(list, connect, systems, doctor, cts)가 함께 설치됩니다. `rapia`를 PATH에 등록하기 전에는 Claude Code에게 `rapia_status`를 부르게 해서 전체 경로를 알아내 실행합니다. 등록 방법(`rapia setup path`)과 개발자용 로컬 폴더 설치는 [docs/commands.md](docs/commands.md)에 있습니다.
+터미널 명령 `rapia`와 스킬 일곱 개(onboarding, list, connect, systems, doctor, cts, workspace)가 함께 설치됩니다. `rapia`를 PATH에 등록하기 전에는 Claude Code에게 `rapia_status`를 부르게 해서 전체 경로를 알아내 실행합니다. 등록 방법(`rapia setup path`)과 개발자용 로컬 폴더 설치는 [docs/commands.md](docs/commands.md)에 있습니다.
 
 ## 시스템 등록과 연결
 
+처음이면 Claude Code에서 `/rapia:onboarding`을 실행합니다.
+vsp 설치부터 시스템 등록, 비밀번호나 쿠키 넣기, 첫 연결 확인까지 하나씩 물어 가며 함께 진행합니다.
+
+### 직접 등록하기
+
 등록 명령은 사용자가 PowerShell이나 Windows Terminal에서 직접 실행합니다. 비밀번호는 대화에 적지 않고 터미널에서만 입력합니다.
 
-### 비밀번호 방식 (saml, basic)
+#### 비밀번호 방식 (saml, basic)
 
 1. 터미널에서 `rapia system add`를 실행하고 이름, 환경, 주소, 클라이언트, 인증 방식, 아이디 같은 질문에 답합니다.
 2. 비밀번호는 가려진 입력으로 두 번 받습니다. 환경이 DEV가 아니면 읽기 전용으로 등록됩니다.
 3. Claude Code에서 `/rapia:list`를 실행해 시스템 번호를 확인합니다.
 4. `/rapia:connect <번호>`로 연결합니다. "이름 연결됨 · SID/클라이언트 · 읽기 전용 또는 쓰기 가능" 한 줄이 나오면 연결된 것입니다.
 
-### 쿠키 방식 (2단계 인증 시스템)
+#### 쿠키 방식 (2단계 인증 시스템)
 
 1. 터미널에서 `rapia system add`를 실행하고 인증 방식에 `cookie`를 넣습니다.
 2. 쿠키를 넣습니다. 방법은 둘 가운데 하나입니다.
-   - 브라우저에서 그 시스템에 로그인한 채로 쿠키 확장 프로그램의 Copy를 누른 뒤 `rapia system cookie <이름|번호>`를 실행합니다.
-   - 또는 `rapia system login <이름|번호>`를 실행하고, 열린 브라우저 창에서 로그인합니다(2단계 인증 포함, 최대 10분).
+   - 브라우저에서 그 시스템에 로그인한 채로 쿠키 확장 프로그램의 Copy를 누른 뒤 `rapia system cookie 3`처럼 목록 번호로 실행합니다.
+   - 또는 `rapia system login 3`을 실행하고, 열린 브라우저 창에서 로그인합니다(2단계 인증 포함, 최대 10분).
 3. Claude Code에서 `/rapia:list`로 번호를 확인하고 `/rapia:connect <번호>`로 연결합니다.
 
 쿠키가 만료되면 연결하거나 도구를 부를 때 알려줍니다. 그때 2번을 다시 합니다.
@@ -63,16 +68,18 @@ Claude Code에게 시킬 수도 있습니다. 이때 에이전트가 부르는 `
 
 | 명령 | 어디서 | 하는 일 |
 | --- | --- | --- |
+| `/rapia:onboarding` | Claude Code | 처음 설정(하나씩 물어 등록부터 첫 연결까지) |
 | `/rapia:list` | Claude Code | 등록된 시스템 목록과 번호(연결하지 않음) |
 | `/rapia:connect <번호\|이름>` | Claude Code | 연결 또는 다른 시스템으로 바꾸기 |
+| `/rapia:workspace` | Claude Code | 앱 폴더 찾기와 만들기, 작업 기록(보통은 묻지 않아도 자동) |
 | `rapia system list` | 터미널 | 등록된 시스템 표 |
 | `rapia system add` | 터미널 | 시스템 등록 또는 갱신(같은 이름이면 갱신) |
-| `rapia system edit [이름\|번호]` | 터미널 | 항목을 골라 하나씩 고치기 |
-| `rapia system set-password <이름\|번호>` | 터미널 | 비밀번호 다시 등록 |
-| `rapia system cookie <이름\|번호>` | 터미널 | 브라우저에서 Copy한 쿠키 저장 |
-| `rapia system login <이름\|번호>` | 터미널 | 브라우저 창으로 로그인해 쿠키 저장 |
-| `rapia system readonly <이름\|번호> on\|off` | 터미널 | 읽기 전용 켜기와 끄기 |
-| `rapia system unblock <이름\|번호>` | 터미널 | 로그인 막힘 해제 |
+| `rapia system edit [번호\|이름]` | 터미널 | 항목을 골라 하나씩 고치기 |
+| `rapia system set-password <번호\|이름>` | 터미널 | 비밀번호 다시 등록 |
+| `rapia system cookie <번호\|이름>` | 터미널 | 브라우저에서 Copy한 쿠키 저장 |
+| `rapia system login <번호\|이름>` | 터미널 | 브라우저 창으로 로그인해 쿠키 저장 |
+| `rapia system readonly <번호\|이름> on\|off` | 터미널 | 읽기 전용 켜기와 끄기 |
+| `rapia system unblock <번호\|이름>` | 터미널 | 로그인 막힘 해제 |
 | `rapia doctor` | 터미널 | 환경 점검 |
 | `rapia log` | 터미널 | 최근 로그 50줄 |
 
@@ -89,12 +96,26 @@ Claude Code에게 시킬 수도 있습니다. 이때 에이전트가 부르는 `
 
 소유자(`sapUser`), 대상(`transportTarget`), `$TMP`는 [docs/cts.md](docs/cts.md)에 있습니다.
 
+## 작업 폴더
+
+프로그램 작업은 작업 폴더(Claude Code를 연 폴더)의 `Dev` 아래에 앱마다 폴더를 두고 정리합니다. 규칙은 네 가지입니다.
+
+1. 프로그램마다 `Dev/고객사-앱 한글명/` 폴더를 둔다.
+2. 새 요청이 오면 그 폴더부터 읽고 시작한다. 없으면 폴더와 README, HISTORY 뼈대를 만든다.
+3. 부산물은 정해진 하위 폴더로 분류한다 (`mail`, `spec`, `design`, `source`, `frontend`, `data`, `notes`).
+4. 작업이 끝나면 README를 현행화하고 HISTORY에 무엇을 왜 바꿨는지 기록한다.
+
+예: `Dev/ACME-매출정산/README.md`, `Dev/ACME-매출정산/HISTORY.md`, `Dev/ACME-매출정산/spec/`
+
+매번 시키지 않아도 에이전트가 workspace 스킬에 따라 이렇게 하며, 기존 폴더는 옮기거나 이름을 바꾸지 않습니다. 앱 폴더 도구 세 개는 기존 내용을 바꾸거나 줄이지 않습니다(새 파일을 만들고 이력에 기록을 덧붙이기만 합니다). 앱 폴더의 README는 에이전트가 평소의 파일 도구로 현행화하며, 적힌 내용을 바로잡을 수는 있지만 사용자가 쓴 섹션은 지우지 않습니다. 자세한 내용은 [docs/workspace.md](docs/workspace.md)에 있습니다.
+
 ## 안전 장치
 
 | 장치 | 내용 |
 | --- | --- |
 | 읽기 전용 기본값 | QA와 PRD 시스템은 기본으로 읽기 전용입니다. |
 | 등록 정보 검증 | 등록 정보가 올바르지 않으면 연결하지 않습니다. |
+| 대화로 등록한 시스템 확인 | 대화로 등록한 시스템은 사용자가 터미널에서 주소와 환경을 확인(yes)하기 전까지 읽기 전용으로만 연결됩니다. |
 | 시스템 신원 고정 | 등록한 SID와 클라이언트가 아니면 거절합니다. |
 | 삭제 차단 | 삭제 도구는 숨기고 거절하며, 어떤 설정으로도 풀 수 없습니다. |
 | 실행 도구 차단 | `CallRFC`, `RunReport*`, `Execute*`는 거절합니다. 단위 테스트 실행은 열어 둡니다. |
@@ -118,8 +139,17 @@ Claude Code에게 시킬 수도 있습니다. 이때 에이전트가 부르는 `
 - 클립보드에서 쿠키를 읽는 것은 Windows에서만 됩니다. 다른 환경에서는 쿠키 파일을 인자로 줍니다.
 - Git Bash의 mintty처럼 표준 입력을 파이프로 주는 터미널에서는 터미널 전용 명령이 거절됩니다. PowerShell이나 Windows Terminal을 쓰세요.
 - 터미널에서 읽기 전용이나 추가 옵션을 바꾸면 다시 연결한 뒤에 적용됩니다.
+- 작업 폴더가 네트워크 공유 폴더(`\\서버\공유`처럼 시작하는 경로)이면 앱 폴더 도구가 거절합니다. 작업 폴더는 이 PC의 디스크에 둡니다.
 
 전체 목록은 [docs/limits.md](docs/limits.md)에 있습니다.
+
+## 앞으로 추가할 것
+
+아래는 계획이며 아직 들어 있지 않습니다.
+
+- openwiki 참조: 프로젝트에 openwiki로 만든 문서가 있으면, 에이전트가 SAP 오브젝트를 조회하거나 분석하거나 개발할 때 그 문서를 먼저 참조해 오브젝트 위치와 프로그램 관계를 파악하게 할 예정입니다.
+- 오브젝트 네이밍 규칙: 오브젝트 이름을 정하는 규칙을 제공해서, 에이전트가 새 오브젝트를 만들 때 그 규칙을 따르게 할 예정입니다.
+- 소스 개발 템플릿: 자주 만드는 개발 유형의 소스 템플릿을 제공할 예정입니다.
 
 ## 문서
 
@@ -127,6 +157,7 @@ Claude Code에게 시킬 수도 있습니다. 이때 에이전트가 부르는 `
 - [docs/cts.md](docs/cts.md): CTS 만들기, 소유자, 대상, `$TMP`, 패키지 생성
 - [docs/safety.md](docs/safety.md): 안전 장치 전체와 막지 못하는 것
 - [docs/limits.md](docs/limits.md): 알려진 한계 전체
+- [docs/workspace.md](docs/workspace.md): 앱 폴더의 위치, README 머리말, 이력 파일, 하위 폴더, 앱 폴더 도구
 
 ## 개발
 

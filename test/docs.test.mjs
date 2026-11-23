@@ -4,8 +4,8 @@ import fs from 'node:fs';
 import { USAGE } from '../src/cli.mjs';
 
 const read = (p) => fs.readFileSync(new URL(`../${p}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
-// The README is the short guide; the details live in four doc files under docs/.
-const DOC_FILES = ['docs/commands.md', 'docs/cts.md', 'docs/safety.md', 'docs/limits.md'];
+// The README is the short guide; the details live in five doc files under docs/.
+const DOC_FILES = ['docs/commands.md', 'docs/cts.md', 'docs/safety.md', 'docs/limits.md', 'docs/workspace.md'];
 const docs = Object.fromEntries(['README.md', ...DOC_FILES, 'docs/spikes/2026-11-vsp.md'].map((p) => [p, read(p)]));
 // "The documentation says X somewhere" (and negative checks): the README and the four doc files together.
 const guide = ['README.md', ...DOC_FILES].map((p) => docs[p]).join('\n');
@@ -27,7 +27,8 @@ test('every rapia command in the README and the doc files exists in the usage te
 
 test('the README and the doc files name only tools the relay defines', () => {
   const defined = ['rapia_systems', 'rapia_connect', 'rapia_disconnect', 'rapia_status', 'rapia_system_save',
-    'rapia_log', 'rapia_cts_create', 'rapia_read_other', 'rapia_vsp'];
+    'rapia_log', 'rapia_cts_create', 'rapia_read_other', 'rapia_vsp', 'rapia_setup_status', 'rapia_app_find', 'rapia_app_create',
+    'rapia_app_history'];
   for (const u of guide.match(/(?<![a-z_])rapia_[a-z_]+/g) ?? []) assert.ok(defined.includes(u), u);
 });
 
@@ -35,7 +36,7 @@ test('the README and the doc files name only tools the relay defines', () => {
 const REAL_LOOKING = [/my\d{5,}\.s4hana/i, /\.cloud\.sap\b/i, /\b[A-Z]{3}K9\d{5}\b/];
 
 test('the documents contain no customer host, system id or transport number', () => {
-  const skills = Object.fromEntries(['connect', 'systems', 'doctor', 'cts'].map((n) => [`skills/${n}`, read(`skills/${n}/SKILL.md`)]));
+  const skills = Object.fromEntries(['connect', 'systems', 'doctor', 'cts', 'list', 'onboarding', 'workspace'].map((n) => [`skills/${n}`, read(`skills/${n}/SKILL.md`)]));
   for (const [name, text] of Object.entries({ ...docs, ...skills })) {
     for (const re of REAL_LOOKING) assert.equal(re.test(text), false, `${name}: ${re}`);
   }
@@ -45,7 +46,7 @@ test('no Hanja and no emoji in the documents', () => {
   for (const [name, text] of Object.entries(docs)) assert.equal(/[一-鿿\u{1F300}-\u{1FAFF}]/u.test(text), false, name);
 });
 
-test('doc split: the README is short, links to the four doc files, and each exists and is non-empty', () => {
+test('doc split: the README is short, links to the five doc files, and each exists and is non-empty', () => {
   const t = docs['README.md'];
   assert.ok(t.length <= 14000, `README.md is ${t.length} characters`);
   for (const p of DOC_FILES) {
@@ -106,10 +107,10 @@ test('cts create: the cts doc and the cts skill describe the separate short logi
   assert.equal(guide.includes('`rapia_cts_create`로 CTS를 만드는 동작과'), false);
 });
 
-test('doc split release: plugin.json and package.json carry the same version 0.4.2', () => {
+test('review 5 final round: plugin.json and package.json carry the same version 0.6.2', () => {
   const pkg = JSON.parse(read('package.json'));
   const plugin = JSON.parse(read('.claude-plugin/plugin.json'));
-  assert.equal(pkg.version, '0.4.2'); assert.equal(plugin.version, pkg.version);
+  assert.equal(pkg.version, '0.6.2'); assert.equal(plugin.version, pkg.version);
 });
 
 test('cts target: the cts doc and the skills say the target is found from existing requests, asked otherwise, local only on request', () => {
@@ -201,4 +202,88 @@ test('review 3: the docs name the remaining limits and the systems skill follows
   const systems = read('skills/systems/SKILL.md');
   assert.equal(systems.includes('환경을 dev에서 다른 값으로 바꾸면'), false);
   assert.ok(systems.includes('고객사, SAP 사용자 ID, CTS 대상은 질문에'));
+});
+
+test('onboarding: the README starts registration with /rapia:onboarding, lists it, counts seven skills, and writes the number first', () => {
+  const t = docs['README.md'];
+  const sec = t.slice(t.indexOf('## 시스템 등록과 연결'), t.indexOf('## 자주 쓰는 명령'));
+  assert.ok(sec.indexOf('/rapia:onboarding') >= 0 && sec.indexOf('/rapia:onboarding') < sec.indexOf('### 직접 등록하기'));
+  assert.ok(t.includes('| `/rapia:onboarding` | Claude Code |'));
+  assert.ok(t.includes('스킬 일곱 개'));
+  assert.ok(t.includes('rapia system cookie 3'));
+  assert.equal(/이름\\?\|번호/.test(guide), false);
+  expectIn({ 'docs/commands.md': ['rapia_setup_status', '/rapia:onboarding', '환경 (개발 DEV / 품질 QA / 운영 PRD)',
+    '환경은 개발(DEV), 품질(QA), 운영(PRD) 중 하나여야 합니다.', '등록된 시스템이 없습니다. 처음이면 /rapia:onboarding 을 실행하세요.'] });
+});
+
+test('README planned updates: a section after the limits and before the docs, marked as not available yet', () => {
+  const t = docs['README.md'];
+  const start = t.indexOf('## 앞으로 추가할 것');
+  assert.ok(start > t.indexOf('## 꼭 알아야 할 한계') && start < t.indexOf('## 문서'));
+  const sec = t.slice(start, t.indexOf('## 문서'));
+  for (const s of ['아직 들어 있지 않습니다', 'openwiki', '네이밍 규칙', '템플릿']) assert.ok(sec.includes(s), s);
+  assert.equal(sec.includes('앱 폴더'), false);
+});
+
+test('workspace: the README section with the four rules, the example and the automatic note; the command row; the details doc', () => {
+  const t = docs['README.md'];
+  const sec = t.slice(t.indexOf('## 작업 폴더'), t.indexOf('\n## ', t.indexOf('## 작업 폴더') + 1));
+  for (const s of ['프로그램마다 `Dev/고객사-앱 한글명/` 폴더를 둔다.', '새 요청이 오면 그 폴더부터 읽고 시작한다. 없으면 폴더와 README, HISTORY 뼈대를 만든다.',
+    '부산물은 정해진 하위 폴더로 분류한다 (`mail`, `spec`, `design`, `source`, `frontend`, `data`, `notes`).',
+    '작업이 끝나면 README를 현행화하고 HISTORY에 무엇을 왜 바꿨는지 기록한다.', 'Dev/ACME-매출정산', '매번 시키지 않아도', '](docs/workspace.md)']) {
+    assert.ok(sec.includes(s), s);
+  }
+  assert.ok(t.includes('| `/rapia:workspace` | Claude Code |'));
+  assert.ok(t.includes('스킬 일곱 개(onboarding, list, connect, systems, doctor, cts, workspace)'));
+  expectIn({
+    'docs/workspace.md': ['<root>/Dev', '- 고객사: <고객사>', '- 프로그램 ID: <ID들>', '- 패키지: <패키지>', '- 이력 파일: HISTORY.md', '## 목적', '## 오브젝트 구조',
+      '## 주요 필터와 필드', '## 사용 방법', '앞 40줄', '`HISTORY.md`, `변경이력.md`, `CHANGELOG.md`', '# 변경 이력', '- 무엇을: <바꾼 것>', '- 왜: <이유>',
+      '- CTS: <번호 또는 없음>', '- 오브젝트: <이름들>', '`QA 검증데이터`', '`refactoring`', '`import-ready`', '`troubleshooting`', '`rapia_app_find { root, query }`',
+      '`rapia_app_create { root, customer, name, programIds, package? }`', '`rapia_app_history { root, folder, date?, title, what, why, transport?, objects? }`',
+      '프로그램을 알 수 없는 폴더', '앱 폴더가 아직 없습니다.', '예약 이름', '드라이브 문자', '파일 내용과 기록 내용은 남기지 않습니다'],
+  });
+});
+
+test('review 5 W9: README and the workspace doc say what the tools and the agent may change; no append-only claim about the README', () => {
+  const t = docs['README.md'];
+  const sec = t.slice(t.indexOf('## 작업 폴더'), t.indexOf('\n## ', t.indexOf('## 작업 폴더') + 1));
+  const ws = docs['docs/workspace.md'];
+  for (const [name, text] of [['README', sec], ['docs/workspace.md', ws]]) {
+    for (const s of ['앱 폴더 도구 세 개는 기존 내용을 바꾸거나 줄이지 않습니다(새 파일을 만들고 이력에 기록을 덧붙이기만 합니다).',
+      '앱 폴더의 README는 에이전트가 평소의 파일 도구로 현행화하며, 적힌 내용을 바로잡을 수는 있지만 사용자가 쓴 섹션은 지우지 않습니다.']) {
+      assert.ok(text.includes(s), `${name}: ${s}`);
+    }
+    assert.equal(text.includes('덮어쓰지 않습니다(덧붙이기만 합니다)'), false, name);
+    assert.equal(text.includes('기존 파일은 덮어쓰지 않고 덧붙이기만 합니다'), false, name);
+  }
+});
+
+test('review 5 W1, W3, W4, W7, W8: the workspace doc and the README limits state the new rules', () => {
+  expectIn({
+    'docs/workspace.md': ['네트워크 공유 폴더는 작업 폴더로 쓸 수 없습니다.', '`- 프로그램 ID:` 줄뿐입니다', '연결 미확인', 'README에 이 ID가 나오는 폴더 (연결 미확인)',
+      '`외 <n>개`', '같은 고객사의 폴더가 이미 이 프로그램에 연결돼 있습니다: <폴더>', '참고: 이 ID가 나오는 다른 폴더', '빈 목록',
+      '이력 파일이 UTF-8이 아니어서 추가하지 않았습니다: <파일>. UTF-8로 저장한 뒤 다시 시도하세요.',
+      '이력 파일이 다른 위치와 하드 링크로 이어져 있어 쓰지 않았습니다: <파일>', '서식 문자', '배타적 생성'],
+  });
+  const limits = docs['README.md'].slice(docs['README.md'].indexOf('## 꼭 알아야 할 한계'), docs['README.md'].indexOf('## 앞으로 추가할 것'));
+  assert.ok(limits.includes('네트워크 공유 폴더'));
+  assert.equal(docs['docs/workspace.md'].includes('임시 파일에 쓴 뒤'), false);
+});
+
+test('review 5 O6: the docs describe the unconfirmed state, name the cookie files, and the README has the row', () => {
+  expectIn({
+    'docs/safety.md': ['대화로 등록한 시스템 확인', '항상 읽기 전용으로 연결됩니다', '`cookies/<id>.txt`', '같은 사용자의 어느 프로그램이나 쓸 수 있습니다',
+      '터미널에서 확인하기 전인 시스템은 읽기 전용으로만 연결됩니다', '시스템 ID를 쿠키에서 확인해 저장했습니다'],
+    'docs/commands.md': ['이 시스템은 대화에서 등록됐습니다. 주소와 환경이 맞습니까? (yes 입력)', '터미널에서 확인하기 전이라 읽기 전용',
+      '비슷한 이름의 시스템이 이미 있습니다'],
+    'README.md': ['| 대화로 등록한 시스템 확인 |'],
+  });
+});
+
+test('review 5 final round N9: the docs say where rapia_status, setup status and the list show an unconfirmed system', () => {
+  for (const p of ['docs/commands.md', 'docs/safety.md']) {
+    for (const s of ['`터미널 확인: 확인 전 (대화에서 등록한 시스템이라 읽기 전용)`', '` · 확인 전`', '상태 열에 `확인 전`']) assert.ok(docs[p].includes(s), `${p}: ${s}`);
+    assert.equal(docs[p].includes('`rapia_status`와 `rapia_setup_status`와 `rapia system list`의 상태 열'), false, p);
+  }
+  expectIn({ 'docs/commands.md': ['`시스템 ID: <SID> (쿠키에서 확인)`', '가져온 새 시스템은', '이 시스템은 아직 확인 전입니다'] });
 });

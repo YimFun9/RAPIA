@@ -80,7 +80,7 @@ function answered(io) {
 function readLine(input) {
   const r = readerFor(input);
   if (input.readableEnded || input.destroyed) r.ended = true;
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     const finish = () => {
       const m = /\r?\n/.exec(r.buf);
       if (m) {
@@ -103,7 +103,16 @@ function readLine(input) {
       if (typeof input.pause === 'function') input.pause();
     };
     const onData = (chunk) => {
-      r.buf += String(chunk);
+      const text = String(chunk);
+      // Ctrl+C arriving as a character (a terminal left in raw mode) aborts the question instead of waiting for a
+      // line break that never comes.
+      if (text.includes('\u0003')) {
+        cleanup();
+        r.buf = '';
+        reject(abortError());
+        return;
+      }
+      r.buf += text;
       if (finish() !== false) cleanup();
     };
     const onEnd = () => {

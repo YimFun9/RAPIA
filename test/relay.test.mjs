@@ -9,7 +9,7 @@ let logFile;
 beforeEach(() => { logFile = path.join(tempDir('rapia-fakelog-'), 'vsp.log'); });
 afterEach(cleanupHarnesses);
 
-const OWN = ['rapia_systems', 'rapia_connect', 'rapia_disconnect', 'rapia_status', 'rapia_system_save', 'rapia_log', 'rapia_cts_create', 'rapia_read_other', 'rapia_vsp'];
+const OWN = ['rapia_systems', 'rapia_connect', 'rapia_disconnect', 'rapia_status', 'rapia_system_save', 'rapia_log', 'rapia_cts_create', 'rapia_read_other', 'rapia_vsp', 'rapia_setup_status', 'rapia_app_find', 'rapia_app_create', 'rapia_app_history'];
 const SAP_REFUSAL = '범용 SAP 도구는 RAPIA에서 사용할 수 없습니다. 개별 도구를 사용하세요.';
 const PROTECTED_NOTE = '주소, SID, 클라이언트, 환경, 인증 방식, 쿠키 파일, 읽기 전용, 추가 옵션은 기존 시스템에서는 터미널에서만 바꿀 수 있습니다.'; // M10: SID and client added; review 2: env added
 
@@ -114,9 +114,9 @@ test('rapia_system_save creates a system, reports validation errors, and logs on
   // M10: client is protected on an existing system, so the validation error is shown with another field.
   const bad = await h.call('tools/call', { name: 'rapia_system_save', arguments: { name: 'n', language: 'KOR' } });
   assert.equal(bad.result.isError, true); assert.match(text(bad), /언어는 비우거나 영문 2자/);
-  const cookie = await h.call('tools/call', { name: 'rapia_system_save', arguments: { name: 'c', url: 'https://c.example.invalid', client: '100', auth: 'cookie' } });
-  // M10: auth is not taken at all; without a user the saml system it would become is invalid, and the note says why.
-  assert.equal(cookie.result.isError, true); assert.match(text(cookie), /이 인증 방식에는 사용자가 필요합니다/); assert.match(text(cookie), /인증 방식은 대화로 정할 수 없습니다/);
+  // Onboarding: basic is not taken; without a user the saml system it would become is invalid, and the note says why.
+  const basic = await h.call('tools/call', { name: 'rapia_system_save', arguments: { name: 'b', url: 'https://b.example.invalid', client: '100', auth: 'basic' } });
+  assert.equal(basic.result.isError, true); assert.match(text(basic), /이 인증 방식에는 사용자가 필요합니다/); assert.match(text(basic), /saml이나 cookie 방식으로만/);
 });
 
 test('events are logged with object and write flag, and without argument content', async () => {
@@ -177,7 +177,7 @@ test('rapia_log returns this session by default and filters writes', async () =>
 
 test('rapia_systems lists numbered systems or explains how to register', async () => {
   const h = await harness(); await h.init();
-  assert.match(text(await h.call('tools/call', { name: 'rapia_systems', arguments: {} })), /rapia system add/);
+  assert.match(text(await h.call('tools/call', { name: 'rapia_systems', arguments: {} })), /\/rapia:onboarding/);
   h.addSystem({ name: 'a' }, 'pa');
   await h.call('tools/call', { name: 'rapia_connect', arguments: { system: 'a' } });
   const t = text(await h.call('tools/call', { name: 'rapia_systems', arguments: {} }));
@@ -251,9 +251,9 @@ test('I1: a password stored without a binding (or in the old format) is refused 
 });
 
 const PROTECTED_NOTE_2 = '주소, SID, 클라이언트, 환경, 인증 방식, 쿠키 파일, 읽기 전용, 추가 옵션은 기존 시스템에서는 터미널에서만 바꿀 수 있습니다.';
-const AUTH_NOTE = '인증 방식은 대화로 정할 수 없습니다. 대화로 만든 시스템은 saml 방식으로 등록됩니다. basic이나 cookie 시스템은 터미널에서 rapia system add로 등록하세요.';
+const AUTH_NOTE = '대화로는 새 시스템을 saml이나 cookie 방식으로만 등록할 수 있습니다. 그 밖의 인증 방식은 받지 않아 saml로 처리했습니다. basic 시스템은 터미널에서 rapia system add로 등록하세요.';
 
-test('M10: rapia_system_save never takes auth, and cannot change sid or client of an existing system', async () => {
+test('M10: rapia_system_save never takes basic, and cannot change sid or client of an existing system', async () => {
   const h = await harness(); await h.init(); h.addSystem({ name: 'p', env: 'prd', sid: 'ABC' }, 'pw');
   const created = await h.call('tools/call', { name: 'rapia_system_save', arguments: { name: 'x', env: 'dev', url: 'https://other.example.invalid', client: '100', sid: 'XYZ', user: 'u@example.invalid', auth: 'basic' } });
   assert.equal(created.result.isError, undefined); assert.equal(h.system('x').auth, 'saml'); assert.equal(h.system('x').sid, 'XYZ');
@@ -262,7 +262,8 @@ test('M10: rapia_system_save never takes auth, and cannot change sid or client o
   assert.equal(h.system('p').sid, 'ABC'); assert.equal(h.system('p').client, '100'); assert.ok(text(r).includes(PROTECTED_NOTE_2));
   assert.match(text(r), /rapia system set-password "p"/);
   const desc = (await h.call('tools/list', {})).result.tools.find((t) => t.name === 'rapia_system_save');
-  assert.equal('auth' in desc.inputSchema.properties, false); assert.match(desc.description, /saml/);
+  // Onboarding: auth is offered for new systems, saml or cookie only (never basic).
+  assert.deepEqual(desc.inputSchema.properties.auth.enum, ['saml', 'cookie']); assert.match(desc.description, /saml/);
 });
 
 test('review 2 (P-1): rapia_system_save cannot change env of an existing system, may set it on a new one; names are checked', async () => {
@@ -326,7 +327,7 @@ test('M1: an unreadable or malformed systems.json is a readable refusal from eve
     fs.writeFileSync(path.join(h.home, 'systems.json'), content);
     const calls = [
       ['rapia_systems', {}], ['rapia_connect', { system: 's' }], ['rapia_read_other', { system: 's', tool: 'GetSource' }],
-      ['rapia_system_save', { name: 's', user: 'x@example.invalid' }],
+      ['rapia_system_save', { name: 's', user: 'x@example.invalid' }], ['rapia_setup_status', {}],
     ];
     for (const [name, args] of calls) {
       const r = await h.call('tools/call', { name, arguments: args });

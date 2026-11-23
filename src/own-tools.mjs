@@ -31,7 +31,7 @@ export const OWN_TOOLS = [
   },
   {
     name: 'rapia_system_save',
-    description: 'SAP 시스템을 등록하거나 정보를 고칩니다. 비번은 받지 않으며 터미널에서 등록해야 합니다. 이 도구로 만든 시스템의 인증 방식은 항상 saml입니다. 주소, SID, 클라이언트, 환경, 인증 방식 등 보호 항목은 기존 시스템에서 바꿀 수 없습니다. 환경은 새 시스템을 만들 때만 정합니다.',
+    description: 'SAP 시스템을 등록하거나 정보를 고칩니다. 비번과 쿠키는 받지 않으며 터미널에서 넣어야 합니다. 새 시스템의 인증 방식은 saml(기본) 또는 cookie만 정할 수 있고, cookie 시스템의 쿠키 파일은 RAPIA가 정한 기본 위치에 만들어집니다. basic 시스템은 터미널에서 등록합니다. 주소, SID, 클라이언트, 환경, 인증 방식 등 보호 항목은 기존 시스템에서 바꿀 수 없습니다. 환경과 인증 방식은 새 시스템을 만들 때만 정합니다.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -42,7 +42,8 @@ export const OWN_TOOLS = [
         client: { type: 'string', description: '클라이언트 (숫자 3자리, 새 시스템에만 적용)' },
         sid: { type: 'string', description: 'SID (영숫자 3자, 새 시스템에만 적용)' },
         language: { type: 'string', description: '로그인 언어 (영문 2자)' },
-        user: { type: 'string', description: '로그인 아이디 (SAML이면 보통 이메일 주소)' },
+        auth: { type: 'string', enum: ['saml', 'cookie'], description: '인증 방식 (새 시스템에만 적용). 로그인에 휴대폰 패스코드 같은 2단계 인증이 있으면 cookie, 없으면 saml(기본)' },
+        user: { type: 'string', description: '로그인 아이디 (SAML이면 보통 이메일 주소, cookie 시스템에는 필요 없음)' },
         sapUser: { type: 'string', description: 'SAP 사용자 ID (CTS 작업 소유자, 영문/숫자/밑줄 12자 이내). 로그인 아이디와 다를 수 있으며 로그인에는 쓰지 않습니다' },
         transportTarget: { type: 'string', description: 'CTS 대상 (새 CTS가 놓이는 이관 대상, 예: /XXX_ATO/, 30자 이내). 빈 값이면 지웁니다' },
         softwareComponent: { type: 'string', description: '소프트웨어 컴포넌트 (새 이관용 패키지에 넣는 값, 예: ZCUSTOM_DEVELOPMENT, 영문/숫자/밑줄/슬래시 30자 이내). 사용자에게 받은 값만 넣고 지어내지 마세요. 빈 값이면 지웁니다' },
@@ -100,6 +101,56 @@ export const OWN_TOOLS = [
         action: { type: 'string', enum: ['status', 'install', 'update', 'rollback'], description: 'status(확인), install(설치), update(업데이트), rollback(이전 버전으로 되돌리기)' },
       },
       required: ['action'],
+    },
+  },
+  {
+    name: 'rapia_setup_status',
+    description: '처음 설정에 필요한 상태(vsp 설치, rapia 명령의 PATH 등록, 등록된 시스템과 각 시스템의 비밀번호나 쿠키 준비 여부, 현재 연결)를 읽기만 해서 보여줍니다. 비번, 쿠키 내용, 로그인 아이디는 보여주지 않습니다.',
+    inputSchema: noInput,
+  },
+  {
+    name: 'rapia_app_find',
+    description: '작업 폴더의 Dev 아래에서 앱 폴더를 찾습니다. 프로그램 ID, 폴더 이름의 일부로 찾고, query가 비어 있으면 전부 보여줍니다. 폴더마다 고객사, 프로그램 ID, 이력 파일, README 여부, 하위 폴더를 알려줍니다. README 머리말의 프로그램 ID로 연결된 폴더, README에 그 ID가 나오기만 하는 폴더(연결 미확인), 프로그램을 알 수 없는 폴더를 나눠 보여줍니다. SAP 연결 없이 동작하며 폴더 이름과 README 앞 40줄만 읽습니다.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        root: { type: 'string', description: '작업 폴더(Claude Code를 연 폴더)의 절대 경로' },
+        query: { type: 'string', description: '프로그램 ID(예: ZSD0100) 또는 폴더 이름의 일부. 비우면 전부' },
+      },
+      required: ['root'],
+    },
+  },
+  {
+    name: 'rapia_app_create',
+    description: '작업 폴더의 Dev 아래에 앱 폴더(Dev/<고객사>-<앱 한글명>)를 만들고 README.md와 HISTORY.md 뼈대만 넣습니다. 앱 한글명은 사용자에게 받은 것만 넣고 지어내지 마세요. 같은 이름의 폴더가 있거나 같은 고객사의 폴더가 README 머리말로 이미 그 프로그램 ID에 연결돼 있으면 거절합니다. 다른 고객사의 폴더나 README에 그 ID가 나오는 폴더는 결과에 참고로 보여줍니다. SAP 연결 없이 동작합니다.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        root: { type: 'string', description: '작업 폴더(Claude Code를 연 폴더)의 절대 경로' },
+        customer: { type: 'string', description: '고객사 (연결된 시스템의 고객사, 비어 있으면 사용자에게 물은 값)' },
+        name: { type: 'string', description: '사용자가 알려준 앱 한글명' },
+        programIds: { type: 'array', items: { type: 'string' }, description: '프로그램 ID 목록 (예: ["ZSD0100"]). 신규 개발이라 아직 ID가 없으면 빈 목록 []' },
+        package: { type: 'string', description: '패키지 (모르면 넘기지 않음)' },
+      },
+      required: ['root', 'customer', 'name', 'programIds'],
+    },
+  },
+  {
+    name: 'rapia_app_history',
+    description: '앱 폴더의 이력 파일(HISTORY.md, 변경이력.md, CHANGELOG.md 가운데 있는 것)의 맨 아래에 기록 하나를 추가합니다. 이력 파일이 없을 때만 HISTORY.md를 만듭니다. 기존 줄은 바꾸지 않습니다. SAP 연결 없이 동작합니다.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        root: { type: 'string', description: '작업 폴더(Claude Code를 연 폴더)의 절대 경로' },
+        folder: { type: 'string', description: 'rapia_app_find나 rapia_app_create가 돌려준 앱 폴더 경로 (예: Dev/ACME-매출정산)' },
+        date: { type: 'string', description: '날짜 YYYY-MM-DD (기본 오늘)' },
+        title: { type: 'string', description: '한 줄 제목' },
+        what: { type: 'string', description: '무엇을 바꿨는지' },
+        why: { type: 'string', description: '왜 바꿨는지' },
+        transport: { type: 'string', description: 'CTS 번호 (없으면 넘기지 않음)' },
+        objects: { type: 'array', items: { type: 'string' }, description: '바꾼 오브젝트 이름들' },
+      },
+      required: ['root', 'folder', 'title', 'what', 'why'],
     },
   },
 ];

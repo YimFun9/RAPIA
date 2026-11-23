@@ -8,7 +8,7 @@ import {
   listSystems, findSystem, upsertSystem, removeSystem, validateSystem, maskUser,
   exportSystems, importSystems, previewImport, rejectedExtraArgs, extraArgsMessage,
   canonicalExtraArgs, findSimilarSystem, nameProblems, renameSystem, envShown, restoreSystem, removeSystemById,
-  nameInCommand, nameNote, nameCharProblems,
+  nameInCommand, nameNote, nameCharProblems, normalizeEnv, defaultCookieFile, isConfirmed, confirmedInvalid,
 } from './systems.mjs';
 import { setSecretAsync, deleteSecret, secretBackend, hasSecret } from './secrets.mjs';
 import { clearAuthFailures, isAuthBlocked } from './authguard.mjs';
@@ -19,7 +19,7 @@ import { migratePermissions, detectIndent } from './permissions.mjs';
 import { doctorReport } from './doctor.mjs';
 import { ask, askHidden, isAbort, markBusy } from './prompt.mjs';
 import { withProgress, width } from './progress.mjs';
-import { selectCookies, writeCookieFile, hostOf, realClipboard } from './cookie-paste.mjs';
+import { selectCookies, writeCookieFile, hostOf, realClipboard, sessionIdentity } from './cookie-paste.mjs';
 import { browserLogin, hasLoggedIn, pruneProfiles } from './browser-login.mjs';
 import {
   ensureShim, shimDir, pathHasDir, withDirAdded, withDirRemoved, realPathSetup, registryHasShimDir,
@@ -31,16 +31,16 @@ export const USAGE = [
   '시스템',
   '  rapia system list                              등록된 시스템 목록',
   '  rapia system add                               시스템 등록 또는 갱신(같은 이름이면 갱신)',
-  '  rapia system edit [이름|번호]                   항목을 골라 하나씩 고치기(이름 바꾸기 포함)',
-  '  rapia system set-password <이름|번호>           비밀번호 등록(가려진 입력)',
-  '  rapia system cookie <이름|번호>                 브라우저에서 Copy한 쿠키를 클립보드에서 읽어 저장',
-  '  rapia system login <이름|번호>                  브라우저 창을 열어 로그인하고 그 세션을 쿠키로 저장',
-  '  rapia system set-url <이름|번호> <https://...>  주소 변경(같은 실행에서 비번 다시 입력)',
-  '  rapia system readonly <이름|번호> on|off        읽기 전용 켜기/끄기',
-  '  rapia system options <이름|번호> [-- <옵션...>]  vsp 추가 옵션 보기/저장(-- 뒤가 비면 비움)',
+  '  rapia system edit [번호|이름]                   항목을 골라 하나씩 고치기(이름 바꾸기 포함)',
+  '  rapia system set-password <번호|이름>           비밀번호 등록(가려진 입력)',
+  '  rapia system cookie <번호|이름>                 브라우저에서 Copy한 쿠키를 클립보드에서 읽어 저장',
+  '  rapia system login <번호|이름>                  브라우저 창을 열어 로그인하고 그 세션을 쿠키로 저장',
+  '  rapia system set-url <번호|이름> <https://...>  주소 변경(같은 실행에서 비번 다시 입력)',
+  '  rapia system readonly <번호|이름> on|off        읽기 전용 켜기/끄기',
+  '  rapia system options <번호|이름> [-- <옵션...>]  vsp 추가 옵션 보기/저장(-- 뒤가 비면 비움)',
   '      쓸 수 있는 옵션: --allowed-packages <패키지>, --block-free-sql, --disallowed-ops <글자>',
-  '  rapia system unblock <이름|번호>                로그인 막힘 해제',
-  '  rapia system remove <이름|번호>                 시스템과 비밀번호 삭제',
+  '  rapia system unblock <번호|이름>                로그인 막힘 해제',
+  '  rapia system remove <번호|이름>                 시스템과 비밀번호 삭제',
   '  rapia system export <파일>                      시스템 목록 내보내기(비번 제외)',
   '  rapia system import <파일>                      내보낸 파일 가져오기',
   '  rapia system import-mcp <.mcp.json 경로>        기존 .mcp.json에서 시스템 후보 가져오기',
@@ -168,7 +168,7 @@ function listRows(systems) {
       // The mask ends in an ellipsis whose width differs between terminals: three dots keep the columns straight.
       s.auth === 'cookie' ? '-' : ((maskUser(s.user) || '-').replace(/…/g, '...')),
       s.readOnly === false ? '쓰기 가능' : '읽기 전용',
-      blocked ? '로그인 막힘' : '',
+      [blocked ? '로그인 막힘' : '', isConfirmed(s) ? '' : '확인 전'].filter(Boolean).join(', '),
     ];
   });
 }
@@ -312,6 +312,8 @@ async function systemAdd(ctx) {
     }
   }
   if (existing) ctx.out(`기존 시스템 "${existing.name}"을(를) 갱신합니다. 항목을 비워 두면 현재 값을 유지합니다.`);
+  // Updating does not confirm a system registered from the conversation (the credential commands do).
+  if (existing && !isConfirmed(existing)) ctx.out('이 시스템은 아직 확인 전입니다. 비밀번호나 쿠키를 등록할 때 확인합니다.');
   // The optional fields: empty keeps the current value, a single - clears it (and is never stored).
   const optional = async (labelNew, labelExisting, current) => {
     const label = existing ? `${labelExisting} ${KEEP_OR_CLEAR}` : labelNew;
@@ -321,7 +323,7 @@ async function systemAdd(ctx) {
   };
   const e = existing ?? {};
   const customer = await optional('고객사', '고객사', e.customer);
-  const env = await checked('env', '환경 (DEV/QA/PRD)', e.env, 'dev', (v) => v.toLowerCase(), envShown);
+  const env = await checked('env', '환경 (개발 DEV / 품질 QA / 운영 PRD)', e.env, 'dev', normalizeEnv, envShown);
   const url = await checked('url', '주소 (https://...)', e.url);
   const client = await checked('client', '클라이언트 (숫자 3자리, 예: 100)', e.client);
   const sid = await checked('sid', '시스템 ID (영문과 숫자 3자, 예: ABC, 비워도 됨)', e.sid);
@@ -407,7 +409,7 @@ async function systemAdd(ctx) {
   };
   try {
     if (auth === 'cookie' && !cookieFile) {
-      const file = dataPath('cookies', `${system.id}.txt`);
+      const file = defaultCookieFile(system.id);
       fs.mkdirSync(dataPath('cookies'), { recursive: true });
       if (!fs.existsSync(file)) { fs.writeFileSync(file, '', { mode: 0o600 }); createdCookieFile = file; }
       system = upsertSystem({ name: system.name, cookieFile: file }, { allowProtected: true }).system;
@@ -451,15 +453,80 @@ async function systemAdd(ctx) {
   return 0;
 }
 
+const CONFIRM_QUESTION = '이 시스템은 대화에서 등록됐습니다. 주소와 환경이 맞습니까? (yes 입력)';
+const IMPORTED_NEW_NOTE = '가져온 새 시스템은 터미널에서 비밀번호나 쿠키를 등록할 때 주소와 환경을 확인한 뒤 쓰기 가능이 됩니다.';
+
+/**
+ * What a credential command (set-password, cookie, login) shows before it takes anything: the system may have been
+ * made by the agent. The writable state is the one the system has once it is confirmed.
+ */
+function showTarget(ctx, s, cookieSid = '') {
+  ctx.out(`시스템: ${s.name}`);
+  ctx.out(`주소: ${s.url}`);
+  ctx.out(`클라이언트: ${s.client || '없음'}`);
+  // A SID read from the cookies (no SID registered) is shown as such, so the user sees whose session it is.
+  if (cookieSid) ctx.out(`시스템 ID: ${cookieSid} (쿠키에서 확인)`);
+  else ctx.out(`시스템 ID: ${s.sid ? String(s.sid).toUpperCase() : '없음'}`);
+  ctx.out(`환경: ${envShown(s.env)}`);
+  ctx.out(`인증 방식: ${s.auth}`);
+  ctx.out(s.readOnly === false ? '쓰기 가능' : '읽기 전용');
+}
+
+/** True when s is confirmed, or the user typed yes to the confirmation question (s itself is not changed here). */
+async function confirmedByUser(ctx, s) {
+  if (isConfirmed(s)) return true;
+  return ctx.yes(CONFIRM_QUESTION);
+}
+
+/**
+ * Save what a credential command learned besides the credential: confirmed (when the user just confirmed) and, for
+ * cookies, the SID a session cookie carries when none is registered (O2). Never throws; a failure is said.
+ * @param {{ sid?: string }} [extra]
+ */
+function saveConfirmation(ctx, s, extra = {}) {
+  const input = { name: s.name };
+  if (!isConfirmed(s)) input.confirmed = true;
+  if (extra.sid) input.sid = extra.sid;
+  if (Object.keys(input).length === 1) return;
+  try {
+    upsertSystem(input, { allowProtected: true });
+  } catch (err) {
+    ctx.out(`등록 정보를 갱신하지 못했습니다: ${err.message}`);
+    return;
+  }
+  ctx.log('system_saved', { system: s.name, created: false, changed: Object.keys(input).filter((k) => k !== 'name') });
+  if (extra.sid) ctx.out(`시스템 ID를 쿠키에서 확인해 저장했습니다: ${extra.sid}`);
+  if (input.confirmed) ctx.out(`시스템을 확인했습니다. 이제 등록된 대로(${s.readOnly === false ? '쓰기 가능' : '읽기 전용'}) 연결됩니다.`);
+}
+
+/**
+ * The confirmation of an unconfirmed cookie system without a registered SID, asked after its cookies were read: the
+ * screen again, now with the SID the session cookies carry. False (and `취소했습니다.`) unless the user typed yes.
+ */
+async function confirmAfterCookies(ctx, s, picked) {
+  showTarget(ctx, s, sidFromCookies(s, picked.sessionNames));
+  if (await ctx.yes(CONFIRM_QUESTION)) return true;
+  ctx.out('취소했습니다.');
+  return false;
+}
+
+/** The one SID the stored session cookies carry for this client, when the system has none registered; else ''. */
+function sidFromCookies(s, sessionNames) {
+  if (s.sid) return '';
+  const sids = new Set();
+  for (const n of sessionNames || []) {
+    const found = sessionIdentity(n);
+    if (found && (!s.client || found.client === s.client)) sids.add(found.sid);
+  }
+  return sids.size === 1 ? [...sids][0] : '';
+}
+
 async function systemSetPassword(ctx, args) {
   const s = needSystem(ctx, args[0]);
   if (!s) return 1;
   // The user sees where the password will be sent before typing it (the system may have been made by the agent).
-  ctx.out(`시스템: ${s.name}`);
-  ctx.out(`주소: ${s.url}`);
-  ctx.out(`환경: ${envShown(s.env)}`);
-  ctx.out(`인증 방식: ${s.auth}`);
-  ctx.out(s.readOnly === false ? '쓰기 가능' : '읽기 전용');
+  showTarget(ctx, s);
+  if (!(await confirmedByUser(ctx, s))) { ctx.out('취소했습니다.'); return 1; }
   const pw = await askPasswordTwice(ctx);
   if (pw.mismatch) { ctx.out('비밀번호가 서로 다릅니다. 저장하지 않았습니다.'); return 1; }
   try {
@@ -470,6 +537,7 @@ async function systemSetPassword(ctx, args) {
   }
   ctx.log('system_saved', { system: s.name, created: false, changed: ['password'] });
   ctx.out(`비밀번호를 저장했습니다: ${s.name} (로그인 막힘도 풀렸습니다)`);
+  saveConfirmation(ctx, s);
   secretNotice(ctx);
   return 0;
 }
@@ -491,8 +559,11 @@ async function systemCookie(ctx, args) {
     ctx.out(`${s.name}은(는) 쿠키 방식이 아닙니다(인증 방식: ${s.auth}). 쿠키 방식으로 쓰려면 rapia system add로 인증 방식을 cookie로 다시 등록하세요.`);
     return 1;
   }
-  ctx.out(`시스템: ${s.name}`);
-  ctx.out(`주소: ${s.url}`);
+  showTarget(ctx, s);
+  // Unconfirmed and no SID registered: the question waits until the cookies are read, so the screen can show the SID
+  // the session really belongs to. Nothing is stored before the yes.
+  const askLater = !isConfirmed(s) && !s.sid;
+  if (!askLater && !(await confirmedByUser(ctx, s))) { ctx.out('취소했습니다.'); return 1; }
   if (!(await confirmSharedCookieFile(ctx, s))) return 1;
   const file = args[1];
   const clipboard = file ? null : (ctx.deps.clipboard === undefined ? realClipboard() : ctx.deps.clipboard);
@@ -530,6 +601,7 @@ async function systemCookie(ctx, args) {
   }
   // The values must never reach a log line.
   for (const c of picked.cookies) if (c.value) ctx.secrets.push(c.value);
+  if (askLater && !(await confirmAfterCookies(ctx, s, picked))) { await emptyClipboard(); return 1; }
   try {
     writeCookieFile(s.cookieFile, picked.text);
   } catch (err) {
@@ -541,6 +613,7 @@ async function systemCookie(ctx, args) {
   ctx.out(`쿠키 ${picked.cookies.length}개를 저장했습니다(세션: ${picked.sessionNames.join(', ')}).`);
   if (picked.dropped && picked.dropped.length) ctx.out(`다른 시스템이나 클라이언트의 세션 쿠키는 저장하지 않았습니다: ${picked.dropped.join(', ')}`);
   ctx.out(`쿠키 파일: ${s.cookieFile}`);
+  saveConfirmation(ctx, s, { sid: sidFromCookies(s, picked.sessionNames) });
   await emptyClipboard();
   ctx.out(RECONNECT_NOTE);
   return 0;
@@ -566,8 +639,11 @@ async function systemLogin(ctx, args) {
     ctx.out(`${s.name}은(는) 쿠키 방식이 아닙니다(인증 방식: ${s.auth}). 브라우저 로그인은 인증 방식이 cookie인 시스템에서만 씁니다. rapia system add로 다시 등록하세요.`);
     return 1;
   }
-  ctx.out(`시스템: ${s.name}`);
-  ctx.out(`주소: ${s.url}`);
+  showTarget(ctx, s);
+  // Unconfirmed and no SID registered: the question waits until the cookies are read, so the screen can show the SID
+  // the session really belongs to. Nothing is stored before the yes.
+  const askLater = !isConfirmed(s) && !s.sid;
+  if (!askLater && !(await confirmedByUser(ctx, s))) { ctx.out('취소했습니다.'); return 1; }
   if (!(await confirmSharedCookieFile(ctx, s))) return 1;
   const vsp = await withProgress(ctx.io, 'vsp를 확인하는 중', () => resolveVsp(ctx.vspDeps));
   if (vsp.error) { ctx.out(vsp.error); return 1; }
@@ -602,6 +678,7 @@ async function systemLogin(ctx, args) {
   }
   // The values must never reach a log line.
   for (const c of picked.cookies) if (c.value) ctx.secrets.push(c.value);
+  if (askLater && !(await confirmAfterCookies(ctx, s, picked))) return 1;
   try {
     writeCookieFile(s.cookieFile, picked.text);
   } catch (err) {
@@ -611,6 +688,7 @@ async function systemLogin(ctx, args) {
   ctx.log('system_saved', { system: s.name, created: false, changed: ['cookie'], by_login: true });
   ctx.out(`로그인했습니다. 쿠키 ${picked.cookies.length}개를 저장했습니다(세션: ${picked.sessionNames.join(', ')}).`);
   ctx.out(`쿠키 파일: ${s.cookieFile}`);
+  saveConfirmation(ctx, s, { sid: sidFromCookies(s, picked.sessionNames) });
   ctx.out(RECONNECT_NOTE);
   return 0;
 }
@@ -680,7 +758,7 @@ const EDIT_FIELDS = [
 // Stored as system add stores them.
 const EDIT_NORMALIZE = {
   url: (v) => v.replace(/\/+$/, ''),
-  env: (v) => v.toLowerCase(),
+  env: normalizeEnv,
   language: (v) => v.toUpperCase(),
   sapUser: (v) => v.toUpperCase(),
   softwareComponent: (v) => v.toUpperCase(),
@@ -852,6 +930,23 @@ async function systemEdit(ctx, args) {
     s = findSystem(ref);
     if (!s) { ctx.out(`시스템을 찾을 수 없습니다: ${ref}`); return 1; }
   }
+  // A system registered from the conversation: shown and confirmed here on a typed yes, like the credential commands.
+  // A confirmed value that is not a boolean (hand-edited) is repaired the same way: yes sets true, anything else false.
+  if (confirmedInvalid(s)) {
+    showTarget(ctx, s);
+    const yes = await ctx.yes(CONFIRM_QUESTION);
+    try {
+      upsertSystem({ name: s.name, confirmed: yes }, { allowProtected: true });
+      ctx.log('system_saved', { system: s.name, created: false, changed: ['confirmed'] });
+      ctx.out(yes ? '시스템을 확인했습니다.' : '확인 전으로 고쳤습니다. 확인하기 전에는 읽기 전용으로 연결됩니다.');
+    } catch (err) {
+      ctx.out(`등록 정보를 갱신하지 못했습니다: ${err.message}`);
+    }
+  } else if (!isConfirmed(s)) {
+    showTarget(ctx, s);
+    if (await ctx.yes(CONFIRM_QUESTION)) saveConfirmation(ctx, s);
+    else ctx.out('확인하지 않았습니다. 확인하기 전에는 읽기 전용으로 연결됩니다.');
+  }
   const id = s.id;
   let changedAny = false;
   for (;;) {
@@ -993,6 +1088,7 @@ async function systemImport(ctx, args) {
   for (const name of added) ctx.log('system_saved', { system: name, created: true, changed: [], via: 'import' });
   for (const name of updated) ctx.log('system_saved', { system: name, created: false, changed: [], via: 'import' });
   ctx.out(`추가: ${added.length ? added.join(', ') : '없음'}`);
+  if (added.length) ctx.out(IMPORTED_NEW_NOTE);
   ctx.out(`갱신: ${updated.length ? updated.join(', ') : '없음'}`);
   ctx.out('비밀번호는 가져오지 않습니다. rapia system set-password "<이름>" 으로 따로 등록하세요.');
   for (const name of rebound) ctx.out(`${name}: 주소나 아이디가 바뀌어 비번을 다시 등록해야 연결됩니다: rapia system set-password ${quoted(name)}${nameNote(name)}`);
@@ -1036,6 +1132,7 @@ async function systemImportMcp(ctx, args) {
   if (candidates.length === 0) { ctx.out('가져올 SAP 서버 항목이 없습니다.'); return 0; }
   let failed = 0;
   let registered = 0;
+  let createdNew = 0;
   for (const c of candidates) {
     if (!/^https:\/\//i.test(c.url)) {
       ctx.out(`건너뜀: ${c.name} - 주소가 https가 아닙니다.`);
@@ -1063,8 +1160,11 @@ async function systemImportMcp(ctx, args) {
     const answer = (await ask('등록할까요? (y/n) ', ctx.io)).trim().toLowerCase();
     if (answer !== 'y' && answer !== 'yes') { ctx.out('건너뛰었습니다.'); continue; }
     try {
-      const r = upsertSystem({ ...c, readOnly: true }, { allowProtected: true });
+      // A NEW system from the file is unconfirmed: the user confirms it when registering its password or cookies.
+      const isNew = !findSystem(c.name);
+      const r = upsertSystem({ ...c, readOnly: true, ...(isNew ? { confirmed: false } : {}) }, { allowProtected: true });
       registered++;
+      if (r.created) createdNew++;
       ctx.log('system_saved', { system: r.system.name, created: r.created, changed: r.changed, via: 'import-mcp' });
       ctx.out(`${r.created ? '등록' : '갱신'}했습니다: ${r.system.name} (환경 ${envShown(r.system.env)})`);
       if (!r.created && r.changed.includes('readOnly')) ctx.out(`${r.system.name}: 기존 시스템을 읽기 전용으로 바꿨습니다.`);
@@ -1075,6 +1175,7 @@ async function systemImportMcp(ctx, args) {
     }
   }
   if (registered > 0) ctx.out('가져온 시스템은 읽기 전용으로 등록했습니다. 개발 시스템이면 rapia system readonly "<이름>" off로 푸세요.');
+  if (createdNew > 0) ctx.out(IMPORTED_NEW_NOTE);
   return failed > 0 ? 1 : 0;
 }
 
