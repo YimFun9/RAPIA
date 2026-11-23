@@ -8,7 +8,7 @@ import {
   listSystems, findSystem, upsertSystem, removeSystem, validateSystem, maskUser,
   exportSystems, importSystems, previewImport, rejectedExtraArgs, extraArgsMessage,
   canonicalExtraArgs, findSimilarSystem, nameProblems, renameSystem, envShown, restoreSystem, removeSystemById,
-  nameInCommand, nameNote, nameCharProblems,
+  nameInCommand, nameNote, nameCharProblems, normalizeEnv, defaultCookieFile,
 } from './systems.mjs';
 import { setSecretAsync, deleteSecret, secretBackend, hasSecret } from './secrets.mjs';
 import { clearAuthFailures, isAuthBlocked } from './authguard.mjs';
@@ -31,16 +31,16 @@ export const USAGE = [
   '시스템',
   '  rapia system list                              등록된 시스템 목록',
   '  rapia system add                               시스템 등록 또는 갱신(같은 이름이면 갱신)',
-  '  rapia system edit [이름|번호]                   항목을 골라 하나씩 고치기(이름 바꾸기 포함)',
-  '  rapia system set-password <이름|번호>           비밀번호 등록(가려진 입력)',
-  '  rapia system cookie <이름|번호>                 브라우저에서 Copy한 쿠키를 클립보드에서 읽어 저장',
-  '  rapia system login <이름|번호>                  브라우저 창을 열어 로그인하고 그 세션을 쿠키로 저장',
-  '  rapia system set-url <이름|번호> <https://...>  주소 변경(같은 실행에서 비번 다시 입력)',
-  '  rapia system readonly <이름|번호> on|off        읽기 전용 켜기/끄기',
-  '  rapia system options <이름|번호> [-- <옵션...>]  vsp 추가 옵션 보기/저장(-- 뒤가 비면 비움)',
+  '  rapia system edit [번호|이름]                   항목을 골라 하나씩 고치기(이름 바꾸기 포함)',
+  '  rapia system set-password <번호|이름>           비밀번호 등록(가려진 입력)',
+  '  rapia system cookie <번호|이름>                 브라우저에서 Copy한 쿠키를 클립보드에서 읽어 저장',
+  '  rapia system login <번호|이름>                  브라우저 창을 열어 로그인하고 그 세션을 쿠키로 저장',
+  '  rapia system set-url <번호|이름> <https://...>  주소 변경(같은 실행에서 비번 다시 입력)',
+  '  rapia system readonly <번호|이름> on|off        읽기 전용 켜기/끄기',
+  '  rapia system options <번호|이름> [-- <옵션...>]  vsp 추가 옵션 보기/저장(-- 뒤가 비면 비움)',
   '      쓸 수 있는 옵션: --allowed-packages <패키지>, --block-free-sql, --disallowed-ops <글자>',
-  '  rapia system unblock <이름|번호>                로그인 막힘 해제',
-  '  rapia system remove <이름|번호>                 시스템과 비밀번호 삭제',
+  '  rapia system unblock <번호|이름>                로그인 막힘 해제',
+  '  rapia system remove <번호|이름>                 시스템과 비밀번호 삭제',
   '  rapia system export <파일>                      시스템 목록 내보내기(비번 제외)',
   '  rapia system import <파일>                      내보낸 파일 가져오기',
   '  rapia system import-mcp <.mcp.json 경로>        기존 .mcp.json에서 시스템 후보 가져오기',
@@ -321,7 +321,7 @@ async function systemAdd(ctx) {
   };
   const e = existing ?? {};
   const customer = await optional('고객사', '고객사', e.customer);
-  const env = await checked('env', '환경 (DEV/QA/PRD)', e.env, 'dev', (v) => v.toLowerCase(), envShown);
+  const env = await checked('env', '환경 (개발 DEV / 품질 QA / 운영 PRD)', e.env, 'dev', normalizeEnv, envShown);
   const url = await checked('url', '주소 (https://...)', e.url);
   const client = await checked('client', '클라이언트 (숫자 3자리, 예: 100)', e.client);
   const sid = await checked('sid', '시스템 ID (영문과 숫자 3자, 예: ABC, 비워도 됨)', e.sid);
@@ -407,7 +407,7 @@ async function systemAdd(ctx) {
   };
   try {
     if (auth === 'cookie' && !cookieFile) {
-      const file = dataPath('cookies', `${system.id}.txt`);
+      const file = defaultCookieFile(system.id);
       fs.mkdirSync(dataPath('cookies'), { recursive: true });
       if (!fs.existsSync(file)) { fs.writeFileSync(file, '', { mode: 0o600 }); createdCookieFile = file; }
       system = upsertSystem({ name: system.name, cookieFile: file }, { allowProtected: true }).system;
@@ -680,7 +680,7 @@ const EDIT_FIELDS = [
 // Stored as system add stores them.
 const EDIT_NORMALIZE = {
   url: (v) => v.replace(/\/+$/, ''),
-  env: (v) => v.toLowerCase(),
+  env: normalizeEnv,
   language: (v) => v.toUpperCase(),
   sapUser: (v) => v.toUpperCase(),
   softwareComponent: (v) => v.toUpperCase(),

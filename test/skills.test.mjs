@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { USAGE } from '../src/cli.mjs';
 
-const names = ['connect', 'systems', 'doctor', 'cts', 'list'];
+const names = ['connect', 'systems', 'doctor', 'cts', 'list', 'onboarding'];
 const read = (n) => fs.readFileSync(new URL(`../skills/${n}/SKILL.md`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 const has = (n, ...parts) => { for (const p of parts) assert.ok(read(n).includes(p), `${n}: ${p}`); };
 const desc = (n) => read(n).match(/\ndescription: (.+)/)[1];
@@ -37,7 +37,7 @@ test('cts skill asks the fixed question and leaves release to the user', () => {
 
 test('skills reference only tools the relay defines', () => {
   const defined = ['rapia_systems', 'rapia_connect', 'rapia_disconnect', 'rapia_status', 'rapia_system_save',
-    'rapia_log', 'rapia_cts_create', 'rapia_read_other', 'rapia_vsp'];
+    'rapia_log', 'rapia_cts_create', 'rapia_read_other', 'rapia_vsp', 'rapia_setup_status'];
   for (const n of names) for (const u of read(n).match(/rapia_[a-z_]+/g) ?? []) assert.ok(defined.includes(u), `${n}: ${u}`);
 });
 
@@ -62,11 +62,11 @@ test('item 1: gitattributes forces LF for text', () => {
 });
 
 test('item 2: universal SAP tool is unusable', () => {
-  for (const n of ['connect', 'cts']) assert.match(read(n), /범용 `SAP` 도구는 사용할 수 없/, n);
+  for (const n of ['connect', 'cts', 'onboarding']) assert.match(read(n), /범용 `SAP` 도구는 사용할 수 없/, n);
 });
 
 test('item 3: refusals are reported and never worked around', () => {
-  for (const n of ['connect', 'cts']) assert.match(read(n), /RAPIA가 거절한 일은 .*우회하지 않/, n);
+  for (const n of ['connect', 'cts', 'onboarding']) assert.match(read(n), /RAPIA가 거절한 일은 .*우회하지 않/, n);
   has('connect', '주 연결을 그 시스템으로 바꾸지 않', '이번 세션', '`unblock`을 권하지 않');
 });
 
@@ -99,7 +99,7 @@ test('item 9: passwords never repeated', () => {
 
 test('item 10: rapia_system_save described per schema', () => {
   has('systems', '대화로는 이름을 바꿀 수 없', '`customer`', '`env`', '`client`', '`sid`', '`language`', '`user`',
-    '`https://`', '3자리', 'dev, qa, prd', '기본 인증 방식으로 등록', 'basic이나 cookie');
+    '`https://`', '3자리', 'dev, qa, prd', '기본 인증 방식으로 등록', '`saml`이나 `cookie`', 'basic 시스템은');
   assert.ok(!/이름[^\n]*고칩니다/.test(read('systems')));
 });
 
@@ -133,7 +133,7 @@ test('item 14: descriptions carry trigger words', () => {
 
 test('final review: skills say terminal-only commands are refused outside a real terminal and show the new rules', () => {
   has('systems', '실제 터미널이 아니면', 'rapia system options "<이름>" -- <옵션>', '--allowed-packages <패키지>', '--block-free-sql', '--disallowed-ops <글자>',
-    'rapia system export <파일>', 'rapia system import <파일>', '`sid`, `client`는 대화로 바꿀 수 없습니다', '항상 saml');
+    'rapia system export <파일>', 'rapia system import <파일>', '`sid`, `client`는 대화로 바꿀 수 없습니다', '기존 시스템의 `auth`는 대화로 바꿀 수 없습니다');
   has('doctor', '실제 터미널이 아니면 거절');
   has('cts', '아직 확인하지 못했습니다', '[RAPIA 경고]', 'CallRFC', 'Release로 시작', 'Remove, Drop, Undeploy, Purge');
   has('connect', 'SAP가 로그인을 거부했습니다', '읽기 전용으로 등록돼 있습니다');
@@ -162,4 +162,32 @@ test('list skill only shows the list; connect takes a number or name written in 
   assert.ok(desc('list').includes('목록') && !desc('list').includes(': '));
   has('connect', '`/rapia:connect 2`', '`/rapia:list`', '목록을 보여주거나 묻지 않고 바로 3번으로', '사용자의 답을 기다립니다',
     '대상을 짐작하지 않습니다', '등록된 시스템이 하나뿐이어도 묻습니다', '사용자가 적은 그대로 넘깁니다');
+});
+
+test('onboarding skill: the flow with its binding strings, one question at a time', () => {
+  const t = read('onboarding');
+  assert.ok(!desc('onboarding').includes(':'));
+  for (const w of ['처음', '등록된 시스템이 없을 때', '시작']) assert.ok(desc('onboarding').includes(w), w);
+  has('onboarding', '질문은 하나만', '건너뜁니다', '`rapia_setup_status`', 'RAPIA 초기 설정을 시작합니다. 지금 상태를 확인했습니다.',
+    '1단계. vsp를 설치할까요? (SAP에 접속하는 프로그램이며 GitHub에서 내려받습니다)', "{ action: 'install' }",
+    '등록된 시스템이 있습니다. 하나 더 등록할까요?', '2단계. 연결할 SAP 시스템을 등록합니다. 몇 가지만 여쭙겠습니다.',
+    '시스템 이름을 정해 주세요. (예: ACME Dev)', '고객사 이름을 알려 주세요. (비워도 됩니다)',
+    '어느 환경입니까? 개발(DEV), 품질(QA), 운영(PRD) 중에서 골라 주세요.', '품질과 운영 환경은 읽기 전용으로 등록됩니다.',
+    '접속 주소를 알려 주세요. (브라우저 주소창의 https://로 시작하는 부분)',
+    '클라이언트 번호를 알려 주세요. (숫자 3자리, 모르면 SAP 화면 오른쪽 위 사용자 메뉴의 정보에서 볼 수 있습니다)',
+    '로그인할 때 휴대폰 패스코드 같은 2단계 인증을 넣습니까?', '로그인 아이디를 알려 주세요. (이메일 형식)', '이대로 등록할까요?',
+    '`rapia_system_save`', '등록했습니다. 이제 비밀번호만 남았습니다. 비밀번호는 대화에 적지 않습니다. 터미널(Cursor나 VS Code라면 아래쪽 터미널 패널)에서 이 명령을 실행하고 입력해 주세요.',
+    'rapia system set-password <번호>', '끝나면 "했어"라고 말씀해 주세요.', '등록했습니다. 이제 로그인 정보(쿠키)만 남았습니다. 방법은 둘 중 하나입니다.',
+    'rapia system cookie <번호>', 'rapia system login <번호>', 'rapia setup path', '연결을 시도하지 않습니다',
+    '3단계. 이제 직접 연결해 보겠습니다. 먼저 /rapia:list 를 실행해 보세요.', '목록에서 번호를 확인하셨으면 /rapia:connect <번호> 를 실행해 보세요.',
+    '`rapia_connect`를 부르지 않습니다', '연결을 확인해 보겠습니다.', "{ query: 'CL_ABAP_TYPEDESCR', exact: true }",
+    '조회도 정상입니다. 초기 설정이 끝났습니다.', '다른 시스템을 등록하려면 /rapia:onboarding 을 다시 실행하세요.',
+    '주소, 클라이언트, SID, 환경, 인증 방식, 읽기 전용 상태를 바꾸려 하지 않습니다');
+  assert.ok(t.indexOf('시스템 이름을 정해') < t.indexOf('고객사 이름을') && t.indexOf('고객사 이름을') < t.indexOf('어느 환경입니까')
+    && t.indexOf('어느 환경입니까') < t.indexOf('접속 주소를') && t.indexOf('접속 주소를') < t.indexOf('클라이언트 번호를')
+    && t.indexOf('클라이언트 번호를') < t.indexOf('2단계 인증을 넣습니까') && t.indexOf('2단계 인증을 넣습니까') < t.indexOf('로그인 아이디를'));
+});
+
+test('onboarding: list and connect continue the flow and pass the first-time hint on', () => {
+  for (const n of ['list', 'connect']) has(n, 'onboarding 스킬의 초기 설정이 진행 중이면', '/rapia:onboarding');
 });

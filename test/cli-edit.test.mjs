@@ -267,7 +267,17 @@ test('B: environment from dev turns read-only on and says so; to dev stays read-
   assert.ok(back.text().includes('쓰기를 허용하려면 13번 읽기 전용에서 off로 바꾸세요.'));
   const bad = ttyIo(['3', 'test', '']);
   await runCli(['system', 'edit', 'env'], bad);
-  assert.match(bad.text(), /환경은 DEV, QA, PRD 중 하나여야 합니다/);
+  assert.ok(bad.text().includes('환경은 개발(DEV), 품질(QA), 운영(PRD) 중 하나여야 합니다.'));
+});
+
+test('onboarding: item 3 takes the Korean words for the environments', async () => {
+  seed('kenv', { readOnly: false });
+  for (const [word, env] of [['품질', 'qa'], ['운영', 'prd'], ['개발', 'dev']]) {
+    const io = ttyIo(['3', word, '']);
+    assert.equal(await runCli(['system', 'edit', 'kenv'], io), 0);
+    assert.equal(findSystem('kenv').env, env, word);
+  }
+  assert.equal(findSystem('kenv').readOnly, true);
 });
 
 test('B: - clears the three optional fields; values are stored as system add stores them', async () => {

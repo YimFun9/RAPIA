@@ -819,7 +819,7 @@ test('system add checks an answer when it is typed and asks the same field again
   const s = findSystem('q1');
   assert.equal(s.env, 'qa'); assert.equal(s.url, 'https://q.example.invalid'); assert.equal(s.client, '100'); assert.equal(s.sid.toLowerCase(), 'abc');
   const t = io.text();
-  for (const m of ['환경은 DEV, QA, PRD 중 하나여야 합니다.', '주소는 https:// 로 시작해야 합니다.', '클라이언트는 숫자 3자리여야 합니다.', 'SID는 비우거나 영숫자 3자여야 합니다.']) {
+  for (const m of ['환경은 개발(DEV), 품질(QA), 운영(PRD) 중 하나여야 합니다.','주소는 https:// 로 시작해야 합니다.', '클라이언트는 숫자 3자리여야 합니다.', 'SID는 비우거나 영숫자 3자여야 합니다.']) {
     assert.equal(t.split(m).length - 1, 1, m);
   }
   assert.equal(t.split('클라이언트 (숫자 3자리, 예: 100): ').length - 1, 2);
@@ -837,7 +837,7 @@ test('the environment is shown in upper case and typed in any case, stored lower
   const io = ttyIo(['up', '', 'QA', 'https://up.example.invalid', '100', '', '', 'cookie', '']);
   assert.equal(await runCli(['system', 'add'], io), 0);
   assert.equal(findSystem('up').env, 'qa'); assert.equal(findSystem('up').readOnly, true);
-  assert.ok(io.text().includes('환경 (DEV/QA/PRD) [DEV]: '));
+  assert.ok(io.text().includes('환경 (개발 DEV / 품질 QA / 운영 PRD) [DEV]: '));
   const list = ttyIo([]);
   assert.equal(await runCli(['system', 'list'], list), 0);
   assert.match(list.text().split('\n')[2], /^1 +up +- +QA +100 +cookie/);
@@ -845,4 +845,22 @@ test('the environment is shown in upper case and typed in any case, stored lower
   assert.equal(await runCli(['system', 'edit', 'up'], edit), 0);
   assert.equal(findSystem('up').env, 'prd');
   assert.ok(edit.text().includes('환경: QA -> PRD'));
+});
+
+test('onboarding: system add takes the Korean words for the environments, shown upper case', async () => {
+  for (const [name, word, env] of [['k1', '개발', 'dev'], ['k2', '품질', 'qa'], ['k3', '운영', 'prd'], ['k4', 'pRd', 'prd']]) {
+    const io = ttyIo([name, '', word, 'https://k.example.invalid', '100', '', '', 'cookie', '']);
+    assert.equal(await runCli(['system', 'add'], io), 0, name);
+    assert.equal(findSystem(name).env, env, name);
+    assert.equal(findSystem(name).readOnly, env !== 'dev', name);
+  }
+  const list = ttyIo([]);
+  await runCli(['system', 'list'], list);
+  assert.match(list.text(), /k2 +- +QA/); assert.equal(list.text().includes('품질'), false);
+});
+
+test('onboarding: the usage text writes the number first for a system argument', async () => {
+  const { USAGE } = await import('../src/cli.mjs');
+  assert.equal(USAGE.includes('<이름|번호>'), false); assert.equal(USAGE.includes('[이름|번호]'), false);
+  assert.ok(USAGE.includes('rapia system cookie <번호|이름>')); assert.ok(USAGE.includes('rapia system edit [번호|이름]'));
 });

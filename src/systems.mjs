@@ -41,6 +41,25 @@ export const SOFTWARE_COMPONENT_MESSAGE = '소프트웨어 컴포넌트는 비�
 const ENVS = ['dev', 'qa', 'prd'];
 const AUTHS = ['saml', 'basic', 'cookie'];
 
+/** The Korean environment words a terminal answer may use for dev, qa and prd. */
+const ENV_WORDS = { '개발': 'dev', '품질': 'qa', '운영': 'prd' };
+
+/**
+ * A typed environment answer as it is stored: the Korean words for development, quality and production become dev,
+ * qa and prd; anything else is trimmed and lower-cased (DEV, QA, PRD in any case). Other values stay invalid.
+ */
+export function normalizeEnv(value) {
+  const text = String(value ?? '').trim();
+  return Object.hasOwn(ENV_WORDS, text) ? ENV_WORDS[text] : text.toLowerCase();
+}
+
+export const ENV_MESSAGE = '환경은 개발(DEV), 품질(QA), 운영(PRD) 중 하나여야 합니다.';
+
+/** The cookie file RAPIA chooses for a cookie system with this id (rapia system add with an empty answer). */
+export function defaultCookieFile(id) {
+  return dataPath('cookies', `${id}.txt`);
+}
+
 /**
  * The name of an option element: lower case, _ read as -, without an =value part. Shared by the extra-option
  * check here and the --disallowed-ops merge in vsp-launch.mjs.
@@ -202,9 +221,15 @@ function sameValue(a, b) {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
-/** Apply one upsert to the in-memory list. Validates; does not save. */
+/**
+ * Apply one upsert to the in-memory list. Validates; does not save.
+ * opts.allowProtected: every field is taken (terminal and import). opts.allowNewCookie: a NEW system may be created
+ * with auth cookie; its cookie file is then always defaultCookieFile(id), never a given one. Nothing else changes:
+ * an existing system's auth stays protected.
+ */
 function applyUpsert(systems, input, opts) {
   const allowProtected = opts.allowProtected === true;
+  const allowNewCookie = opts.allowNewCookie === true;
   const key = nameKey(input.name);
   const index = systems.findIndex((s) => nameKey(s.name) === key);
   const created = index < 0;
@@ -217,15 +242,19 @@ function applyUpsert(systems, input, opts) {
   let system;
   const changed = [];
   if (created) {
-    if (!allowProtected && given.auth === 'cookie') {
+    if (!allowProtected && !allowNewCookie && given.auth === 'cookie') {
       throw new Error('쿠키 방식 시스템은 터미널에서만 등록할 수 있습니다');
     }
     // Only new names: an existing name is left as it is.
     const chars = nameCharProblems(given.name);
     if (chars.length) throw new Error(chars[0]);
     const env = given.env ?? 'dev';
+    const id = crypto.randomBytes(4).toString('hex');
+    let cookieFile = '';
+    if (allowProtected) cookieFile = given.cookieFile ?? '';
+    else if (given.auth === 'cookie') cookieFile = defaultCookieFile(id);
     system = {
-      id: crypto.randomBytes(4).toString('hex'),
+      id,
       name: given.name ?? '',
       customer: given.customer ?? '',
       env,
@@ -235,7 +264,7 @@ function applyUpsert(systems, input, opts) {
       language: given.language ?? '',
       auth: given.auth ?? 'saml',
       user: given.user ?? '',
-      cookieFile: allowProtected ? given.cookieFile ?? '' : '',
+      cookieFile,
       readOnly: allowProtected && given.readOnly !== undefined ? given.readOnly : env !== 'dev',
       extraArgs: allowProtected && given.extraArgs !== undefined ? given.extraArgs : [],
       ...(given.sapUser ? { sapUser: given.sapUser } : {}),
@@ -373,7 +402,7 @@ export function validateSystem(s) {
   if (!/^https:\/\/\S+$/.test(s.url ?? '')) problems.push('주소는 https:// 로 시작해야 합니다.');
   else if (/^https:\/\/[^/?#]*@/.test(s.url)) problems.push('주소에 계정 정보를 넣을 수 없습니다');
   if (!/^\d{3}$/.test(s.client ?? '')) problems.push('클라이언트는 숫자 3자리여야 합니다.');
-  if (!ENVS.includes(s.env)) problems.push('환경은 DEV, QA, PRD 중 하나여야 합니다.');
+  if (!ENVS.includes(s.env)) problems.push(ENV_MESSAGE);
   if (!AUTHS.includes(s.auth)) problems.push('인증 방식은 saml, basic, cookie 중 하나여야 합니다.');
   if ((s.auth === 'saml' || s.auth === 'basic') && !s.user) problems.push('이 인증 방식에는 사용자가 필요합니다.');
   if (s.auth === 'cookie' && !s.cookieFile) problems.push('쿠키 인증에는 쿠키 파일이 필요합니다.');

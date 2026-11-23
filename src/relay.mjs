@@ -8,8 +8,10 @@ import { dataPath } from './paths.mjs';
 import { readJson, getSetting } from './store.mjs';
 import {
   listSystems, upsertSystem, describeSystem, PROTECTED_FIELDS, SYSTEMS_UNREADABLE, SAP_USER_ID_RE, TRANSPORT_TARGET_RE,
-  TRANSPORT_TARGET_MESSAGE, SOFTWARE_COMPONENT_RE, nameInCommand, nameNote,
+  TRANSPORT_TARGET_MESSAGE, SOFTWARE_COMPONENT_RE, nameInCommand, nameNote, removeSystemById, envShown,
 } from './systems.mjs';
+import { hasSecret } from './secrets.mjs';
+import { parseCookieText, isSessionCookie } from './cookie-paste.mjs';
 import { createLogger, readEvents, formatEvent, objectOf } from './log.mjs';
 import { startVspChild, redactText } from './vsp-child.mjs';
 import { createConnectionManager, createLoginGuard, VERBOSE_MAX } from './primary.mjs';
@@ -37,7 +39,12 @@ const RAPIA_VERSION = (() => {
 
 const NOT_CONNECTED = '연결된 시스템이 없습니다. 먼저 rapia_systems로 목록을 보고 rapia_connect로 연결하세요.';
 const PROTECTED_NOTE = '주소, SID, 클라이언트, 환경, 인증 방식, 쿠키 파일, 읽기 전용, 추가 옵션은 기존 시스템에서는 터미널에서만 바꿀 수 있습니다.';
-const AUTH_NOTE = '인증 방식은 대화로 정할 수 없습니다. 대화로 만든 시스템은 saml 방식으로 등록됩니다. basic이나 cookie 시스템은 터미널에서 rapia system add로 등록하세요.';
+const AUTH_NOTE = '대화로는 새 시스템을 saml이나 cookie 방식으로만 등록할 수 있습니다. 그 밖의 인증 방식은 받지 않아 saml로 처리했습니다. basic 시스템은 터미널에서 rapia system add로 등록하세요.';
+// The auth values rapia_system_save takes, and only for a system that does not exist yet.
+const NEW_SYSTEM_AUTHS = ['saml', 'cookie'];
+// The instructions of the initialize answer (the relay sent none before).
+const INSTRUCTIONS = 'RAPIA는 등록해 둔 SAP 시스템 가운데 하나에 연결해 vsp의 ABAP 도구를 중계하는 서버입니다. '
+  + '등록된 시스템이 없으면(rapia_systems가 그렇게 답하면) 사용자에게 /rapia:onboarding 실행을 권하세요.';
 const LOG_LIMIT_DEFAULT = 50;
 const SWITCH_WAIT_MS = 10000;
 
@@ -158,9 +165,7 @@ export function createRelay(deps) {
       if (e && e.code === SYSTEMS_UNREADABLE) return toolResult(MSG.systemsUnreadable, true);
       throw e;
     }
-    if (systems.length === 0) {
-      return toolResult('등록된 시스템이 없습니다. 터미널에서 rapia system add 명령으로 등록하세요.');
-    }
+    if (systems.length === 0) return toolResult(MSG.noSystems);
     const lines = systems.map((s, i) => `${i + 1}. ${describeSystem(s)}`);
     lines.push(`현재: ${mgr.current ? freshRecord(mgr.current.system).name : '연결 없음'}`);
     return toolResult(lines.join('\n'));
@@ -211,30 +216,115 @@ export function createRelay(deps) {
 
   function systemSaveTool(args) {
     const input = {};
-    // auth is never taken from the conversation: a system created here is always saml.
+    // cookieFile is never taken from the conversation; the other protected fields are passed and upsertSystem keeps
+    // them out of existing systems (on create it takes url, sid, client and env only).
     for (const k of ['name', 'customer', 'env', 'url', 'client', 'sid', 'language', 'user', 'sapUser', 'transportTarget', 'softwareComponent', ...PROTECTED_FIELDS]) {
-      if (k !== 'auth' && args[k] !== undefined) input[k] = args[k];
+      if (k !== 'auth' && k !== 'cookieFile' && args[k] !== undefined) input[k] = args[k];
     }
+    // auth: saml or cookie, and only a NEW system takes it (upsertSystem never changes an existing system's auth).
+    // A cookie system made here always gets the default cookie file. Any other value (basic) is not taken.
     const authGiven = Object.hasOwn(args, 'auth');
+    const authTaken = authGiven && NEW_SYSTEM_AUTHS.includes(args.auth);
+    if (authTaken) input.auth = args.auth;
+    const authNote = authGiven && !authTaken;
     let r;
     try {
-      r = upsertSystem(input);
+      r = upsertSystem(input, { allowNewCookie: true });
     } catch (e) {
       if (e && e.code === SYSTEMS_UNREADABLE) return toolResult(MSG.systemsUnreadable, true);
-      return toolResult(authGiven ? `${e.message}\n${AUTH_NOTE}` : e.message, true);
+      return toolResult(authNote ? `${e.message}\n${AUTH_NOTE}` : e.message, true);
+    }
+    if (r.created && r.system.auth === 'cookie') {
+      const failed = prepareCookieFile(r.system);
+      if (failed) return toolResult(failed, true);
     }
     const lines = [];
     if (r.created) lines.push(`${r.system.name} 시스템을 등록했습니다.`);
     else if (r.changed.length) lines.push(`${r.system.name} 시스템을 고쳤습니다: ${r.changed.join(', ')}`);
     else lines.push(`${r.system.name} 시스템에서 바뀐 항목이 없습니다.`);
-    // Protected fields are ignored on update; on create only url, sid, client and env are taken.
-    const takenOnCreate = ['url', 'sid', 'client', 'env'];
-    const ignored = PROTECTED_FIELDS.filter((k) => k !== 'auth' && Object.hasOwn(args, k) && !(r.created && takenOnCreate.includes(k)));
+    // Protected fields are ignored on update (auth included); on create only url, sid, client, env and auth are taken.
+    const takenOnCreate = ['url', 'sid', 'client', 'env', ...(authTaken ? ['auth'] : [])];
+    const ignored = PROTECTED_FIELDS.filter((k) => Object.hasOwn(args, k) && !(r.created && takenOnCreate.includes(k))
+      && !(k === 'auth' && authNote));
     if (ignored.length) lines.push(PROTECTED_NOTE);
-    if (authGiven) lines.push(AUTH_NOTE);
+    if (authNote) lines.push(AUTH_NOTE);
     if (Object.hasOwn(args, 'password')) lines.push('비번은 대화로 받지 않습니다. 입력한 비번은 저장하지 않았습니다.');
-    lines.push(`비번은 터미널에서 rapia system set-password "${nameInCommand(r.system.name)}" 명령으로 등록하세요.${nameNote(r.system.name)}`);
+    const n = nameInCommand(r.system.name);
+    if (r.system.auth === 'cookie') {
+      lines.push(`쿠키는 터미널에서 rapia system cookie "${n}" 또는 rapia system login "${n}" 명령으로 받으세요.${nameNote(r.system.name)}`);
+    } else {
+      lines.push(`비번은 터미널에서 rapia system set-password "${n}" 명령으로 등록하세요.${nameNote(r.system.name)}`);
+    }
     if (r.created || r.changed.length) log.event('system_saved', { system: r.system.name, by: 'agent', created: r.created, changed: r.changed });
+    return toolResult(lines.join('\n'));
+  }
+
+  /**
+   * The empty default cookie file of a cookie system just created by rapia_system_save, made as rapia system add
+   * makes it. On failure the new record is removed again and the refusal text is returned; null on success.
+   */
+  function prepareCookieFile(system) {
+    let made = false;
+    try {
+      fs.mkdirSync(path.dirname(system.cookieFile), { recursive: true });
+      if (!fs.existsSync(system.cookieFile)) { fs.writeFileSync(system.cookieFile, '', { mode: 0o600 }); made = true; }
+      return null;
+    } catch (e) {
+      let restored = true;
+      try { removeSystemById(system.id); } catch { restored = false; }
+      if (made) { try { fs.rmSync(system.cookieFile, { force: true }); } catch { /* an empty file stays */ } }
+      const tail = restored ? '시스템을 등록하지 않았습니다.' : '등록 정보를 되돌리지 못했습니다. 터미널에서 rapia system list로 확인하세요.';
+      return `쿠키 파일을 준비하지 못했습니다(${(e && e.code) || '오류'}). ${tail}`;
+    }
+  }
+
+  /** Whether a cookie file exists and holds a login session cookie name. Only names are looked at; nothing is returned. */
+  function hasSessionCookie(file) {
+    try {
+      if (!file || !fs.existsSync(file)) return false;
+      return parseCookieText(fs.readFileSync(file, 'utf8')).some((c) => isSessionCookie(c.name));
+    } catch { return false; }
+  }
+
+  /** The secret readiness of a system: password stored (saml, basic) or session cookie present (cookie). */
+  function readiness(s) {
+    if (s.auth === 'cookie') return hasSessionCookie(s.cookieFile) ? '쿠키 있음' : '쿠키 없음';
+    let has = false;
+    try { has = hasSecret(s.id); } catch { /* shown as none */ }
+    return has ? '비밀번호 등록됨' : '비밀번호 없음';
+  }
+
+  /**
+   * rapia_setup_status: what the first-run setup still needs. Read-only. Never a password, a cookie value or name, a
+   * cookie file's content or path, or the login id. When no vsp version is recorded, vsp is looked up the way
+   * rapia_vsp status does.
+   */
+  async function setupStatusTool() {
+    let systems;
+    try {
+      systems = listSystems();
+    } catch (e) {
+      if (e && e.code === SYSTEMS_UNREADABLE) return toolResult(MSG.systemsUnreadable, true);
+      throw e;
+    }
+    const lines = [];
+    let version = vspTool.knownVersion();
+    if (!version) {
+      try {
+        const r = await resolveVsp();
+        if (r && !r.error && r.version) version = r.version;
+      } catch { /* not installed */ }
+    }
+    lines.push(version ? `vsp: 설치됨 (v${version})` : 'vsp: 설치 안 됨');
+    // Judged from this relay's own PATH: a terminal opened from the same program has the same one.
+    if (pathHasDir(pathValueOf(env), shimDir(), platform)) lines.push('rapia 명령: 터미널에서 바로 쓸 수 있음');
+    else lines.push(`rapia 명령: PATH에 없음 (전체 경로: ${pasteCommand(terminalCommandPath(platform), '', platform).trim()})`);
+    if (systems.length === 0) lines.push('등록된 시스템: 없음');
+    else {
+      lines.push(`등록된 시스템: ${systems.length}개`);
+      systems.forEach((s, i) => lines.push(`${i + 1}. ${s.name} · ${envShown(s.env)} · ${s.auth} · ${readiness(s)}`));
+    }
+    lines.push(`현재 연결: ${mgr.current ? freshRecord(mgr.current.system).name : '없음'}`);
     return toolResult(lines.join('\n'));
   }
 
@@ -426,6 +516,7 @@ export function createRelay(deps) {
       case 'rapia_cts_create': return ctsCreateTool(args);
       case 'rapia_read_other': return sec.readOther(args);
       case 'rapia_vsp': return vspTool.call(args);
+      case 'rapia_setup_status': return setupStatusTool();
       default: throw new Error(`unknown own tool ${name}`);
     }
   }
@@ -493,6 +584,7 @@ export function createRelay(deps) {
           protocolVersion: p.protocolVersion,
           capabilities: { tools: { listChanged: true } },
           serverInfo: { name: 'rapia', version: RAPIA_VERSION },
+          instructions: INSTRUCTIONS,
         });
       }
       case 'ping':
