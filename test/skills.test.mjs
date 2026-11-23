@@ -1,0 +1,165 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { USAGE } from '../src/cli.mjs';
+
+const names = ['connect', 'systems', 'doctor', 'cts', 'list'];
+const read = (n) => fs.readFileSync(new URL(`../skills/${n}/SKILL.md`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+const has = (n, ...parts) => { for (const p of parts) assert.ok(read(n).includes(p), `${n}: ${p}`); };
+const desc = (n) => read(n).match(/\ndescription: (.+)/)[1];
+
+for (const n of names) {
+  test(`skill ${n} has frontmatter with name and description`, () => {
+    assert.match(read(n), new RegExp(`^---\\nname: ${n}\\n`));
+    assert.match(read(n), /\ndescription: .+/);
+  });
+}
+
+test('systems skill forbids taking passwords in chat and names the terminal commands', () => {
+  assert.match(read('systems'), /대화로 받지 않/);
+  for (const c of ['system add', 'system set-password', 'system set-url', 'system import-mcp', 'system unblock']) {
+    assert.ok(read('systems').includes(c), c);
+  }
+});
+
+test('connect skill covers the secondary read and the login block', () => {
+  assert.ok(read('connect').includes('rapia_read_other'));
+  assert.match(read('connect'), /다시 시도하지/);
+});
+
+test('cts skill asks the fixed question and leaves release to the user', () => {
+  const t = read('cts');
+  assert.ok(t.includes('사용할 CTS가 있습니까?'));
+  assert.ok(t.includes('rapia_cts_create'));
+  assert.ok(t.includes('$TMP'));
+  assert.match(t, /릴리즈는 사용자가 직접/);
+});
+
+test('skills reference only tools the relay defines', () => {
+  const defined = ['rapia_systems', 'rapia_connect', 'rapia_disconnect', 'rapia_status', 'rapia_system_save',
+    'rapia_log', 'rapia_cts_create', 'rapia_read_other', 'rapia_vsp'];
+  for (const n of names) for (const u of read(n).match(/rapia_[a-z_]+/g) ?? []) assert.ok(defined.includes(u), `${n}: ${u}`);
+});
+
+test('terminal commands in skills exist in the usage text', () => {
+  const re = /\brapia (system|permissions|tools|vsp|log|doctor|setup)(?: ([a-z-]+))?/g;
+  for (const n of names) {
+    for (const m of read(n).matchAll(re)) {
+      const cmd = m[2] ? `rapia ${m[1]} ${m[2]}` : `rapia ${m[1]}`;
+      assert.ok(USAGE.includes(cmd), `${n}: ${cmd}`);
+    }
+  }
+});
+
+test('no Hanja and no emoji in skills', () => {
+  for (const n of names) assert.equal(/[一-鿿\u{1F300}-\u{1FAFF}]/u.test(read(n)), false, n);
+});
+
+test('item 1: gitattributes forces LF for text', () => {
+  const g = fs.readFileSync(new URL('../.gitattributes', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  assert.ok(g.startsWith('* text=auto eol=lf\n'));
+  assert.ok(g.includes('bin/rapia.cmd text eol=crlf'));
+});
+
+test('item 2: universal SAP tool is unusable', () => {
+  for (const n of ['connect', 'cts']) assert.match(read(n), /범용 `SAP` 도구는 사용할 수 없/, n);
+});
+
+test('item 3: refusals are reported and never worked around', () => {
+  for (const n of ['connect', 'cts']) assert.match(read(n), /RAPIA가 거절한 일은 .*우회하지 않/, n);
+  has('connect', '주 연결을 그 시스템으로 바꾸지 않', '이번 세션', '`unblock`을 권하지 않');
+});
+
+test('item 4: TMP only when sure', () => {
+  assert.match(read('cts'), /로컬이라고 말했거나[\s\S]*패키지를 읽어 `\$TMP`로 확인한 경우에만/);
+  has('cts', '확실하지 않으면');
+});
+
+test('item 5: definition of a task', () => {
+  has('cts', '사용자의 요청 하나', '다른 프로그램이나 패키지', '다른 시스템', '다시 묻습니다', '그 작업 안에서는');
+});
+
+test('item 6: cookie registration', () => {
+  has('systems', 'rapia system add', '`cookie`', '쿠키 파일 위치를 출력');
+});
+
+test('item 7: the user runs terminal commands', () => {
+  for (const n of ['doctor', 'systems']) has(n, '사용자가 직접 실행', '`permissions migrate`를 직접 실행하지 않');
+  has('systems', '`rapia doctor`와 `rapia log`는 읽기 전용이라 에이전트가 직접 실행해도 됩니다');
+});
+
+test('item 8: no unverified task-number claim', () => {
+  assert.ok(!read('cts').includes('하위 태스크'));
+  has('cts', 'CTS 번호가 필요하다');
+});
+
+test('item 9: passwords never repeated', () => {
+  for (const n of names) assert.match(read(n), /되풀이하지 않고[^\n]*명령줄에/, n);
+});
+
+test('item 10: rapia_system_save described per schema', () => {
+  has('systems', '대화로는 이름을 바꿀 수 없', '`customer`', '`env`', '`client`', '`sid`', '`language`', '`user`',
+    '`https://`', '3자리', 'dev, qa, prd', '기본 인증 방식으로 등록', 'basic이나 cookie');
+  assert.ok(!/이름[^\n]*고칩니다/.test(read('systems')));
+});
+
+test('item 11: connect arguments and read rule', () => {
+  has('connect', '`system`', '목록 번호나 이름', '현재 연결(과 같은 시스템의 보조 연결)을 끝냅니다', '이미 연결된 시스템이면 거절',
+    'Get, Search, Grep, List, Find, Compare, Analyze, Check, UI5Get, UI5List', 'SyntaxCheck, RunQuery, GitTypes, PrettyPrint', '`GetSource`');
+});
+
+test('item 12: cts create needs writable connection; wrong target stops', () => {
+  has('cts', '읽기 전용이 아닌', '다른 시스템이면 즉시 멈추');
+});
+
+test('item 13: doctor openwiki sentence matches doctor output', () => {
+  has('doctor', '주의 항목', 'npm install -g openwiki@latest', '사용자가 올리라고 할 때만');
+});
+
+test('item 14: descriptions carry trigger words', () => {
+  const need = {
+    cts: ['WriteSource', 'EditSource', 'CreateTable', 'CreatePackage', 'ImportFromFile', 'Activate', 'CTS 번호가 없'],
+    systems: ['시스템 등록', '비번 설정', '주소 변경', '읽기 전용', '로그인 막힘 해제', '기존 설정 가져오기'],
+    doctor: ['설치 점검', '연결이 안 될 때', '허용 창'],
+    connect: ['연결'],
+  };
+  for (const [n, words] of Object.entries(need)) {
+    assert.ok(!desc(n).includes(': '), `${n} colon`);
+    for (const w of words) assert.ok(desc(n).includes(w), `${n}: ${w}`);
+  }
+});
+
+// --- Final review: I2, I5, M10, M14 in the skills ---
+
+test('final review: skills say terminal-only commands are refused outside a real terminal and show the new rules', () => {
+  has('systems', '실제 터미널이 아니면', 'rapia system options "<이름>" -- <옵션>', '--allowed-packages <패키지>', '--block-free-sql', '--disallowed-ops <글자>',
+    'rapia system export <파일>', 'rapia system import <파일>', '`sid`, `client`는 대화로 바꿀 수 없습니다', '항상 saml');
+  has('doctor', '실제 터미널이 아니면 거절');
+  has('cts', '아직 확인하지 못했습니다', '[RAPIA 경고]', 'CallRFC', 'Release로 시작', 'Remove, Drop, Undeploy, Purge');
+  has('connect', 'SAP가 로그인을 거부했습니다', '읽기 전용으로 등록돼 있습니다');
+});
+
+test('cli usability: the systems skill documents system edit, the list shown by system add, and setup path', () => {
+  has('systems', 'rapia system edit', '등록된 시스템 목록을 먼저 보여', '- 입력 시 지움', '이름 바꾸기',
+    'rapia setup path', '이 폴더를 사용자 PATH에 등록할까요?', '전체 경로', 'setup path`를 직접 실행하지 않');
+});
+
+test('cli usability: the doctor skill explains the PATH line and leaves setup path to the user', () => {
+  has('doctor', 'PATH 등록', 'rapia setup path', 'setup path`를 직접 실행하지 않', '전체 경로');
+});
+
+test('0.3.1: the skills write full-path commands in the PowerShell form and explain the editor restart', () => {
+  for (const name of ['systems', 'doctor']) {
+    const t = read(name);
+    assert.ok(t.includes('& "<전체 경로>"'), name);
+    assert.equal(/(?<!& )"<전체 경로>"/.test(t), false, name);
+  }
+  has('systems', '$env:Path += ";<폴더>"', '에디터를 완전히 종료했다가 다시 켜야', '이 프로그램을 다시 시작하면 적용');
+});
+
+test('list skill only shows the list; connect takes a number or name written in the request and otherwise asks', () => {
+  has('list', '`rapia_systems`를 부릅니다', '그대로 보여줍니다', '/rapia:connect <번호>', '`rapia_connect`를 부르지 않습니다', '묻거나 권하지 않습니다');
+  assert.ok(desc('list').includes('목록') && !desc('list').includes(': '));
+  has('connect', '`/rapia:connect 2`', '`/rapia:list`', '목록을 보여주거나 묻지 않고 바로 3번으로', '사용자의 답을 기다립니다',
+    '대상을 짐작하지 않습니다', '등록된 시스템이 하나뿐이어도 묻습니다', '사용자가 적은 그대로 넘깁니다');
+});

@@ -1,0 +1,573 @@
+// The relay MCP server: own rapia_* tools plus the tools of the vsp child for the connected system.
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { isMainModule } from './is-main.mjs';
+import { createLineReader, writeMessage } from './jsonrpc.mjs';
+import { dataPath } from './paths.mjs';
+import { readJson, getSetting } from './store.mjs';
+import {
+  listSystems, upsertSystem, describeSystem, PROTECTED_FIELDS, SYSTEMS_UNREADABLE, SAP_USER_ID_RE, TRANSPORT_TARGET_RE,
+  TRANSPORT_TARGET_MESSAGE, SOFTWARE_COMPONENT_RE, nameInCommand, nameNote,
+} from './systems.mjs';
+import { createLogger, readEvents, formatEvent, objectOf } from './log.mjs';
+import { startVspChild, redactText } from './vsp-child.mjs';
+import { createConnectionManager, createLoginGuard, VERBOSE_MAX } from './primary.mjs';
+import { createSecondary } from './secondary.mjs';
+import {
+  createCtsCreator, CTS_TOOL, CTS_PACKAGE_REQUIRED, CTS_OWNER_UNKNOWN, CTS_TARGET_UNKNOWN, ctsOwnerHint, ctsSeveralTargets,
+  isTaskOwnerRefusal, onSeparateLines, ownersOf, targetsOf, ctsSeveralOwners, ctsLookupFailed, ctsOwnerSaved, ctsTargetSaved,
+  ctsTargetVerified, ctsTargetUnverified, ctsTargetMismatch, sameTarget, createdTransportOf, transportTargetOf,
+} from './cts-create.mjs';
+import { OWN_TOOLS, OWN_NAMES, LOG_LIMIT_MAX } from './own-tools.mjs';
+import {
+  ensureShim, shimDir, terminalCommandPath, pathHasDir, pathValueOf, registryHasShimDir, pasteCommand, realPathSetup,
+} from './shim.mjs';
+import { vspFunctions, createVspTool, VSP_CHECK_MS } from './vsp-tool.mjs';
+import {
+  MSG, refusalFor, applyTransportRule, validateCallParams, unblockedFrom, visibleChildTools,
+  universalToolName, redactDeep, sidClient, isWriteTool, decorateResult, resultText, needsSoftwareComponent,
+  givenSoftwareComponent,
+} from './guards.mjs';
+
+const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+const RAPIA_VERSION = (() => {
+  try { return JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version || '0'; } catch { return '0'; }
+})();
+
+const NOT_CONNECTED = '연결된 시스템이 없습니다. 먼저 rapia_systems로 목록을 보고 rapia_connect로 연결하세요.';
+const PROTECTED_NOTE = '주소, SID, 클라이언트, 환경, 인증 방식, 쿠키 파일, 읽기 전용, 추가 옵션은 기존 시스템에서는 터미널에서만 바꿀 수 있습니다.';
+const AUTH_NOTE = '인증 방식은 대화로 정할 수 없습니다. 대화로 만든 시스템은 saml 방식으로 등록됩니다. basic이나 cookie 시스템은 터미널에서 rapia system add로 등록하세요.';
+const LOG_LIMIT_DEFAULT = 50;
+const SWITCH_WAIT_MS = 10000;
+
+/**
+ * @param {{
+ *   input: import('node:stream').Readable, output: import('node:stream').Writable, env?: object,
+ *   resolveVsp?: () => Promise<{ path: string, version?: string, managed?: boolean } | { error: string }>,
+ *   vsp?: { resolveVsp?, checkUpdate?, installVsp?, updateVsp?, rollbackVsp?, recordedVersion? }, vspCheckMs?: number,
+ *   spawnLaunch?: typeof startVspChild, now?: () => number, switchWaitMs?: number,
+ * }} deps resolveVsp wins over vsp.resolveVsp; both default to src/vsp-manager.mjs. vspCheckMs: the longest
+ *   wait for the update check after a connect.
+ * @returns {{ done: Promise<void>, tick: () => Promise<void> }} tick: runs the secondary idle check once
+ */
+export function createRelay(deps) {
+  const { input, output, spawnLaunch = startVspChild, switchWaitMs = SWITCH_WAIT_MS } = deps;
+  const env = deps.env || process.env;
+  const platform = deps.platform || process.platform;
+  const vspFns = vspFunctions(deps, env);
+  const resolveVsp = vspFns.resolve;
+  const now = deps.now || (() => Date.now());
+  const secrets = new Set(); // passwords of systems tried in this session
+  const log = createLogger({ env, now: () => new Date(now()), secrets: () => [...secrets] });
+
+  let advertised = null; // tool-name key last given (or implied) to the client
+  let ended = false;
+  const inflight = new Set(); // request handlers still running
+  let resolveDone;
+  const done = new Promise((r) => { resolveDone = r; });
+
+  const redact = (t) => redactText(t, [...secrets]);
+  const send = (msg) => { try { writeMessage(output, msg); } catch { /* output gone */ } };
+  const reply = (id, result) => send({ jsonrpc: '2.0', id, result });
+  const replyError = (id, code, message) => send({ jsonrpc: '2.0', id, error: { code, message } });
+
+  function toolResult(textValue, isError = false) {
+    const r = { content: [{ type: 'text', text: redact(textValue) }] };
+    if (isError) r.isError = true;
+    return r;
+  }
+
+  /** Every string of a result or notification (text, resource text, structuredContent) without session secrets. */
+  const redactAll = (value) => (secrets.size === 0 ? value : redactDeep(value, redact));
+
+  function unblocked() {
+    try { return unblockedFrom(getSetting('unblockedTools')); } catch { return []; }
+  }
+
+  function cachedTools() {
+    try {
+      if (!getSetting('showToolsBeforeConnect')) return [];
+      const cache = readJson(dataPath('cache', 'vsp-tools.json'), null);
+      return cache && Array.isArray(cache.tools) ? cache.tools : [];
+    } catch { return []; }
+  }
+
+  function currentTools() {
+    const child = mgr.current ? mgr.current.tools : cachedTools();
+    return [...OWN_TOOLS, ...visibleChildTools(child, unblocked())];
+  }
+
+  const namesKey = (tools) => tools.map((t) => t.name).sort().join('\n');
+
+  function notifyIfChanged() {
+    const key = namesKey(currentTools());
+    if (advertised !== null && key !== advertised) {
+      advertised = key;
+      send({ jsonrpc: '2.0', method: 'notifications/tools/list_changed' });
+    }
+  }
+
+  const guard = createLoginGuard({ log, redact });
+  const managerDeps = {
+    log, env, now, switchWaitMs, resolveVsp, spawnLaunch, secrets, redact, redactAll, toolResult, guard, isEnded: () => ended,
+  };
+  // A main connect to the system the secondary is on stops the secondary first (sec is defined below).
+  const mgr = createConnectionManager({ ...managerDeps, notifyIfChanged, sendNotification: send, beforeConnect: (s) => sec.stopIfOn(s) });
+
+  function callFields(systemName, tool, args) {
+    const fields = { system: systemName, tool, object: objectOf(args, tool), write: isWriteTool(tool) };
+    if (log.verbose) {
+      try { fields.args = JSON.stringify(args ?? {}).slice(0, VERBOSE_MAX); } catch { /* unserializable */ }
+    }
+    return fields;
+  }
+
+  const sec = createSecondary({
+    manager: createConnectionManager({ ...managerDeps, secondary: true }),
+    primary: mgr, guard, log, now, isEnded: () => ended, callFields, toolResult, switchWaitMs,
+  });
+
+  const cts = createCtsCreator({ log, env, resolveVsp, spawnLaunch, secrets, redact, guard, isEnded: () => ended });
+
+  const vspTool = createVspTool({
+    fns: vspFns, env, log, checkMs: deps.vspCheckMs ?? VSP_CHECK_MS, primary: mgr, secondary: sec, notifyIfChanged,
+    isEnded: () => ended, toolResult,
+  });
+
+  /** rapia_connect; a successful connect gets one more line when a newer vsp exists. */
+  async function connectTool(args) {
+    const r = await mgr.enqueue(() => mgr.connect(args.system));
+    if (r.isError) return r;
+    const notice = await vspTool.updateNotice();
+    if (notice) r.content[r.content.length - 1].text += `\n${notice}`;
+    return r;
+  }
+
+  /** A call the relay answers itself without forwarding; logged once. */
+  function refuse(conn, tool, args, refusal) {
+    log.event('tool_call', { ...callFields(conn ? conn.system.name : undefined, tool, args), ok: false, blocked: refusal.blocked });
+    return toolResult(refusal.text, true);
+  }
+
+  function systemsTool() {
+    let systems;
+    try {
+      systems = listSystems();
+    } catch (e) {
+      if (e && e.code === SYSTEMS_UNREADABLE) return toolResult(MSG.systemsUnreadable, true);
+      throw e;
+    }
+    if (systems.length === 0) {
+      return toolResult('등록된 시스템이 없습니다. 터미널에서 rapia system add 명령으로 등록하세요.');
+    }
+    const lines = systems.map((s, i) => `${i + 1}. ${describeSystem(s)}`);
+    lines.push(`현재: ${mgr.current ? freshRecord(mgr.current.system).name : '연결 없음'}`);
+    return toolResult(lines.join('\n'));
+  }
+
+  /** The registry's current record of a connected system (it may have changed since the connect), else system. */
+  function freshRecord(system) {
+    try {
+      return listSystems().find((x) => x.id === system.id) || system;
+    } catch {
+      return system;
+    }
+  }
+
+  async function statusTool() {
+    const lines = [];
+    const primary = mgr.current;
+    // Never runs vsp: the connection's version, else the recorded or last resolved one.
+    let vspVersion = (primary && primary.vspVersion) || vspTool.knownVersion();
+    if (!vspVersion) vspVersion = env.RAPIA_VSP_PATH ? '확인 전(rapia_vsp status로 확인)' : '설치 안 됨';
+    if (primary) {
+      const s = primary.system;
+      lines.push(`현재 시스템: ${freshRecord(s).name}`);
+      if (s.customer) lines.push(`고객사: ${s.customer}`);
+      lines.push(`환경: ${String(s.env || '').toUpperCase()}`);
+      lines.push(`SID/클라이언트: ${sidClient(s)}`);
+      lines.push(primary.readOnly ? '읽기 전용' : '쓰기 가능');
+      lines.push(`인증 방식: ${s.auth}`);
+      const record = freshRecord(s);
+      if (record.sapUser) lines.push(`SAP 사용자 ID: ${record.sapUser}`);
+      if (record.transportTarget) lines.push(`CTS 대상: ${record.transportTarget}`);
+      if (record.softwareComponent) lines.push(`소프트웨어 컴포넌트: ${record.softwareComponent}`);
+    } else {
+      lines.push('현재 시스템: 연결 없음');
+    }
+    const secondaryLine = sec.statusLine();
+    if (secondaryLine) lines.push(secondaryLine);
+    lines.push(`vsp 버전: ${vspVersion}`);
+    const command = terminalCommandPath(platform);
+    lines.push(`터미널 명령: ${command}`);
+    // Judged from this relay process's own PATH, then from the user Path in the registry (deps.readUserPath, given
+    // by the relay entry on Windows): registered there means it takes effect once this program is restarted.
+    if (pathHasDir(pathValueOf(env), shimDir(), platform)) lines.push('PATH 등록: 됨');
+    else if (await registryHasShimDir(deps.readUserPath, platform, env)) lines.push('PATH 등록: 됨 (이 프로그램을 다시 시작하면 적용)');
+    else lines.push(`PATH 등록: 안 됨 (터미널에서 ${pasteCommand(command, 'setup path', platform)})`);
+    return toolResult(lines.join('\n'));
+  }
+
+  function systemSaveTool(args) {
+    const input = {};
+    // auth is never taken from the conversation: a system created here is always saml.
+    for (const k of ['name', 'customer', 'env', 'url', 'client', 'sid', 'language', 'user', 'sapUser', 'transportTarget', 'softwareComponent', ...PROTECTED_FIELDS]) {
+      if (k !== 'auth' && args[k] !== undefined) input[k] = args[k];
+    }
+    const authGiven = Object.hasOwn(args, 'auth');
+    let r;
+    try {
+      r = upsertSystem(input);
+    } catch (e) {
+      if (e && e.code === SYSTEMS_UNREADABLE) return toolResult(MSG.systemsUnreadable, true);
+      return toolResult(authGiven ? `${e.message}\n${AUTH_NOTE}` : e.message, true);
+    }
+    const lines = [];
+    if (r.created) lines.push(`${r.system.name} 시스템을 등록했습니다.`);
+    else if (r.changed.length) lines.push(`${r.system.name} 시스템을 고쳤습니다: ${r.changed.join(', ')}`);
+    else lines.push(`${r.system.name} 시스템에서 바뀐 항목이 없습니다.`);
+    // Protected fields are ignored on update; on create only url, sid, client and env are taken.
+    const takenOnCreate = ['url', 'sid', 'client', 'env'];
+    const ignored = PROTECTED_FIELDS.filter((k) => k !== 'auth' && Object.hasOwn(args, k) && !(r.created && takenOnCreate.includes(k)));
+    if (ignored.length) lines.push(PROTECTED_NOTE);
+    if (authGiven) lines.push(AUTH_NOTE);
+    if (Object.hasOwn(args, 'password')) lines.push('비번은 대화로 받지 않습니다. 입력한 비번은 저장하지 않았습니다.');
+    lines.push(`비번은 터미널에서 rapia system set-password "${nameInCommand(r.system.name)}" 명령으로 등록하세요.${nameNote(r.system.name)}`);
+    if (r.created || r.changed.length) log.event('system_saved', { system: r.system.name, by: 'agent', created: r.created, changed: r.changed });
+    return toolResult(lines.join('\n'));
+  }
+
+  function logTool(args) {
+    const scope = args.scope ?? 'session';
+    const filter = {};
+    if (scope === 'session') filter.session = log.session;
+    else if (scope === 'today') { const d = new Date(now()); d.setHours(0, 0, 0, 0); filter.since = d; }
+    else if (scope !== 'all') return toolResult('scope는 session, today, all 중 하나여야 합니다.', true);
+    if (typeof args.system === 'string' && args.system !== '') filter.system = args.system;
+    if (args.errorsOnly === true) filter.errorsOnly = true;
+    if (args.writesOnly === true) filter.writesOnly = true;
+    const n = Number(args.limit);
+    filter.limit = Number.isInteger(n) && n > 0 ? Math.min(n, LOG_LIMIT_MAX) : LOG_LIMIT_DEFAULT;
+    const events = readEvents(filter);
+    return toolResult(events.length ? events.map(formatEvent).join('\n') : '해당하는 로그가 없습니다.');
+  }
+
+  /** The first line of a result's text, cut short (a failed lookup's reason). */
+  const shortReason = (result) => (resultText(result).split(/\r?\n/).map((l) => l.trim()).find(Boolean) || '원인 불명').slice(0, 200);
+
+  /**
+   * The owner and the transport target of a new transport request.
+   * Owner (the SAP user id of the task): the record's sapUser; for basic systems the login user; otherwise (saml or
+   * cookie without sapUser) the one distinct owner of the connection user's transports, saved as sapUser.
+   * Target: the explicit one when given; none when local; else the record's transportTarget; otherwise the one
+   * distinct target of those transports (empty ones and the local requests group ignored), saved as transportTarget.
+   * When something has to be found, ONE ListTransports call on the main child (with target grouping) serves both. It
+   * goes through the guarded forward path (block re-check, expiry, login rejection counting, tool_call event).
+   * Each lookup is logged as one cts_owner_detect / cts_target_detect event; the list's content is never returned.
+   * @returns {Promise<{ owner: string | null, target: string | null, targets: string[], owners: string[],
+   *   failed: string | null, saved: string[] }>} target '' means local; null means unknown (targets and owners: the
+   *   distinct values found then, for the refusal); failed: the short reason when the lookup itself failed;
+   *   saved: the answer lines for values found and saved in this call
+   */
+  async function ctsLookup(conn, { explicitTarget, local }) {
+    const record = freshRecord(conn.system);
+    const fresh = record !== conn.system;
+    let owner = record.sapUser || (conn.system.auth === 'basic' ? conn.system.user : null);
+    let target = explicitTarget || (local ? '' : null);
+    if (target === null && typeof record.transportTarget === 'string' && TRANSPORT_TARGET_RE.test(record.transportTarget)) {
+      target = record.transportTarget;
+    }
+    const needOwner = !owner;
+    const needTarget = target === null;
+    const none = { owner, target, targets: [], owners: [], failed: null, saved: [] };
+    if (!needOwner && !needTarget) return none;
+
+    let result = null;
+    let reason;
+    let failed = null;
+    if (conn.tools.some((t) => t && t.name === 'ListTransports')) {
+      const listArgs = { request_status: 'DR', targets: true };
+      result = await mgr.guardedCall(conn, {
+        params: { name: 'ListTransports', arguments: listArgs },
+        fields: callFields(conn.system.name, 'ListTransports', listArgs),
+        write: false,
+      });
+      if (!result || result.isError) {
+        reason = 'list_failed';
+        failed = shortReason(result);
+      }
+    } else {
+      reason = 'no_list_tool';
+    }
+    const extra = reason ? { reason } : {};
+    const save = (field, value) => {
+      if (!fresh) return false;
+      try {
+        upsertSystem({ name: record.name, [field]: value });
+        return true;
+      } catch { return false; } // used for this creation only
+    };
+
+    const saved = [];
+    let owners = [];
+    if (needOwner) {
+      owners = ownersOf(result);
+      owner = owners.length === 1 && SAP_USER_ID_RE.test(owners[0]) ? owners[0] : null;
+      const ok = owner ? save('sapUser', owner) : false;
+      if (ok) saved.push(ctsOwnerSaved(owner));
+      log.event('cts_owner_detect', { system: conn.system.name, found: owners.length, saved: ok, ...extra });
+    }
+    let targets = [];
+    if (needTarget) {
+      targets = targetsOf(result);
+      target = targets.length === 1 && TRANSPORT_TARGET_RE.test(targets[0]) ? targets[0] : null;
+      const ok = target ? save('transportTarget', target) : false;
+      if (ok) saved.push(ctsTargetSaved(target));
+      log.event('cts_target_detect', { system: conn.system.name, found: targets.length, saved: ok, ...extra });
+    }
+    return { owner, target, targets, owners, failed, saved };
+  }
+
+  /**
+   * Read the created request back on the main connection (GetTransport, guarded like any call) and say which target
+   * SAP reports. Without a read-back the requested target is shown as not confirmed; it is never shown as confirmed.
+   * @returns {Promise<string[]>} the answer lines
+   */
+  async function verifiedTargetLines(conn, created, requested, description) {
+    const no = createdTransportOf(created, description);
+    if (!no || !conn.tools.some((t) => t && t.name === 'GetTransport')) return [ctsTargetUnverified(requested)];
+    const getArgs = { transport: no };
+    let back = null;
+    try {
+      back = await mgr.guardedCall(conn, {
+        params: { name: 'GetTransport', arguments: getArgs },
+        fields: callFields(conn.system.name, 'GetTransport', getArgs),
+        write: false,
+      });
+    } catch { /* not confirmed */ }
+    const actual = transportTargetOf(back, no);
+    log.event('cts_target_verify', { system: conn.system.name, verified: actual !== null, same: actual !== null && sameTarget(actual, requested) });
+    // The read-back ended the main connection (expired or refused login): its answer says why, on one line.
+    const dropped = mgr.current !== conn && back && back.isError
+      ? [resultText({ content: (back.content || []).slice(0, 1) }).replace(/\s*\r?\n\s*/g, ' ').trim()].filter(Boolean)
+      : [];
+    if (actual === null) return [ctsTargetUnverified(requested), ...dropped];
+    const lines = [ctsTargetVerified(actual)];
+    if (!sameTarget(actual, requested)) lines.push(ctsTargetMismatch(requested, actual));
+    return lines;
+  }
+
+  /**
+   * The only path to vsp's hidden SAP tool: create a transport request, nothing else. The call goes to a short-lived
+   * child started for it alone (src/cts-create.mjs), never to the main connection's child.
+   */
+  async function ctsCreateTool(args) {
+    await mgr.idle();
+    const conn = mgr.current;
+    const description = typeof args.description === 'string' ? args.description.trim() : '';
+    const fields = { system: conn ? conn.system.name : undefined, tool: CTS_TOOL, object: description.slice(0, 200), write: true };
+    const no = (textValue, blocked) => {
+      log.event('tool_call', { ...fields, ok: false, blocked });
+      return toolResult(textValue, true);
+    };
+    if (!conn) return no(MSG.ctsNotConnected, 'not_connected');
+    if (conn.readOnly) return no(MSG.ctsReadOnly, 'read_only');
+    if (!description) return no(MSG.ctsNoDescription, 'no_description');
+    const pkg = typeof args.package === 'string' ? args.package.trim() : '';
+    if (!pkg) return no(CTS_PACKAGE_REQUIRED, 'no_package');
+    const sap = universalToolName(conn.tools);
+    if (!sap) return no(MSG.ctsUnsupported, 'no_cts_tool');
+    const explicitTarget = typeof args.target === 'string' ? args.target.trim() : '';
+    if (explicitTarget && !TRANSPORT_TARGET_RE.test(explicitTarget)) return no(TRANSPORT_TARGET_MESSAGE, 'bad_target');
+    const local = args.local === true;
+    const { owner, target, targets, owners, failed, saved } = await ctsLookup(conn, { explicitTarget, local });
+    const withSaved = (textValue) => [textValue, ...saved].join('\n');
+    // A failed lookup says so: the owner or target is not unknown, the list could not be read.
+    if ((!owner || target === null) && failed) return no(withSaved(ctsLookupFailed(failed)), 'lookup_failed');
+    const ownerUnknown = owners.length > 1 ? `${CTS_OWNER_UNKNOWN}\n${ctsSeveralOwners(owners)}` : CTS_OWNER_UNKNOWN;
+    const targetUnknown = targets.length > 1 ? `${CTS_TARGET_UNKNOWN}\n${ctsSeveralTargets(targets)}` : CTS_TARGET_UNKNOWN;
+    // Both unknown: both are said at once, so the user is asked one time.
+    if (!owner) return no(withSaved(target === null ? `${ownerUnknown}\n${targetUnknown}` : ownerUnknown), 'owner_unknown');
+    if (target === null) return no(withSaved(targetUnknown), 'target_unknown');
+    const creation = { type: 'create_transport', description, package: pkg, ...(target ? { target } : {}) };
+    const params = { name: sap, arguments: { action: 'system', params: creation } };
+    const started = now();
+    // The block message names the record's current name (it may have been renamed since the connect).
+    const r = await cts.create({ ...conn.system, name: freshRecord(conn.system).name }, params, { ownerUser: owner });
+    let result = r.result ? redactAll(r.result) : toolResult(r.text, true);
+    const add = (line) => ({ ...result, content: [...(Array.isArray(result.content) ? result.content : []), { type: 'text', text: line }] });
+    if (result && result.isError && isTaskOwnerRefusal(resultText(result))) result = add(ctsOwnerHint(owner));
+    for (const line of saved) result = add(line);
+    const createdOk = Boolean(result && !result.isError);
+    const done = { ...fields, ok: createdOk, ms: now() - started };
+    if (r.blocked) done.blocked = r.blocked;
+    try { done.bytes = Buffer.byteLength(JSON.stringify(result ?? null)); } catch { /* unserializable */ }
+    if (log.verbose) {
+      try { done.result = JSON.stringify(result ?? null).slice(0, VERBOSE_MAX); } catch { /* unserializable */ }
+    }
+    log.event('tool_call', done);
+    if (createdOk) for (const line of await verifiedTargetLines(conn, r.result, target, description)) result = add(line);
+    // RAPIA's lines go on lines of their own also in clients that join the text items without a separator.
+    return onSeparateLines(decorateResult(result, { tool: CTS_TOOL, system: conn.system, write: true }));
+  }
+
+  async function callOwnTool(name, args) {
+    switch (name) {
+      case 'rapia_systems': return systemsTool();
+      case 'rapia_connect': return connectTool(args);
+      case 'rapia_disconnect': {
+        const [r] = await Promise.all([mgr.enqueue(mgr.disconnect), sec.stop('user', { wait: true })]);
+        return r;
+      }
+      case 'rapia_status': return statusTool();
+      case 'rapia_system_save': return systemSaveTool(args);
+      case 'rapia_log': return logTool(args);
+      case 'rapia_cts_create': return ctsCreateTool(args);
+      case 'rapia_read_other': return sec.readOther(args);
+      case 'rapia_vsp': return vspTool.call(args);
+      default: throw new Error(`unknown own tool ${name}`);
+    }
+  }
+
+  async function callVspTool(params) {
+    await mgr.idle(); // a call that arrives during a switch waits for it
+    const conn = mgr.current;
+    const tool = params.name;
+    if (!conn) return refuse(null, tool, params.arguments, { text: NOT_CONNECTED, blocked: 'not_connected' });
+    const rule = applyTransportRule(tool, params.arguments, { readOnly: conn.readOnly, tools: conn.tools });
+    if (rule.text) return refuse(conn, tool, params.arguments, rule);
+    const forwarded = rule.args === params.arguments ? params : { ...params, arguments: rule.args };
+    const fields = callFields(conn.system.name, tool, params.arguments);
+    const call = { fields, write: isWriteTool(tool), tmp: rule.tmp === true };
+    if (needsSoftwareComponent(tool, forwarded.arguments)) return createPackageCall(conn, forwarded, call);
+    return mgr.guardedCall(conn, { params: forwarded, ...call });
+  }
+
+  /**
+   * CreatePackage for a transportable package, after every other rule passed. SAP needs a software component and
+   * does not take it from the parent package; vsp cannot read it, so the system record remembers it.
+   * Given in the call: forwarded unchanged, and learned on success when the record has none.
+   * Not given, remembered: filled in, and the answer says so. Not given, not remembered: refused, nothing forwarded.
+   */
+  async function createPackageCall(conn, params, call) {
+    const record = freshRecord(conn.system);
+    const given = givenSoftwareComponent(params.arguments);
+    if (given) {
+      const result = await mgr.guardedCall(conn, { params, ...call });
+      if (!(result && result.isError) && !record.softwareComponent && record !== conn.system) {
+        let saved = false;
+        try {
+          upsertSystem({ name: record.name, softwareComponent: given });
+          saved = true;
+        } catch { /* not a valid value: nothing is remembered */ }
+        log.event('software_component_saved', { system: conn.system.name, saved });
+      }
+      return result;
+    }
+    const remembered = typeof record.softwareComponent === 'string' && SOFTWARE_COMPONENT_RE.test(record.softwareComponent)
+      ? record.softwareComponent : '';
+    if (!remembered) return refuse(conn, params.name, params.arguments, { text: MSG.softwareComponentUnknown, blocked: 'software_component' });
+    const filled = { ...params, arguments: { ...params.arguments, software_component: remembered } };
+    const result = await mgr.guardedCall(conn, { params: filled, ...call });
+    const content = result && Array.isArray(result.content) ? result.content : [];
+    return { ...result, content: [...content, { type: 'text', text: MSG.softwareComponentFilled(remembered) }] };
+  }
+
+  /** params are validated: name is a non-empty string, arguments absent or a plain object. */
+  async function onToolsCall(params) {
+    const name = params.name;
+    if (OWN_NAMES.has(name)) return callOwnTool(name, params.arguments || {});
+    const refusal = refusalFor(name, unblocked());
+    if (refusal) return refuse(mgr.current, name, params.arguments, refusal);
+    return callVspTool(params);
+  }
+
+  async function handleRequest(msg) {
+    switch (msg.method) {
+      case 'initialize': {
+        const p = msg.params || {};
+        logSessionStart();
+        if (advertised === null) advertised = namesKey(currentTools());
+        return reply(msg.id, {
+          protocolVersion: p.protocolVersion,
+          capabilities: { tools: { listChanged: true } },
+          serverInfo: { name: 'rapia', version: RAPIA_VERSION },
+        });
+      }
+      case 'ping':
+        return reply(msg.id, {});
+      case 'tools/list': {
+        const tools = currentTools();
+        advertised = namesKey(tools);
+        return reply(msg.id, { tools });
+      }
+      case 'tools/call': {
+        const bad = validateCallParams(msg.params)
+          || (msg.params.name === 'rapia_read_other' ? sec.validate(msg.params.arguments || {}) : null);
+        if (bad) return replyError(msg.id, -32602, bad);
+        return reply(msg.id, await onToolsCall(msg.params));
+      }
+      default:
+        return replyError(msg.id, -32601, `지원하지 않는 메서드입니다: ${msg.method}`);
+    }
+  }
+
+  /** session_start with the vsp version known without running vsp (none for a user-specified vsp not yet resolved). */
+  function logSessionStart() {
+    let v = null;
+    try { v = vspTool.knownVersion(); } catch { /* omitted */ }
+    log.event('session_start', { rapiaVersion: RAPIA_VERSION, ...(v ? { vspVersion: v } : {}) });
+    // The shim follows this plugin copy; a failure is logged and never fails the session.
+    try {
+      const shim = ensureShim();
+      if (shim.error) log.event('shim_error', { reason: redact(shim.error).slice(0, 300) });
+    } catch { /* ignore */ }
+  }
+
+  async function handleMessage(msg) {
+    if (!msg || typeof msg !== 'object' || typeof msg.method !== 'string') return; // responses are not expected
+    const isRequest = msg.id !== undefined && msg.id !== null;
+    if (!isRequest) return; // notifications, including notifications/initialized
+    if (ended) return;
+    const work = handleRequest(msg);
+    inflight.add(work);
+    try {
+      await work;
+    } catch (e) {
+      log.event('relay_error', { method: msg.method, reason: redact(String(e && e.message)).slice(0, 300) });
+      replyError(msg.id, -32603, '중계 서버 내부 오류가 발생했습니다.');
+    } finally {
+      inflight.delete(work);
+    }
+  }
+
+  const reader = createLineReader(
+    (msg) => { handleMessage(msg).catch(() => {}); },
+    () => replyError(null, -32700, 'JSON 형식이 올바르지 않습니다.'),
+  );
+  input.on('data', (chunk) => { try { reader.push(chunk); } catch { /* handlers catch their own errors */ } });
+
+  function shutdown() {
+    if (ended) return;
+    ended = true;
+    vspTool.abort(); // a download in progress stops; a file replacement already under way finishes
+    mgr.enqueue(async () => {
+      await Promise.all([mgr.stop('session_end'), sec.stop('session_end'), cts.stopAll()]);
+      // Stopping the child settles pending vsp calls; let every answer go out before done.
+      await Promise.allSettled([...inflight]);
+      log.event('session_end', { rapiaVersion: RAPIA_VERSION });
+    }).then(resolveDone, resolveDone);
+  }
+  input.on('end', shutdown);
+  input.on('close', shutdown);
+  input.on('error', shutdown);
+
+  return { done, tick: sec.tick };
+}
+
+if (isMainModule(import.meta.url)) {
+  const relay = createRelay({ input: process.stdin, output: process.stdout, readUserPath: realPathSetup().readUserPath });
+  // No process.exit: pending stdout writes drain and the process ends when nothing is left to do.
+  relay.done.then(() => { process.exitCode = 0; });
+}

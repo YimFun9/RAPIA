@@ -1,0 +1,107 @@
+// Definitions of the relay's own rapia_* tools (names, Korean descriptions, input schemas).
+
+export const LOG_LIMIT_MAX = 200;
+
+const noInput = { type: 'object', properties: {}, additionalProperties: false };
+
+export const OWN_TOOLS = [
+  {
+    name: 'rapia_systems',
+    description: '등록된 SAP 시스템 목록과 현재 연결된 시스템을 보여줍니다.',
+    inputSchema: noInput,
+  },
+  {
+    name: 'rapia_connect',
+    description: 'SAP 시스템에 연결합니다. 이미 연결된 시스템이 있으면 끊고 새 시스템으로 바꿉니다.',
+    inputSchema: {
+      type: 'object',
+      properties: { system: { type: 'string', description: 'rapia_systems 목록의 번호 또는 시스템 이름' } },
+      required: ['system'],
+    },
+  },
+  {
+    name: 'rapia_disconnect',
+    description: '현재 SAP 시스템 연결을 끊습니다. 보조 조회 연결도 끊습니다.',
+    inputSchema: noInput,
+  },
+  {
+    name: 'rapia_status',
+    description: '현재 연결 상태(시스템, 읽기 전용 여부, 인증 방식, vsp 버전, 터미널 명령 위치)를 보여줍니다.',
+    inputSchema: noInput,
+  },
+  {
+    name: 'rapia_system_save',
+    description: 'SAP 시스템을 등록하거나 정보를 고칩니다. 비번은 받지 않으며 터미널에서 등록해야 합니다. 이 도구로 만든 시스템의 인증 방식은 항상 saml입니다. 주소, SID, 클라이언트, 환경, 인증 방식 등 보호 항목은 기존 시스템에서 바꿀 수 없습니다. 환경은 새 시스템을 만들 때만 정합니다.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', description: '시스템 이름' },
+        customer: { type: 'string', description: '고객사' },
+        env: { type: 'string', enum: ['dev', 'qa', 'prd'], description: '환경 (새 시스템에만 적용)' },
+        url: { type: 'string', description: 'https:// 로 시작하는 주소 (새 시스템에만 적용)' },
+        client: { type: 'string', description: '클라이언트 (숫자 3자리, 새 시스템에만 적용)' },
+        sid: { type: 'string', description: 'SID (영숫자 3자, 새 시스템에만 적용)' },
+        language: { type: 'string', description: '로그인 언어 (영문 2자)' },
+        user: { type: 'string', description: '로그인 아이디 (SAML이면 보통 이메일 주소)' },
+        sapUser: { type: 'string', description: 'SAP 사용자 ID (CTS 작업 소유자, 영문/숫자/밑줄 12자 이내). 로그인 아이디와 다를 수 있으며 로그인에는 쓰지 않습니다' },
+        transportTarget: { type: 'string', description: 'CTS 대상 (새 CTS가 놓이는 이관 대상, 예: /XXX_ATO/, 30자 이내). 빈 값이면 지웁니다' },
+        softwareComponent: { type: 'string', description: '소프트웨어 컴포넌트 (새 이관용 패키지에 넣는 값, 예: ZCUSTOM_DEVELOPMENT, 영문/숫자/밑줄/슬래시 30자 이내). 사용자에게 받은 값만 넣고 지어내지 마세요. 빈 값이면 지웁니다' },
+      },
+      required: ['name'],
+    },
+  },
+  {
+    name: 'rapia_log',
+    description: 'RAPIA 사건 로그를 보여줍니다. 기본은 이번 세션의 로그입니다.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        scope: { type: 'string', enum: ['session', 'today', 'all'], description: '범위 (기본 session)' },
+        system: { type: 'string', description: '시스템 이름으로 거르기' },
+        errorsOnly: { type: 'boolean', description: '오류만' },
+        writesOnly: { type: 'boolean', description: '쓰기 도구 호출만' },
+        limit: { type: 'integer', minimum: 1, maximum: LOG_LIMIT_MAX, description: '최대 줄 수 (기본 50)' },
+      },
+    },
+  },
+  {
+    name: 'rapia_cts_create',
+    description: '연결된 시스템에 새 CTS(트랜스포트 요청)를 만듭니다. 사용자가 "사용할 CTS가 없다"고 답하고 새 CTS의 설명을 알려준 뒤에만 호출하세요. 설명을 지어내지 마세요. CTS 릴리즈는 사용자가 직접 하며 어떤 도구로도 하지 않습니다.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        description: { type: 'string', description: '사용자가 알려준 새 CTS의 설명' },
+        package: { type: 'string', description: '고치려는 오브젝트의 패키지. SearchObject로 조회해 넘기고 지어내지 마세요' },
+        target: { type: 'string', description: 'CTS 대상(예: /XXX_ATO/). 사용자가 대상을 말한 경우에만 넘기고 지어내지 마세요. 없으면 RAPIA가 등록 값이나 사용자의 기존 CTS에서 찾습니다' },
+        local: { type: 'boolean', description: '대상 없는 로컬 요청(이관할 수 없음)으로 만듭니다. 사용자가 로컬 요청을 명시적으로 요청한 경우에만 true로 넘기세요' },
+      },
+      required: ['description', 'package'],
+    },
+  },
+  {
+    name: 'rapia_read_other',
+    description: '현재 연결은 그대로 두고, 다른 등록 시스템(예: QA)에서 읽기 도구 하나를 읽기 전용 보조 연결로 부릅니다. 쓰기 도구는 부를 수 없습니다.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        system: { type: 'string', description: 'rapia_systems 목록의 번호 또는 시스템 이름 (현재 연결과 다른 시스템)' },
+        tool: { type: 'string', description: '부를 읽기 도구 이름 (예: GetSource)' },
+        arguments: { type: 'object', description: '그 도구에 넘길 인자' },
+      },
+      required: ['system', 'tool'],
+    },
+  },
+  {
+    name: 'rapia_vsp',
+    description: 'RAPIA가 쓰는 vsp(SAP 연결 프로그램)를 확인하거나 설치, 업데이트, 되돌리기를 합니다. status는 읽기만 합니다. install은 GitHub(oisee/vibing-steampunk)에서 vsp 실행 파일을 내려받으므로 사용자가 동의한 뒤에만 부르세요. update와 rollback은 사용자가 요청할 때만 부르세요. install, update, rollback은 연결(보조 조회 연결 포함)이 있으면 먼저 끊습니다.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['status', 'install', 'update', 'rollback'], description: 'status(확인), install(설치), update(업데이트), rollback(이전 버전으로 되돌리기)' },
+      },
+      required: ['action'],
+    },
+  },
+];
+export const OWN_NAMES = new Set(OWN_TOOLS.map((t) => t.name));
+
