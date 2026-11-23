@@ -15,6 +15,8 @@ export const WORK_MSG = Object.freeze({
   lookupFailed: (name, reason) => `${name}이(가) 이미 있는 오브젝트인지 확인하지 못해 SAP에 쓰지 않았습니다(${reason}). 다시 시도하거나, 사용자에게 이 이름을 확인받은 뒤 rapia_work_names로 등록하면 쓸 수 있습니다.`,
   pending: (n) => `[RAPIA] 작업이 끝나면 rapia_app_history로 이력을 기록하세요 (기록하지 않은 쓰기 ${n}건).`,
   ctsAutoDeclared: (no) => `[RAPIA] 이 작업의 CTS를 ${no}(으)로 정했습니다.`,
+  ctsKept: (declared, created) => `[RAPIA] 이 작업에는 이미 CTS ${declared}가 정해져 있어 새 CTS ${created}(으)로 바꾸지 않았습니다. 새 CTS를 쓰려면 사용자에게 묻고, 사용자가 바꾸라고 한 뒤에만 rapia_work_cts로 바꾸세요.`,
+  nameUnknown: (tool) => `${tool}가 만들 오브젝트의 이름을 알 수 없어 SAP에 쓰지 않았습니다. 이 도구로 새 오브젝트를 만들어야 하면 사용자에게 알리세요.`,
   ctsNotConnected: '연결된 시스템이 없습니다. 먼저 rapia_connect로 연결하세요.',
   ctsReadOnly: '이 시스템은 읽기 전용이라 CTS를 정할 수 없습니다.',
   ctsBad: 'transport는 CTS 번호(예: ABCK900001) 또는 "$TMP"여야 합니다.',
@@ -33,7 +35,7 @@ export function createWorkState() {
     cts: null, // '<number>' upper case or '$TMP'
     ctsSystemId: null, // the system the CTS was declared on
     names: new Set(), // registered new object names (upper case)
-    known: new Set(), // names found to exist on the connected system in this session
+    known: new Set(), // 'TYPE:NAME' keys found to exist on the connected system in this session
     pending: 0,
     systemId: null, // the system of the last successful connect
   };
@@ -71,27 +73,51 @@ const lower = (s) => String(s).toLowerCase();
 const str = (v) => (typeof v === 'string' ? v.trim() : '');
 
 /**
- * Whether a write tool can create an object, and the object name when one can be told (upper case, or null).
- * WriteSource creates unless mode is update or only one method is written; CreateTable, CreatePackage and every other
- * Create* tool take the name in `name`; ImportFromFile names the object by the file name before the first dot.
+ * Whether a write tool can create an object, the object name when one can be told (upper case, or null) and the
+ * object type when one can be told (upper case ADT main type such as CLAS, DDLS, TABL, DEVC, FUGR, or FUNC for a
+ * function module; null when unknown).
+ * - WriteSource: always checked (mode and method are not trusted), name and object_type from the arguments.
+ * - ImportFromFile: name and type from the file name (abapGit style, # stands for a namespace slash).
+ * - CloneObject: the new object is target_name, its type object_type.
+ * - CreateTable: TABL; CreatePackage: DEVC; every other Create* tool: name only.
+ * - DeployZip and Install* tools create objects whose names the call does not give: creates, no name.
  * EditSource and every other tool never create.
- * @returns {{ creates: boolean, name: string | null }}
+ * @returns {{ creates: boolean, name: string | null, type: string | null }}
  */
 export function createdObjectOf(tool, args) {
   const a = args && typeof args === 'object' ? args : {};
   const t = lower(tool);
   const upper = (v) => (v ? v.toUpperCase() : null);
-  if (t === 'writesource') {
-    if (lower(str(a.mode)) === 'update' || str(a.method)) return { creates: false, name: null };
-    return { creates: true, name: upper(str(a.name)) };
-  }
-  if (t === 'importfromfile') {
-    const file = str(a.file_path);
-    const base = file ? path.basename(file.replace(/\\/g, '/')) : '';
-    return { creates: true, name: upper(base.split('.')[0].trim()) };
-  }
-  if (t.startsWith('create') || t === 'cloneobject') return { creates: true, name: upper(str(a.name)) };
-  return { creates: false, name: null };
+  const none = { creates: false, name: null, type: null };
+  if (t === 'writesource') return { creates: true, name: upper(str(a.name)), type: upper(str(a.object_type)) };
+  if (t === 'importfromfile') return { creates: true, ...importedObjectOf(str(a.file_path)) };
+  if (t === 'cloneobject') return { creates: true, name: upper(str(a.target_name)), type: upper(str(a.object_type)) };
+  if (t === 'createtable') return { creates: true, name: upper(str(a.name)), type: 'TABL' };
+  if (t === 'createpackage') return { creates: true, name: upper(str(a.name)), type: 'DEVC' };
+  if (t.startsWith('create')) return { creates: true, name: upper(str(a.name)), type: null };
+  if (t === 'deployzip' || t.startsWith('install')) return { creates: true, name: null, type: null };
+  return none;
+}
+
+// File kinds ImportFromFile takes (the part after the object name), and the object type each one creates or changes.
+const FILE_TYPES = [
+  [/^prog\.abap$/, 'PROG'], [/^clas(\.[a-z_]+)?\.abap$/, 'CLAS'], [/^intf\.abap$/, 'INTF'], [/^fugr\.abap$/, 'FUGR'],
+  [/^func\.abap$/, 'FUNC'], [/^ddls\.asddls$/, 'DDLS'], [/^bdef\.asbdef$/, 'BDEF'], [/^srvd\.srvdsrv$/, 'SRVD'],
+];
+
+/**
+ * The object of an ImportFromFile file name: `<name>.<kind>` as in FILE_TYPES. A function module in the abapGit
+ * form `<group>.fugr.<module>.abap` is the module (FUNC), not its group. `#` in a name is a namespace slash.
+ * @returns {{ name: string | null, type: string | null }}
+ */
+function importedObjectOf(file) {
+  const base = file ? path.basename(file.replace(/\\/g, '/')).trim() : '';
+  const parts = base.toLowerCase().split('.');
+  const nameOf = (s) => (s ? s.replace(/#/g, '/').toUpperCase() : null);
+  if (parts.length === 4 && parts[1] === 'fugr' && parts[3] === 'abap') return { name: nameOf(parts[2]), type: 'FUNC' };
+  const kind = parts.slice(1).join('.');
+  const hit = FILE_TYPES.find(([re]) => re.test(kind));
+  return { name: nameOf(parts[0]), type: hit ? hit[1] : null };
 }
 
 /** The JSON value of a result text, or of its part from the first [ or {; undefined when none parses. */
@@ -105,25 +131,54 @@ function looseJson(text) {
   return undefined;
 }
 
-const NAME_KEYS = new Set(['name', 'objectname', 'object_name']);
+const NAME_KEYS = ['name', 'objectname', 'object_name'];
+const TYPE_KEYS = ['type', 'objecttype', 'object_type'];
+const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+/** The value of the first own key of o whose lower-case form is in keys, when it is a string. */
+const field = (o, keys) => {
+  for (const [k, v] of Object.entries(o)) if (keys.includes(k.toLowerCase()) && typeof v === 'string') return v.trim();
+  return null;
+};
 
 /**
- * Whether a SearchObject answer lists an object with exactly this name (any case): true or false, or null when the
- * answer cannot be read (not JSON, or JSON without a list or object).
+ * The hit entries of a search answer: the objects of a top-level list, or of a list held directly by a top-level
+ * object (for example { "results": [...] }). Nested values below an entry never count. null when there is none.
  */
-export function searchLists(text, name) {
+function hitEntries(value) {
+  if (Array.isArray(value)) return value.filter(isObj);
+  if (isObj(value)) {
+    const list = Object.values(value).find((v) => Array.isArray(v));
+    if (list) return list.filter(isObj);
+    if (field(value, NAME_KEYS) !== null) return [value]; // a single hit object
+  }
+  return null;
+}
+
+/**
+ * Whether an ADT search type (for example CLAS/OC, DDLS/DF, FUGR/FF) is the expected object type. FUNC is a function
+ * module (FUGR/FF); FUGR is a function group (FUGR but not FUGR/FF); every other type compares the part before '/'.
+ */
+export function sameObjectType(hitType, expected) {
+  const full = hitType.toUpperCase();
+  const main = full.split('/')[0];
+  if (expected === 'FUNC') return full === 'FUGR/FF';
+  if (expected === 'FUGR') return main === 'FUGR' && full !== 'FUGR/FF';
+  return main === expected;
+}
+
+/**
+ * Whether a SearchObject answer lists the object: a top-level hit with exactly this name (any case) and, when both
+ * the expected type and the hit's type are known, the same type. null when the answer cannot be read (not JSON, or
+ * no list of hits).
+ */
+export function searchLists(text, name, type = null) {
   const value = looseJson(String(text ?? '').trim());
-  if (value === undefined || value === null || typeof value !== 'object') return null;
-  const found = [];
-  const walk = (v) => {
-    if (Array.isArray(v)) { v.forEach(walk); return; }
-    if (v && typeof v === 'object') {
-      for (const [k, x] of Object.entries(v)) {
-        if (typeof x === 'string' && NAME_KEYS.has(k.toLowerCase())) found.push(x.trim().toUpperCase());
-        else walk(x);
-      }
-    }
-  };
-  walk(value);
-  return found.includes(name);
+  const entries = value === undefined ? null : hitEntries(value);
+  if (!entries) return null;
+  return entries.some((e) => {
+    const n = field(e, NAME_KEYS);
+    if (n === null || n.toUpperCase() !== name) return false;
+    const t = field(e, TYPE_KEYS);
+    return !type || !t || sameObjectType(t, type);
+  });
 }

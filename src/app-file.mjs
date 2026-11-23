@@ -2,7 +2,9 @@
 // [customer]-ENV-content-date. The destination is always inside <root>/Dev/<folder>; nothing that exists is replaced.
 // Kept apart from workspace.mjs, whose history and create functions never rename or move a file.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import { rapiaHome } from './paths.mjs';
 import {
   appDirOf, guarded, fail, WorkspaceError, realInside, fileNamed, firstLines, readmeInfo, dataFolderName, isDataExt,
   samePath, isWin, pad, validDate, checkSegment, OUTSIDE, DATA_EXTS,
@@ -12,7 +14,10 @@ const DATA_FOLDER = 'data';
 const DATA_PART_MAX = 80;
 const SOURCE_FORM = 'source는 옮길 파일의 절대 경로(드라이브 문자로 시작)여야 합니다.';
 const SOURCE_UNC = '네트워크 공유 폴더의 파일은 옮기지 않습니다.';
-const SOURCE_LINK = '링크(바로 가기 링크, 심볼릭 링크, 정션)를 거치는 경로의 파일은 옮기지 않습니다.';
+const SOURCE_LINK = '링크(바로 가기 링크, 심볼릭 링크, 정션)인 파일은 옮기지 않습니다.';
+const sourceIndirect = (real) => `링크(정션)나 짧은 이름을 거치는 경로라 옮기지 않았습니다. 이 파일을 옮기려면 실제 경로(${real})로 다시 부르세요.`;
+const SOURCE_PROTECTED = 'RAPIA나 vsp의 설정 폴더 안에 있는 파일은 옮기지 않습니다.';
+const removeFailed = (code) => `원래 파일을 지우지 못했습니다(${code || '오류'}). 복사한 파일은 남겨 두었고 원래 파일도 그대로 있습니다. 원래 파일이 다른 프로그램에서 열려 있지 않은지 확인한 뒤 사용자가 직접 지우게 하세요.`;
 const SOURCE_NOT_FILE = 'source가 일반 파일이 아닙니다(폴더 등).';
 const sourceMissing = (p) => `옮길 파일이 없습니다: ${p}`;
 const extRefused = (ext) => `검증 데이터 파일로 옮길 수 없는 확장자입니다: ${ext || '(없음)'}. ${DATA_EXTS.join(' ')} 만 옮깁니다.`;
@@ -44,8 +49,21 @@ function headerCustomer(dir, devReal) {
   }
 }
 
-/** The checked source file: its real path and size. Throws. */
-function sourceFile(source) {
+/** The real path of p when it exists, else p resolved. */
+function realOrResolved(p) {
+  try { return fs.realpathSync.native(p); } catch { return path.resolve(p); }
+}
+
+/** True when child is dir itself or inside it (real paths, any case on Windows). */
+function within(child, dir) {
+  const rel = path.relative(dir, child);
+  if (rel === '') return true;
+  const same = isWin ? rel.toLowerCase() : rel;
+  return !path.isAbsolute(rel) && same.split(path.sep)[0] !== '..' && !(isWin && /^[a-z]:/i.test(rel));
+}
+
+/** The checked source file: its real path and size. protectedDirs: folders a source may not be in. Throws. */
+function sourceFile(source, protectedDirs) {
   if (typeof source !== 'string' || source === '') fail(SOURCE_FORM);
   if (/^[\\/]{2}/.test(source)) fail(SOURCE_UNC);
   if (!path.isAbsolute(source) || (isWin && !/^[a-z]:[\\/]/i.test(source))) fail(SOURCE_FORM);
@@ -56,7 +74,9 @@ function sourceFile(source) {
   const real = fs.realpathSync.native(source);
   if (/^[\\/]{2}/.test(real)) fail(SOURCE_UNC);
   // A folder link (a junction on Windows) on the way makes the real path differ from the given one.
-  if (!samePath(real, path.resolve(source))) fail(SOURCE_LINK);
+  if (!samePath(real, path.resolve(source))) fail(sourceIndirect(real));
+  // RAPIA's own data (systems, cookies, settings) and vsp's folder are never moved into a working folder.
+  for (const dir of protectedDirs) if (within(isWin ? real.toLowerCase() : real, isWin ? realOrResolved(dir).toLowerCase() : realOrResolved(dir))) fail(SOURCE_PROTECTED);
   return { real, size: st.size };
 }
 
@@ -64,14 +84,18 @@ function sourceFile(source) {
  * rapia_app_file: one verification data file moved into <folder>/data as [customer]-ENV-content-date<ext>.
  * The destination is reserved with an exclusive create, so nothing that exists is ever replaced; the move is a
  * rename, or across volumes a copy into the reserved file, a size check and the removal of the source.
- * @param {{ now?: () => Date, rename?: (from: string, to: string) => void }} [opts] rename: injectable for tests
+ * @param {{ now?: () => Date, rename?: (from: string, to: string) => void, remove?: (p: string) => void,
+ *   homeDir?: string, rapiaHomeDir?: string }} [opts] rename, remove: injectable for tests; homeDir (its .vsp) and
+ *   rapiaHomeDir: the folders a source may not be in (default the user's home and RAPIA's data folder)
  * @returns {{ text: string, isError?: true, folder?: string }}
  */
-export function moveDataFile(args, { now = () => new Date(), rename = fs.renameSync } = {}) {
+export function moveDataFile(args, {
+  now = () => new Date(), rename = fs.renameSync, remove = fs.rmSync, homeDir = os.homedir(), rapiaHomeDir = rapiaHome(),
+} = {}) {
   return guarded(() => {
     const { root, folder, source, env, content, date, customer } = args || {};
     const app = appDirOf(root, folder);
-    const src = sourceFile(source);
+    const src = sourceFile(source, [rapiaHomeDir, path.join(homeDir, '.vsp')]);
     const ext = path.extname(source);
     if (!isDataExt(source)) fail(extRefused(ext));
     const e = typeof env === 'string' ? env.trim().toUpperCase() : '';
@@ -132,7 +156,13 @@ export function moveDataFile(args, { now = () => new Date(), rename = fs.renameS
         dropReserved();
         throw copyErr;
       }
-      fs.rmSync(src.real);
+      try {
+        remove(src.real);
+      } catch (rmErr) {
+        // The copy is complete and checked: it stays, and the answer says the original could not be removed.
+        const moved = `${path.basename(source)} -> ${app.rel}/${dataName}/${newName}`;
+        return { text: `${moved}\n${removeFailed(rmErr && rmErr.code)}`, folder: app.rel };
+      }
     }
     return { text: `${path.basename(source)} -> ${app.rel}/${dataName}/${newName}`, folder: app.rel };
   });

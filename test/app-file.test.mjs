@@ -139,7 +139,7 @@ test('find block: data files not named in the format are listed per linked folde
   const t = findApps({ root, query: 'ZSD0100' }).text;
   assert.ok(t.includes('   이름 형식이 아닌 검증 데이터 파일:\n   - 받은파일.xlsx\n   - DATA/old.csv'), t);
   assert.equal(t.includes('memo.md'), false); assert.equal(t.includes('[ACME]-QA'), false);
-  for (let i = 0; i < 25; i++) put(path.join(app, 'DATA', `f${String(i).padStart(2, '0')}.txt`), 'x');
+  for (let i = 0; i < 25; i++) put(path.join(app, 'DATA', `f${String(i).padStart(2, '0')}.csv`), 'x');
   const t2 = findApps({ root, query: '' }).text;
   assert.ok(t2.includes('   외 7개'), t2);
   assert.equal((t2.match(/^ {3}- /gm) || []).length, 20);
@@ -149,4 +149,70 @@ test('find block: no block when every data file follows the format', () => {
   const { root, app } = setup();
   put(path.join(app, 'data', '[ACME]-QA-x-2026-11-23.xlsx'), 'x');
   assert.equal(findApps({ root, query: 'ZSD0100' }).text.includes('이름 형식이 아닌'), false);
+});
+
+test('fix I-4: only spreadsheet and table extensions are taken; .json, .txt and .xml are refused', () => {
+  const { root, app } = setup();
+  for (const ext of ['.json', '.txt', '.xml', '.JSON']) {
+    const f = path.join(root, 'drop', `x${ext}`); put(f, 'x');
+    const r = move(root, f);
+    assert.equal(r.isError, true, ext); assert.match(r.text, /확장자/); assert.ok(fs.existsSync(f));
+  }
+  for (const ext of ['.xlsx', '.xls', '.xlsm', '.csv', '.tsv']) {
+    const f = path.join(root, 'drop', `y${ext}`); put(f, 'x');
+    assert.equal(move(root, f).isError, undefined, ext);
+  }
+  assert.equal(fs.readdirSync(path.join(app, 'data')).length, 5);
+  // The find block follows the same list: a .json or .txt in the app folder is not listed.
+  put(path.join(app, 'notes.txt'), 'x'); put(path.join(app, 'meta.json'), 'x');
+  assert.equal(findApps({ root, query: 'ZSD0100' }).text.includes('이름 형식이 아닌'), false);
+});
+
+test('fix I-4: a source inside the RAPIA data folder or the vsp folder is refused (real paths, any case)', () => {
+  const { root, src } = setup();
+  const rapiaHomeDir = path.join(root, 'rapia-home');
+  const homeDir = path.join(root, 'home');
+  const inRapia = path.join(rapiaHomeDir, 'cookies', 'abc.csv'); put(inRapia, 'x');
+  const inVsp = path.join(homeDir, '.vsp', 'list.csv'); put(inVsp, 'x');
+  const opts = { rapiaHomeDir, homeDir };
+  const refused = 'RAPIA나 vsp의 설정 폴더 안에 있는 파일은 옮기지 않습니다.';
+  assert.equal(move(root, inRapia, {}, opts).text, refused);
+  assert.equal(move(root, inVsp, {}, opts).text, refused);
+  if (process.platform === 'win32') assert.equal(move(root, inRapia, {}, { rapiaHomeDir: rapiaHomeDir.toUpperCase(), homeDir }).text, refused);
+  // A folder link that leads into RAPIA's folder is refused as a link, and its real path as protected.
+  const linked = path.join(root, 'to-rapia');
+  fs.symlinkSync(path.join(rapiaHomeDir, 'cookies'), linked, process.platform === 'win32' ? 'junction' : 'dir');
+  const viaLink = move(root, path.join(linked, 'abc.csv'), {}, opts);
+  assert.equal(viaLink.isError, true);
+  assert.ok(fs.existsSync(inRapia) && fs.existsSync(inVsp));
+  // The default protected folder is RAPIA_HOME.
+  const saved = process.env.RAPIA_HOME;
+  process.env.RAPIA_HOME = rapiaHomeDir;
+  try { assert.equal(move(root, inRapia, {}, { homeDir }).text, refused); } finally {
+    if (saved === undefined) delete process.env.RAPIA_HOME; else process.env.RAPIA_HOME = saved;
+  }
+  assert.equal(move(root, src, {}, opts).isError, undefined);
+});
+
+test('fix M-3: when the source cannot be removed after the copy, the checked copy stays and the answer says so', () => {
+  const { root, app, src } = setup();
+  const exdev = () => { const e = new Error('x'); e.code = 'EXDEV'; throw e; };
+  const busy = () => { const e = new Error('busy'); e.code = 'EBUSY'; throw e; };
+  const r = move(root, src, {}, { rename: exdev, remove: busy });
+  assert.equal(r.isError, undefined, r.text);
+  const [first, second] = r.text.split('\n');
+  assert.equal(first, '조회결과.xlsx -> Dev/ACME-매출정산/data/[ACME]-QA-1000 플랜트-2026-11-23.xlsx');
+  assert.match(second, /원래 파일을 지우지 못했습니다\(EBUSY\)/);
+  assert.ok(fs.existsSync(src));
+  assert.equal(fs.readFileSync(path.join(app, 'data', '[ACME]-QA-1000 플랜트-2026-11-23.xlsx'), 'utf8'), 'DATA-1');
+});
+
+test('fix M-4: a path through a folder link is refused with the real path to use instead', () => {
+  const { root, src } = setup();
+  const linked = path.join(root, 'linked2');
+  fs.symlinkSync(path.join(root, 'drop'), linked, process.platform === 'win32' ? 'junction' : 'dir');
+  const r = move(root, path.join(linked, path.basename(src)));
+  assert.equal(r.isError, true);
+  assert.ok(r.text.includes(fs.realpathSync.native(src)), r.text);
+  assert.equal(move(root, fs.realpathSync.native(src)).isError, undefined);
 });

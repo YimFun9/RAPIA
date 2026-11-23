@@ -559,7 +559,12 @@ export function createRelay(deps) {
       // The created number becomes the work's CTS, unless SAP reports another target than requested. Its line goes
       // before the target lines, so the target line stays next to the target system line.
       const no = lines.mismatch ? null : createdTransportOf(r.result, description);
-      if (no) {
+      const declared = work.cts && work.ctsSystemId === conn.system.id ? work.cts : null;
+      if (no && declared && declared !== no.toUpperCase()) {
+        // An already declared, different CTS stays: switching it needs the user's word and rapia_work_cts.
+        log.event('work_state', { tool: CTS_TOOL, cts: declared, auto: false, kept: true });
+        result = add(WORK_MSG.ctsKept(declared, no.toUpperCase()));
+      } else if (no) {
         work.cts = no.toUpperCase();
         work.ctsSystemId = conn.system.id;
         log.event('work_state', { tool: CTS_TOOL, cts: work.cts, auto: true });
@@ -710,12 +715,19 @@ export function createRelay(deps) {
       const given = String(args && args.transport).trim().toUpperCase();
       if (given !== declared) return { text: WORK_MSG.ctsMismatch(given, declared), blocked: 'work_cts_mismatch' };
     }
-    const { creates, name } = createdObjectOf(tool, args);
-    if (!creates || !name || work.names.has(name) || work.known.has(name)) return null;
-    const found = await objectExists(conn, name);
+    const { creates, name, type } = createdObjectOf(tool, args);
+    if (!creates) return null;
+    if (!name) {
+      // A creating tool whose new name cannot be told: skipped only when it takes a transport (the CTS rules above
+      // bound it); otherwise nothing would bound what it creates.
+      return takesTransport(conn.tools, tool) ? null : { text: WORK_MSG.nameUnknown(tool), blocked: 'work_name_unknown' };
+    }
+    const key = `${type || ''}:${name}`;
+    if (work.names.has(name) || work.known.has(key)) return null;
+    const found = await objectExists(conn, name, type);
     if (found.error) return { text: WORK_MSG.lookupFailed(name, found.error), blocked: 'work_lookup_failed' };
     if (!found.exists) return { text: WORK_MSG.newName(name), blocked: 'work_new_name' };
-    work.known.add(name);
+    work.known.add(key);
     return null;
   }
 
@@ -724,7 +736,7 @@ export function createRelay(deps) {
    * logged as an internal tool_call (internal: 'work_gate').
    * @returns {Promise<{ exists: boolean } | { error: string }>}
    */
-  async function objectExists(conn, name) {
+  async function objectExists(conn, name, type) {
     if (!conn.tools.some((t) => t && t.name === 'SearchObject')) return { error: WORK_MSG.searchMissing };
     const searchArgs = { query: name, maxResults: 100 };
     let result;
@@ -740,7 +752,7 @@ export function createRelay(deps) {
     if (!result || result.isError) return { error: shortReason(result) };
     if (mgr.current !== conn) return { error: WORK_MSG.connectionLost };
     const first = (Array.isArray(result.content) ? result.content : []).find((c) => c && typeof c.text === 'string');
-    const listed = searchLists(first ? first.text : '', name);
+    const listed = searchLists(first ? first.text : '', name, type);
     if (listed === null) return { error: WORK_MSG.searchUnreadable };
     return { exists: listed };
   }

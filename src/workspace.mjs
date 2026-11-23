@@ -240,7 +240,7 @@ function describe(devReal, list, { mentions = false, dataFiles = false } = {}) {
 }
 
 // Verification data files: the extensions rapia_app_file takes and the name they get.
-export const DATA_EXTS = ['.xlsx', '.xls', '.xlsm', '.csv', '.tsv', '.txt', '.json', '.xml'];
+export const DATA_EXTS = ['.xlsx', '.xls', '.xlsm', '.csv', '.tsv'];
 export const DATA_NAME_RE = /^\[[^\]]+\]-(DEV|QA|PRD)-.+-\d{4}-\d{2}-\d{2}( \(\d+\))?\.[A-Za-z0-9]+$/;
 const DATA_ODD_HEAD = '이름 형식이 아닌 검증 데이터 파일:';
 const DATA_ODD_MAX = 20;

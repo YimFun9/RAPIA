@@ -300,3 +300,12 @@ test('0.7.0 work gate: the docs list the new tools and describe the gate with it
   }
   assert.ok(docs['README.md'].includes('| 작업 관문 |'));
 });
+
+test('0.7.0 fix round 1: the docs state the type-aware name check, CloneObject, the kept CTS and the narrower data file rules', () => {
+  const safety = docs['docs/safety.md'];
+  for (const s of ['`CloneObject`는 `target_name`', 'FUGR/FF', '`mode`나 `method`와 관계없이 항상 확인', '`DeployZip`', '맨 위 목록의 항목만']) assert.ok(safety.includes(s), s);
+  assert.ok(docs['docs/cts.md'].includes('이미 다른 CTS가 정해져 있으면 바꾸지 않고'));
+  const ws = docs['docs/workspace.md'];
+  for (const s of ['`.xlsx .xls .xlsm .csv .tsv`', '`~/.vsp`', '`RAPIA_HOME`', '원래 파일을 지우지 못했습니다']) assert.ok(ws.includes(s), s);
+  assert.equal(guide.includes('.tsv .txt'), false);
+});

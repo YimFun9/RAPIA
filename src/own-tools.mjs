@@ -155,13 +155,13 @@ export const OWN_TOOLS = [
   },
   {
     name: 'rapia_app_file',
-    description: '검증 데이터 파일(엑셀, CSV 등) 하나를 앱 폴더의 data 폴더로 옮기면서 [고객사]-환경-내용-날짜 이름을 붙입니다. 환경, 내용, 날짜는 사용자에게 묻고 확인받은 값만 넘기세요. 파일 내용은 바꾸지 않고, 같은 이름이 있으면 (2), (3)을 붙이며 덮어쓰지 않습니다. 고객사는 앱 폴더 README 머리말의 값을 씁니다. SAP 연결 없이 동작합니다.',
+    description: '검증 데이터 파일(엑셀, CSV, TSV) 하나를 앱 폴더의 data 폴더로 옮기면서 [고객사]-환경-내용-날짜 이름을 붙입니다. 환경, 내용, 날짜는 사용자에게 묻고 확인받은 값만 넘기세요. 파일 내용은 바꾸지 않고, 같은 이름이 있으면 (2), (3)을 붙이며 덮어쓰지 않습니다. 고객사는 앱 폴더 README 머리말의 값을 씁니다. SAP 연결 없이 동작합니다.',
     inputSchema: {
       type: 'object',
       properties: {
         root: { type: 'string', description: '작업 폴더(Claude Code를 연 폴더)의 절대 경로' },
         folder: { type: 'string', description: 'rapia_app_find나 rapia_app_create가 돌려준 앱 폴더 경로 (예: Dev/ACME-매출정산)' },
-        source: { type: 'string', description: '옮길 파일의 절대 경로 (.xlsx .xls .xlsm .csv .tsv .txt .json .xml)' },
+        source: { type: 'string', description: '옮길 파일의 절대 경로 (.xlsx .xls .xlsm .csv .tsv)' },
         env: { type: 'string', enum: ['dev', 'qa', 'prd'], description: '데이터를 뽑은 환경 (사용자에게 물은 값)' },
         content: { type: 'string', description: '데이터 내용 (조회 조건이나 대상, 사용자에게 확인받은 값)' },
         date: { type: 'string', description: '데이터를 뽑은 날 YYYY-MM-DD (기본 오늘)' },

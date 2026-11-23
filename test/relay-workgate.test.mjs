@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { harness, cleanupHarnesses, tempDir, text } from '../test-support/harness.mjs';
+import { setSetting } from '../src/store.mjs';
 import { createWorkState, ctsValueOf, namesOf, createdObjectOf, searchLists, WORK_MSG } from '../src/work-gate.mjs';
 
 let callsFile;
@@ -127,11 +128,13 @@ test('gate 4: a new object needs a registered name; an existing one passes once 
   assert.equal(text(await call(h, 'rapia_work_names', { names: ['ZCL_NEW', 'ZI_NEW_VIEW'] })), '등록한 새 오브젝트 이름: ZCL_NEW, ZI_NEW_VIEW');
   assert.match(text(await ws('ZCL_NEW')), /^WriteSource ok/);
   assert.equal(calls('SearchObject').length - 1, 2);
-  // Tools that cannot create skip the check: EditSource, WriteSource in update mode or for one method.
+  // EditSource never creates and skips the check; WriteSource is checked whatever mode or method say.
   await call(h, 'rapia_work_cts', { transport: TR });
   assert.match(text(await call(h, 'EditSource', { object_url: '/sap/bc/adt/oo/classes/zcl_unknown', transport: TR })), /^EditSource ok/);
-  assert.match(text(await ws('ZCL_UNKNOWN', { mode: 'update' })), /^WriteSource ok/);
-  assert.match(text(await ws('ZCL_UNKNOWN', { method: 'RUN' })), /^WriteSource ok/);
+  for (const extra of [{ mode: 'update' }, { mode: 'Update' }, { method: 'RUN' }, { object_type: 'PROG', method: 'x' }]) {
+    assert.equal(text(await ws('ZCL_UNKNOWN', extra)), WORK_MSG.newName('ZCL_UNKNOWN'), JSON.stringify(extra));
+  }
+  assert.match(text(await ws('ZCL_EXIST', { mode: 'update', method: 'RUN' })), /^WriteSource ok/);
   // ImportFromFile names the object by the file name.
   assert.equal(text(await call(h, 'ImportFromFile', { file_path: 'C:\\src\\zcl_brand_new.clas.abap', transport: TR })), WORK_MSG.newName('ZCL_BRAND_NEW'));
   assert.match(text(await call(h, 'ImportFromFile', { file_path: '/src/zcl_exist.clas.testclasses.abap', transport: TR })), /^ImportFromFile ok/);
@@ -247,11 +250,77 @@ test('work-gate helpers', () => {
   assert.equal(w.app, null); assert.equal(w.cts, null); assert.equal(w.pending, 0);
   assert.equal(ctsValueOf(' abck900001 '), 'ABCK900001'); assert.equal(ctsValueOf('$tmp'), '$TMP'); assert.equal(ctsValueOf('x'), null);
   assert.deepEqual(namesOf(['a_b']), { names: ['A_B'] }); assert.deepEqual(namesOf(['a b']), { bad: 'a b' });
-  assert.deepEqual(createdObjectOf('EditSource', { name: 'X' }), { creates: false, name: null });
-  assert.deepEqual(createdObjectOf('CreateTable', { name: 'ztab' }), { creates: true, name: 'ZTAB' });
-  assert.deepEqual(createdObjectOf('WriteSource', {}), { creates: true, name: null });
+  assert.deepEqual(createdObjectOf('EditSource', { name: 'X' }), { creates: false, name: null, type: null });
+  assert.deepEqual(createdObjectOf('CreateTable', { name: 'ztab' }), { creates: true, name: 'ZTAB', type: 'TABL' });
+  assert.deepEqual(createdObjectOf('CreatePackage', { name: '$zpkg' }), { creates: true, name: '$ZPKG', type: 'DEVC' });
+  assert.deepEqual(createdObjectOf('WriteSource', {}), { creates: true, name: null, type: null });
+  assert.deepEqual(createdObjectOf('WriteSource', { name: 'zr_x', object_type: 'bdef', mode: 'update', method: 'm' }), { creates: true, name: 'ZR_X', type: 'BDEF' });
+  // CloneObject's new object is target_name (the real schema: object_type, source_name, target_name, package).
+  assert.deepEqual(createdObjectOf('CloneObject', { object_type: 'CLAS', source_name: 'ZCL_OLD', target_name: 'zcl_copy', package: 'ZP' }),
+    { creates: true, name: 'ZCL_COPY', type: 'CLAS' });
+  assert.deepEqual(createdObjectOf('CloneObject', { name: 'ZCL_A' }), { creates: true, name: null, type: null });
+  for (const t of ['DeployZip', 'InstallDummyTest', 'InstallAbapGit']) assert.deepEqual(createdObjectOf(t, { package: '$X' }), { creates: true, name: null, type: null });
+  // ImportFromFile: type from the file kind, abapGit # namespaces, function modules named by the module.
+  const imp = (f) => createdObjectOf('ImportFromFile', { file_path: f });
+  assert.deepEqual(imp('C:\\src\\#acme#cl_x.clas.abap'), { creates: true, name: '/ACME/CL_X', type: 'CLAS' });
+  assert.deepEqual(imp('/s/zcl_x.clas.testclasses.abap'), { creates: true, name: 'ZCL_X', type: 'CLAS' });
+  assert.deepEqual(imp('/s/zfg_orders.fugr.z_order_read.abap'), { creates: true, name: 'Z_ORDER_READ', type: 'FUNC' });
+  assert.deepEqual(imp('/s/z_order_read.func.abap'), { creates: true, name: 'Z_ORDER_READ', type: 'FUNC' });
+  assert.deepEqual(imp('/s/zfg_orders.fugr.abap'), { creates: true, name: 'ZFG_ORDERS', type: 'FUGR' });
+  assert.deepEqual(imp('/s/zr_order.bdef.asbdef'), { creates: true, name: 'ZR_ORDER', type: 'BDEF' });
+  assert.deepEqual(imp('/s/zr_order.ddls.asddls'), { creates: true, name: 'ZR_ORDER', type: 'DDLS' });
+  assert.deepEqual(imp('/s/zrep.prog.abap'), { creates: true, name: 'ZREP', type: 'PROG' });
+  // Search hits: top-level entries only, type compared when both sides know it.
   assert.equal(searchLists('[{"name":"ZCL_A"}]', 'ZCL_A'), true);
   assert.equal(searchLists('Found: [{"name":"ZCL_AB"}]', 'ZCL_A'), false);
   assert.equal(searchLists('[]', 'ZCL_A'), false);
   assert.equal(searchLists('nothing', 'ZCL_A'), null);
+  assert.equal(searchLists('[{"name":"ZR_ORDER","type":"DDLS/DF"}]', 'ZR_ORDER', 'BDEF'), false);
+  assert.equal(searchLists('[{"name":"ZR_ORDER","type":"BDEF/BDO"}]', 'ZR_ORDER', 'BDEF'), true);
+  assert.equal(searchLists('[{"name":"ZR_ORDER","type":"DDLS/DF"}]', 'ZR_ORDER', null), true);
+  assert.equal(searchLists('[{"name":"ZR_ORDER"}]', 'ZR_ORDER', 'BDEF'), true); // no type on the hit: name only
+  assert.equal(searchLists('{"results":[{"object":{"name":"ZPKG"}}]}', 'ZPKG'), false); // nested names never count
+  assert.equal(searchLists('{"results":[{"name":"ZPKG","type":"DEVC/K"}]}', 'ZPKG', 'DEVC'), true);
+  assert.equal(searchLists('[{"name":"Z_FM","type":"FUGR/FF"}]', 'Z_FM', 'FUNC'), true);
+  assert.equal(searchLists('[{"name":"Z_FM","type":"FUGR/FF"}]', 'Z_FM', 'FUGR'), false);
+  assert.equal(searchLists('[{"name":"ZFG","type":"FUGR/F"}]', 'ZFG', 'FUNC'), false);
+  assert.equal(searchLists('"text"', 'ZCL_A'), null);
+});
+
+test('fix I-1: CloneObject (when unblocked) is checked by target_name; a creating tool without a name and without a transport is refused', async () => {
+  const h = await connected({ FAKE_VSP_TOOLS: 'SearchObject,GetSource,CloneObject,DeployZip', FAKE_VSP_TRANSPORT_TOOLS: '', FAKE_VSP_SEARCH: 'ZCL_SOURCE' });
+  setSetting('unblockedTools', ['CloneObject', 'DeployZip']);
+  await h.declareWork();
+  const clone = (target) => call(h, 'CloneObject', { object_type: 'CLAS', source_name: 'ZCL_SOURCE', target_name: target, package: 'ZPKG' });
+  assert.equal(text(await clone('ZCL_COPY')), WORK_MSG.newName('ZCL_COPY'));
+  assert.equal(toolCalls(h).pop().blocked, 'work_new_name');
+  await call(h, 'rapia_work_names', { names: ['ZCL_COPY'] });
+  assert.match(text(await clone('ZCL_COPY')), /^CloneObject ok/);
+  const noName = await call(h, 'CloneObject', { object_type: 'CLAS', source_name: 'ZCL_SOURCE', package: 'ZPKG' });
+  assert.equal(text(noName), WORK_MSG.nameUnknown('CloneObject')); assert.equal(toolCalls(h).pop().blocked, 'work_name_unknown');
+  assert.equal(text(await call(h, 'DeployZip', { source: 'abapgit-standalone', package: '$ZGIT' })), WORK_MSG.nameUnknown('DeployZip'));
+  assert.equal(calls('CloneObject').length, 1); assert.deepEqual(calls('DeployZip'), []);
+});
+
+test('fix I-3: a new BDEF named like its existing root DDLS is refused; the cache is kept per type', async () => {
+  const h = await connected({ FAKE_VSP_SEARCH: 'ZR_ORDER:DDLS/DF' });
+  await h.declareWork(TR);
+  const ws = (type) => call(h, 'WriteSource', { object_type: type, name: 'ZR_ORDER', source: 'x', transport: TR });
+  assert.match(text(await ws('DDLS')), /^WriteSource ok/);
+  assert.equal(text(await ws('BDEF')), WORK_MSG.newName('ZR_ORDER'));
+  assert.match(text(await ws('DDLS')), /^WriteSource ok/);
+  assert.equal(calls('SearchObject').length - 1, 2); // DDLS looked up once (then cached), BDEF once
+  assert.equal(text(await call(h, 'ImportFromFile', { file_path: 'C:\\s\\zr_order.bdef.asbdef', transport: TR })), WORK_MSG.newName('ZR_ORDER'));
+});
+
+test('fix M-1: rapia_cts_create keeps an already declared, different CTS and says so', async () => {
+  const h = await connected({ FAKE_VSP_GET_TARGET: '/XXX_ATO/' });
+  await h.declareWork(TR);
+  const r = await call(h, 'rapia_cts_create', { description: 'x', package: 'ZPKG' });
+  assert.ok(text(r).includes(WORK_MSG.ctsKept(TR, 'TSTK900042')), text(r));
+  assert.equal(text(r).includes('이 작업의 CTS를 TSTK900042(으)로 정했습니다'), false);
+  assert.match(text(await call(h, 'rapia_status')), /작업 CTS: ABCK900001/);
+  // Declared $TMP is also a different CTS.
+  await call(h, 'rapia_work_cts', { transport: '$TMP' });
+  assert.ok(text(await call(h, 'rapia_cts_create', { description: 'y', package: 'ZPKG' })).includes(WORK_MSG.ctsKept('$TMP', 'TSTK900042')));
 });
