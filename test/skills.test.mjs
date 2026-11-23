@@ -246,3 +246,8 @@ test('workspace skill: verification data files are named [customer]-env-content-
   has('workspace', '[고객사]-환경-내용-날짜.확장자', '`DEV`, `QA`, `PRD` 가운데 하나', '검증 데이터에만 적용합니다', '짐작하지 않습니다',
     '`원래 이름 -> 새 이름`으로 보여주고 사용자가 확인한 뒤에만', '기존 파일을 덮어쓰지 않습니다', '` (2)`', '`rapia_status`가 보여주는 연결된 시스템의 값');
 });
+
+test('workspace skill: a file handed over in the conversation is not moved under its original name', () => {
+  has('workspace', '대화 중에 사용자가 파일 경로를 주거나', '원래 이름 그대로 옮기지 않습니다');
+  assert.ok(desc('workspace').includes('검증 데이터 파일을 건네거나'));
+});

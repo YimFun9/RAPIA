@@ -57,6 +57,7 @@ test('initialize instructions: a request about a specific SAP program uses the w
   const h = await harness(); const i = await h.init();
   assert.ok(i.result.instructions.includes('workspace 스킬'));
   assert.ok(i.result.instructions.includes('change 스킬대로 변경 계획'));
+  assert.ok(i.result.instructions.includes('[고객사]-환경-내용-날짜 이름을 확인받은 뒤에 옮기세요'));
   assert.ok(i.result.instructions.includes('Dev/'));
   assert.ok(i.result.instructions.includes('/rapia:onboarding'));
 });
