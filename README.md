@@ -34,7 +34,7 @@ rapia vsp install
 
 Claude Code에게 시킬 수도 있습니다. 이때 에이전트가 부르는 `rapia_vsp`의 `install`은 부르는 즉시 내려받습니다.
 
-터미널 명령 `rapia`와 스킬 일곱 개(onboarding, list, connect, systems, doctor, cts, workspace)가 함께 설치됩니다. `rapia`를 PATH에 등록하기 전에는 Claude Code에게 `rapia_status`를 부르게 해서 전체 경로를 알아내 실행합니다. 등록 방법(`rapia setup path`)과 개발자용 로컬 폴더 설치는 [docs/commands.md](docs/commands.md)에 있습니다.
+터미널 명령 `rapia`와 스킬 여덟 개(onboarding, list, connect, systems, doctor, cts, workspace, change)가 함께 설치됩니다. `rapia`를 PATH에 등록하기 전에는 Claude Code에게 `rapia_status`를 부르게 해서 전체 경로를 알아내 실행합니다. 등록 방법(`rapia setup path`)과 개발자용 로컬 폴더 설치는 [docs/commands.md](docs/commands.md)에 있습니다.
 
 ## 시스템 등록과 연결
 
@@ -72,6 +72,7 @@ vsp 설치부터 시스템 등록, 비밀번호나 쿠키 넣기, 첫 연결 확
 | `/rapia:list` | Claude Code | 등록된 시스템 목록과 번호(연결하지 않음) |
 | `/rapia:connect <번호\|이름>` | Claude Code | 연결 또는 다른 시스템으로 바꾸기 |
 | `/rapia:workspace` | Claude Code | 앱 폴더 찾기와 만들기, 작업 기록(보통은 묻지 않아도 자동) |
+| `/rapia:change` | Claude Code | SAP에 쓰기 전에 변경 계획과 새 오브젝트 이름을 보여주고 승인받기(보통은 묻지 않아도 자동) |
 | `rapia system list` | 터미널 | 등록된 시스템 표 |
 | `rapia system add` | 터미널 | 시스템 등록 또는 갱신(같은 이름이면 갱신) |
 | `rapia system edit [번호\|이름]` | 터미널 | 항목을 골라 하나씩 고치기 |

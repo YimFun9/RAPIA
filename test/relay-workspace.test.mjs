@@ -56,6 +56,7 @@ test('workspace tools: a refusal is an error answer and is logged as not ok', as
 test('initialize instructions: a request about a specific SAP program uses the workspace skill first', async () => {
   const h = await harness(); const i = await h.init();
   assert.ok(i.result.instructions.includes('workspace 스킬'));
+  assert.ok(i.result.instructions.includes('change 스킬대로 변경 계획'));
   assert.ok(i.result.instructions.includes('Dev/'));
   assert.ok(i.result.instructions.includes('/rapia:onboarding'));
 });

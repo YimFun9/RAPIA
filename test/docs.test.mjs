@@ -36,7 +36,7 @@ test('the README and the doc files name only tools the relay defines', () => {
 const REAL_LOOKING = [/my\d{5,}\.s4hana/i, /\.cloud\.sap\b/i, /\b[A-Z]{3}K9\d{5}\b/];
 
 test('the documents contain no customer host, system id or transport number', () => {
-  const skills = Object.fromEntries(['connect', 'systems', 'doctor', 'cts', 'list', 'onboarding', 'workspace'].map((n) => [`skills/${n}`, read(`skills/${n}/SKILL.md`)]));
+  const skills = Object.fromEntries(['connect', 'systems', 'doctor', 'cts', 'list', 'onboarding', 'workspace', 'change'].map((n) => [`skills/${n}`, read(`skills/${n}/SKILL.md`)]));
   for (const [name, text] of Object.entries({ ...docs, ...skills })) {
     for (const re of REAL_LOOKING) assert.equal(re.test(text), false, `${name}: ${re}`);
   }
@@ -107,10 +107,10 @@ test('cts create: the cts doc and the cts skill describe the separate short logi
   assert.equal(guide.includes('`rapia_cts_create`로 CTS를 만드는 동작과'), false);
 });
 
-test('review 5 final round: plugin.json and package.json carry the same version 0.6.3', () => {
+test('review 5 final round: plugin.json and package.json carry the same version 0.6.4', () => {
   const pkg = JSON.parse(read('package.json'));
   const plugin = JSON.parse(read('.claude-plugin/plugin.json'));
-  assert.equal(pkg.version, '0.6.3'); assert.equal(plugin.version, pkg.version);
+  assert.equal(pkg.version, '0.6.4'); assert.equal(plugin.version, pkg.version);
 });
 
 test('cts target: the cts doc and the skills say the target is found from existing requests, asked otherwise, local only on request', () => {
@@ -209,7 +209,7 @@ test('onboarding: the README starts registration with /rapia:onboarding, lists i
   const sec = t.slice(t.indexOf('## 시스템 등록과 연결'), t.indexOf('## 자주 쓰는 명령'));
   assert.ok(sec.indexOf('/rapia:onboarding') >= 0 && sec.indexOf('/rapia:onboarding') < sec.indexOf('### 직접 등록하기'));
   assert.ok(t.includes('| `/rapia:onboarding` | Claude Code |'));
-  assert.ok(t.includes('스킬 일곱 개'));
+  assert.ok(t.includes('스킬 여덟 개'));
   assert.ok(t.includes('rapia system cookie 3'));
   assert.equal(/이름\\?\|번호/.test(guide), false);
   expectIn({ 'docs/commands.md': ['rapia_setup_status', '/rapia:onboarding', '환경 (개발 DEV / 품질 QA / 운영 PRD)',
@@ -234,7 +234,7 @@ test('workspace: the README section with the four rules, the example and the aut
     assert.ok(sec.includes(s), s);
   }
   assert.ok(t.includes('| `/rapia:workspace` | Claude Code |'));
-  assert.ok(t.includes('스킬 일곱 개(onboarding, list, connect, systems, doctor, cts, workspace)'));
+  assert.ok(t.includes('스킬 여덟 개(onboarding, list, connect, systems, doctor, cts, workspace, change)'));
   expectIn({
     'docs/workspace.md': ['<root>/Dev', '- 고객사: <고객사>', '- 프로그램 ID: <ID들>', '- 패키지: <패키지>', '- 이력 파일: HISTORY.md', '## 목적', '## 오브젝트 구조',
       '## 주요 필터와 필드', '## 사용 방법', '앞 40줄', '`HISTORY.md`, `변경이력.md`, `CHANGELOG.md`', '# 변경 이력', '- 무엇을: <바꾼 것>', '- 왜: <이유>',
