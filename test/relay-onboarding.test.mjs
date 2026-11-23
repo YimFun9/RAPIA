@@ -107,9 +107,11 @@ test('setup status: nothing registered, vsp installed, rapia not on PATH, no con
   const lines = text(r).split('\n');
   assert.equal(lines[0], 'vsp: 설치됨 (v2.62.1)');
   assert.match(lines[1], /^rapia 명령: PATH에 없음 \(전체 경로: & ".+rapia\.cmd"\)$/);
-  assert.equal(lines[2], '등록된 시스템: 없음');
-  assert.equal(lines[3], '현재 연결: 없음');
-  assert.equal(lines.length, 4);
+  // The registration command is ready to paste: it must not start with the bare word rapia.
+  assert.match(lines[2], /^PATH 등록 명령: & ".+rapia\.cmd" setup path$/);
+  assert.equal(lines[3], '등록된 시스템: 없음');
+  assert.equal(lines[4], '현재 연결: 없음');
+  assert.equal(lines.length, 5);
 });
 
 test('setup status: vsp not installed', async () => {
@@ -142,15 +144,17 @@ test('setup status: one line per system with readiness, never a secret, cookie v
   await h.call('tools/call', { name: 'rapia_connect', arguments: { system: 'ACME Dev' } });
   const t = text(await status(h));
   const lines = t.split('\n');
-  assert.equal(lines[2], '등록된 시스템: 5개');
-  assert.deepEqual(lines.slice(3, 8), [
+  // The test PATH has no command folder, so the registration command line comes first.
+  assert.match(lines[2], /^PATH 등록 명령: /);
+  assert.equal(lines[3], '등록된 시스템: 5개');
+  assert.deepEqual(lines.slice(4, 9), [
     '1. ACME Dev · DEV · saml · 비밀번호 등록됨',
     '2. ACME QA · QA · saml · 비밀번호 없음',
     '3. ACME PRD · PRD · cookie · 쿠키 있음',
     '4. ACME Test · DEV · cookie · 쿠키 없음',
     '5. ACME Gone · DEV · cookie · 쿠키 없음',
   ]);
-  assert.equal(lines[8], '현재 연결: ACME Dev');
+  assert.equal(lines[9], '현재 연결: ACME Dev');
   for (const s of ['Pw-Setup-1!', 'CookieValue-Setup-77', 'Other-Value-88', 'someone', 'SAP_SESSIONID', 'sap-usercontext', 'a.txt']) {
     assert.equal(t.includes(s), false, s);
   }

@@ -338,7 +338,11 @@ export function createRelay(deps) {
     lines.push(version ? `vsp: 설치됨 (v${version})` : 'vsp: 설치 안 됨');
     // Judged from this relay's own PATH: a terminal opened from the same program has the same one.
     if (pathHasDir(pathValueOf(env), shimDir(), platform)) lines.push('rapia 명령: 터미널에서 바로 쓸 수 있음');
-    else lines.push(`rapia 명령: PATH에 없음 (전체 경로: ${pasteCommand(terminalCommandPath(platform), '', platform).trim()})`);
+    else {
+      lines.push(`rapia 명령: PATH에 없음 (전체 경로: ${pasteCommand(terminalCommandPath(platform), '', platform).trim()})`);
+      // The bare word rapia does not run yet, so the registration command is given ready to paste.
+      lines.push(`PATH 등록 명령: ${pasteCommand(terminalCommandPath(platform), 'setup path', platform)}`);
+    }
     if (systems.length === 0) lines.push('등록된 시스템: 없음');
     else {
       lines.push(`등록된 시스템: ${systems.length}개`);
