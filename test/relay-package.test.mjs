@@ -18,6 +18,8 @@ const UNKNOWN = '소프트웨어 컴포넌트를 모릅니다. 사용자에게 �
 const NO_TRANSPORT = 'CTS 번호가 없습니다. 임의로 고르지 말고 사용자에게 "사용할 CTS가 있습니까?"라고 물으세요. 있으면 번호를 받아 transport 인자로 넘기고, 없으면 새 CTS의 설명을 받아 rapia_cts_create로 만든 뒤 그 번호를 넘기세요. 로컬($TMP) 오브젝트라면 transport에 "$TMP"를 넘기세요.';
 const SAP_TEXT = '소프트웨어 컴포넌트를 입력하십시오(입력 도움말 사용).';
 const TR = 'TSTK900001'; // a made-up transport request
+// The new package names the tests create, registered like names the user confirmed (the work gate needs them).
+const NEW_NAMES = ['ZPKG_NEW', 'ZPKG_TWO', '$ZLOCAL'];
 
 const env = (extra = {}) => ({
   FAKE_VSP_TOOLS: 'SearchObject,GetSource,CreatePackage', FAKE_VSP_TRANSPORT_TOOLS: 'CreatePackage', FAKE_VSP_CALLS: callsFile, ...extra,
@@ -36,7 +38,7 @@ const lastText = (r) => r.result.content.at(-1).text;
 
 test('CreatePackage is blocked by default: listed with the refusal text, refused without forwarding, for local packages too, until unblocked', async () => {
   const h = await harness(env()); await h.init(); h.addSystem({ name: 's', softwareComponent: SC }, 'pw');
-  await connect(h, 's');
+  await connect(h, 's'); await h.declareWork(TR, NEW_NAMES);
   const listed = () => h.call('tools/list', {}).then((r) => r.result.tools.find((t) => t.name === 'CreatePackage'));
   assert.equal((await listed()).description.startsWith(`[RAPIA] ${UNSUPPORTED}`), true);
   for (const [name, args] of [['CreatePackage', pkgArgs()], ['createpackage', pkgArgs()], ['CreatePackage', { name: '$ZLOCAL', description: 'local', transport: '$TMP' }]]) {
@@ -54,7 +56,7 @@ test('CreatePackage is blocked by default: listed with the refusal text, refused
 
 test('software component: a call that gives one is forwarded unchanged and the value is learned on success, once', async () => {
   const h = await open(); await h.init(); h.addSystem({ name: 's' }, 'pw');
-  await connect(h, 's');
+  await connect(h, 's'); await h.declareWork(TR, NEW_NAMES);
   const r = await createPackage(h, pkgArgs({ software_component: 'zcustom_development' }));
   assert.equal(r.result.isError, undefined, text(r));
   assert.deepEqual(pkgCalls()[0].args, pkgArgs({ software_component: 'zcustom_development' }));
@@ -70,7 +72,7 @@ test('software component: a call that gives one is forwarded unchanged and the v
 
 test('software component: nothing is learned when the creation fails', async () => {
   const h = await open({ FAKE_VSP_PACKAGE_MODE: 'error' }); await h.init(); h.addSystem({ name: 's' }, 'pw');
-  await connect(h, 's');
+  await connect(h, 's'); await h.declareWork(TR, NEW_NAMES);
   const r = await createPackage(h, pkgArgs({ software_component: SC }));
   assert.equal(r.result.isError, true);
   assert.equal(pkgCalls().length, 1);
@@ -79,7 +81,7 @@ test('software component: nothing is learned when the creation fails', async () 
 
 test('software component: the remembered value is filled in and the answer says so', async () => {
   const h = await open(); await h.init(); h.addSystem({ name: 's', softwareComponent: SC }, 'pw');
-  await connect(h, 's');
+  await connect(h, 's'); await h.declareWork(TR, NEW_NAMES);
   for (const given of [undefined, '', '   ']) {
     const args = given === undefined ? pkgArgs() : pkgArgs({ software_component: given });
     const r = await createPackage(h, args);
@@ -94,7 +96,7 @@ test('software component: the remembered value is filled in and the answer says 
 
 test('software component: a value saved after the connect is used at once', async () => {
   const h = await open(); await h.init(); h.addSystem({ name: 's' }, 'pw');
-  await connect(h, 's');
+  await connect(h, 's'); await h.declareWork(TR, NEW_NAMES);
   await h.call('tools/call', { name: 'rapia_system_save', arguments: { name: 's', softwareComponent: SC } });
   const r = await createPackage(h, pkgArgs());
   assert.equal(r.result.isError, undefined, text(r));
@@ -103,7 +105,7 @@ test('software component: a value saved after the connect is used at once', asyn
 
 test('software component: unknown value refuses without forwarding and logs one blocked tool_call', async () => {
   const h = await open(); await h.init(); h.addSystem({ name: 's' }, 'pw');
-  await connect(h, 's');
+  await connect(h, 's'); await h.declareWork(TR, NEW_NAMES);
   const r = await createPackage(h, pkgArgs());
   assert.equal(r.result.isError, true); assert.equal(text(r), UNKNOWN);
   assert.equal(text(r).includes(SAP_TEXT), false);
@@ -116,7 +118,7 @@ test('software component: unknown value refuses without forwarding and logs one 
 test('software component: local $ packages are forwarded exactly as before, never filled nor refused', async () => {
   for (const record of [{}, { softwareComponent: SC }]) {
     const h = await open(); await h.init(); h.addSystem({ name: 's', ...record }, 'pw');
-    await connect(h, 's');
+    await connect(h, 's'); await h.declareWork('$TMP', NEW_NAMES);
     const r = await createPackage(h, { name: '$ZLOCAL', description: 'local', transport: '$TMP' });
     assert.equal(r.result.isError, undefined, text(r));
     // The CTS rule drops "$TMP" as before; nothing else changes.
@@ -129,7 +131,7 @@ test('software component: local $ packages are forwarded exactly as before, neve
 
 test('software component: the tool name is compared ignoring case', async () => {
   const h = await open(); await h.init(); h.addSystem({ name: 's' }, 'pw');
-  await connect(h, 's');
+  await connect(h, 's'); await h.declareWork(TR, NEW_NAMES);
   const refused = await createPackage(h, pkgArgs(), 'createpackage');
   assert.equal(text(refused), UNKNOWN); assert.deepEqual(pkgCalls(), []);
   await h.call('tools/call', { name: 'rapia_system_save', arguments: { name: 's', softwareComponent: SC } });
@@ -141,7 +143,7 @@ test('software component: the tool name is compared ignoring case', async () => 
 test('software component: the earlier rules come first (CTS rule, read-only, secondary connection)', async () => {
   const h = await open(); await h.init();
   h.addSystem({ name: 's' }, 'pw'); h.addSystem({ name: 'p', env: 'prd', softwareComponent: SC }, 'pw');
-  await connect(h, 's');
+  await connect(h, 's'); await h.declareWork(TR, NEW_NAMES);
   // No transport: the CTS refusal, not the software component one.
   const { transport: _t, ...noTransport } = pkgArgs();
   const r = await createPackage(h, noTransport);
@@ -159,7 +161,7 @@ test('software component: the earlier rules come first (CTS rule, read-only, sec
 
 test('software component: rapia_system_save sets and clears it and refuses a bad one; rapia_status shows it when set', async () => {
   const h = await open(); await h.init(); h.addSystem({ name: 's' }, 'pw');
-  await connect(h, 's');
+  await connect(h, 's'); await h.declareWork(TR, NEW_NAMES);
   const status = async () => text(await h.call('tools/call', { name: 'rapia_status', arguments: {} }));
   assert.equal((await status()).includes('소프트웨어 컴포넌트'), false);
   const set = await h.call('tools/call', { name: 'rapia_system_save', arguments: { name: 's', softwareComponent: ' zcustom_development ' } });

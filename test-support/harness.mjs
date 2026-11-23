@@ -148,6 +148,19 @@ export async function harness(childEnv = {}, opts = {}) {
     return system;
   };
   h.system = (name) => findSystem(name);
+  /**
+   * For tests whose purpose is not the work gate: declare work without an app folder and, when given, the CTS (needs
+   * a connected writable system), and register new object names. Each answer is checked.
+   */
+  h.declareWork = async (transport, names) => {
+    const steps = [['rapia_work_app', { none: true }]];
+    if (transport) steps.push(['rapia_work_cts', { transport }]);
+    if (names && names.length) steps.push(['rapia_work_names', { names }]);
+    for (const [name, args] of steps) {
+      const r = await h.call('tools/call', { name, arguments: args });
+      if (!r.result || r.result.isError) throw new Error(`${name} failed: ${text(r)}`);
+    }
+  };
   /** Runs the relay's periodic idle check once (with the injected clock) and waits for what it does. */
   h.tick = () => relay.tick();
   h.rawLog = () => {

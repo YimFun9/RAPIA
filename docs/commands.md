@@ -229,6 +229,32 @@ Windows에서 끝나면 다음과 같이 알립니다.
 
 시간이 걸릴 수 있는 단계(PATH 등록과 빼기, vsp 확인과 내려받기와 되돌리기, `rapia doctor` 점검, 비밀번호 저장)는 0.3초가 넘으면 `점검하는 중...`처럼 점이 움직이는 진행 표시를 한 줄에 보여주고 끝나면 지웁니다. 실제 터미널이 아니면 이름만 한 줄 출력하고, 그 사이 누른 키는 다음 질문의 답으로 쓰지 않습니다.
 
+## Claude Code 도구 목록
+
+RAPIA 자체 도구입니다. vsp의 ABAP 도구는 연결한 뒤 이 목록 뒤에 붙습니다.
+
+| 도구 | 하는 일 |
+| --- | --- |
+| `rapia_systems` | 등록된 시스템 목록과 현재 연결 |
+| `rapia_connect` | 시스템에 연결하거나 바꾸기 |
+| `rapia_disconnect` | 연결 끊기 (보조 조회 연결 포함) |
+| `rapia_status` | 연결 상태, vsp 버전, 터미널 명령 위치, 작업 상태(앱 폴더, CTS, 등록한 새 오브젝트 이름, 기록하지 않은 쓰기 수) |
+| `rapia_system_save` | 시스템 등록과 고치기 (보호 항목 제외) |
+| `rapia_log` | 사건 로그 보기 |
+| `rapia_cts_create` | 새 CTS 만들기. 만든 번호는 그 작업의 CTS로 자동으로 정해집니다(SAP가 다른 대상을 알려 오면 정하지 않음) |
+| `rapia_read_other` | 다른 시스템에서 읽기 도구 하나 부르기 |
+| `rapia_vsp` | vsp 확인, 설치, 업데이트, 되돌리기 |
+| `rapia_setup_status` | 처음 설정 상태 보기 |
+| `rapia_app_find` | 앱 폴더 찾기 |
+| `rapia_app_create` | 앱 폴더 만들기 |
+| `rapia_app_history` | 이력 파일에 기록 하나 덧붙이기 |
+| `rapia_app_file { root, folder, source, env, content, date?, customer? }` | 검증 데이터 파일 하나를 `data`로 옮기며 `[고객사]-환경-내용-날짜` 이름 붙이기 |
+| `rapia_work_app { root, folder }` 또는 `{ none: true }` | 이 대화의 작업 앱 폴더 정하기 (폴더 없이는 사용자가 말했을 때만) |
+| `rapia_work_cts { transport }` | 이 작업의 CTS 정하기 (번호 또는 `$TMP`, 연결된 쓰기 가능 시스템 필요) |
+| `rapia_work_names { names }` | 사용자가 확인한 새 오브젝트 이름 등록 (더해짐) |
+
+`rapia_work_app`, `rapia_work_cts`, `rapia_work_names`로 정한 값은 이 대화(중계 서버 프로세스) 동안만 기억합니다. 다른 시스템에 연결하거나 연결을 끊으면 CTS와 등록한 이름은 지워지고 앱 폴더는 남습니다. 쓰기 도구가 이 값 때문에 거절되는 규칙은 [safety.md](safety.md)의 "작업 관문"에 있습니다.
+
 ## 명령 목록
 
 `rapia <명령>` 형태이며, 전체 경로는 `rapia_status`가 알려줍니다. "터미널 전용"이라고 표시한 명령은 실제 터미널에서만 실행됩니다.

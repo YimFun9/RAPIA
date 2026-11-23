@@ -153,6 +153,57 @@ export const OWN_TOOLS = [
       required: ['root', 'folder', 'title', 'what', 'why'],
     },
   },
+  {
+    name: 'rapia_app_file',
+    description: '검증 데이터 파일(엑셀, CSV, TSV) 하나를 앱 폴더의 data 폴더로 옮기면서 [고객사]-환경-내용-날짜 이름을 붙입니다. 환경, 내용, 날짜는 사용자에게 묻고 확인받은 값만 넘기세요. 파일 내용은 바꾸지 않고, 같은 이름이 있으면 (2), (3)을 붙이며 덮어쓰지 않습니다. 고객사는 앱 폴더 README 머리말의 값을 씁니다. SAP 연결 없이 동작합니다.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        root: { type: 'string', description: '작업 폴더(Claude Code를 연 폴더)의 절대 경로' },
+        folder: { type: 'string', description: 'rapia_app_find나 rapia_app_create가 돌려준 앱 폴더 경로 (예: Dev/ACME-매출정산)' },
+        source: { type: 'string', description: '옮길 파일의 절대 경로 (.xlsx .xls .xlsm .csv .tsv)' },
+        env: { type: 'string', enum: ['dev', 'qa', 'prd'], description: '데이터를 뽑은 환경 (사용자에게 물은 값)' },
+        content: { type: 'string', description: '데이터 내용 (조회 조건이나 대상, 사용자에게 확인받은 값)' },
+        date: { type: 'string', description: '데이터를 뽑은 날 YYYY-MM-DD (기본 오늘)' },
+        customer: { type: 'string', description: '고객사 (README 머리말에 고객사가 없을 때만 필요)' },
+      },
+      required: ['root', 'folder', 'source', 'env', 'content'],
+    },
+  },
+  {
+    name: 'rapia_work_app',
+    description: '이 대화의 작업 앱 폴더를 정합니다. 앱 폴더를 정하기 전에는 SAP 쓰기 도구가 거절됩니다. rapia_app_find나 rapia_app_create가 돌려준 폴더를 넘기세요. none: true(폴더 없이 작업)는 사용자가 폴더 없이 하라고 말했을 때만 넘기세요. 다시 부르면 바뀝니다. SAP 연결 없이 동작합니다.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        root: { type: 'string', description: '작업 폴더(Claude Code를 연 폴더)의 절대 경로' },
+        folder: { type: 'string', description: '앱 폴더 경로 (예: Dev/ACME-매출정산)' },
+        none: { type: 'boolean', description: '폴더 없이 작업 (사용자가 그렇게 말했을 때만 true)' },
+      },
+    },
+  },
+  {
+    name: 'rapia_work_cts',
+    description: '이 작업의 CTS를 정합니다. CTS를 정하기 전에는 CTS를 받는 쓰기 도구가 거절되고, 정한 것과 다른 CTS로 부르면 거절됩니다. 사용자가 알려준 번호만 넘기고, 이미 정한 CTS를 바꾸는 것은 사용자가 바꾸라고 말한 뒤에만 하세요. rapia_cts_create로 만든 CTS는 자동으로 정해집니다. 연결된, 읽기 전용이 아닌 시스템이 있어야 합니다.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        transport: { type: 'string', description: 'CTS 번호 (예: ABCK900001) 또는 로컬이면 "$TMP"' },
+      },
+      required: ['transport'],
+    },
+  },
+  {
+    name: 'rapia_work_names',
+    description: '새로 만들 오브젝트의 이름을 등록합니다. SAP에 아직 없는 오브젝트를 만드는 쓰기는 등록한 이름일 때만 통과합니다. 사용자가 확인한 이름만 그대로 넘기고, 스스로 이름을 정해 등록하지 마세요. 부를 때마다 더해집니다.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        names: { type: 'array', items: { type: 'string' }, description: '사용자가 확인한 새 오브젝트 이름들' },
+      },
+      required: ['names'],
+    },
+  },
 ];
 export const OWN_NAMES = new Set(OWN_TOOLS.map((t) => t.name));
 

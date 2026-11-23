@@ -38,7 +38,7 @@ test('cts skill asks the fixed question and leaves release to the user', () => {
 test('skills reference only tools the relay defines', () => {
   const defined = ['rapia_systems', 'rapia_connect', 'rapia_disconnect', 'rapia_status', 'rapia_system_save',
     'rapia_log', 'rapia_cts_create', 'rapia_read_other', 'rapia_vsp', 'rapia_setup_status', 'rapia_app_find', 'rapia_app_create',
-    'rapia_app_history'];
+    'rapia_app_history', 'rapia_app_file', 'rapia_work_app', 'rapia_work_cts', 'rapia_work_names'];
   for (const n of names) for (const u of read(n).match(/rapia_[a-z_]+/g) ?? []) assert.ok(defined.includes(u), `${n}: ${u}`);
 });
 
@@ -245,4 +245,16 @@ test('change skill: new object names follow existing objects, are never invented
 test('workspace skill: verification data files are named [customer]-env-content-date and renamed only after the user confirms', () => {
   has('workspace', '[고객사]-환경-내용-날짜.확장자', '`DEV`, `QA`, `PRD` 가운데 하나', '검증 데이터에만 적용합니다', '짐작하지 않습니다',
     '`원래 이름 -> 새 이름`으로 보여주고 사용자가 확인한 뒤에만', '기존 파일을 덮어쓰지 않습니다', '` (2)`', '`rapia_status`가 보여주는 연결된 시스템의 값');
+});
+
+test('workspace skill: a file handed over in the conversation is not moved under its original name', () => {
+  has('workspace', '대화 중에 사용자가 파일 경로를 주거나', '원래 이름 그대로 옮기지 않습니다');
+  assert.ok(desc('workspace').includes('검증 데이터 파일을 건네거나'));
+});
+
+test('0.7.0 work gate: the skills declare the app folder, the CTS and the confirmed names, and use rapia_app_file', () => {
+  has('workspace', '`rapia_work_app`', '`{ none: true }`', '사용자가 폴더 없이 하라고 말한 경우에만', '`rapia_app_file`', '이름 형식이 아닌 검증 데이터 파일:',
+    '평소의 파일 도구나 셸로 옮기거나 이름을 바꾸지 않고', '작업 관문');
+  has('cts', '`rapia_work_cts`', '사용자가 바꾸라고 한 뒤에만', '이 작업의 CTS로 스스로 정하고', '작업 관문');
+  has('change', '`rapia_work_names`', '확인받은 이름을 그대로 등록', '스스로 등록해 다시 시도하지 않습니다', '작업 관문');
 });

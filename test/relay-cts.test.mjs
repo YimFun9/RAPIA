@@ -492,12 +492,15 @@ test('cts target: the success answer puts the child text, the target line and th
   const h = await harness(env()); await h.init(); add(h, { name: 's', sid: 'abc' }, 'pw');
   await connect(h, 's');
   const r = await create(h, { description: 'x' });
-  // A client that concatenates the text items without a separator still shows three lines.
+  // A client that concatenates the text items without a separator still shows four lines (the created number is
+  // declared as the work's CTS on a line of its own).
   const shown = r.result.content.map((c) => c.text).join('').split('\n');
-  assert.equal(shown.length, 3, JSON.stringify(shown));
+  assert.equal(shown.length, 4, JSON.stringify(shown));
   assert.match(shown[0], new RegExp(`^Transport request ${NO} created `));
-  assert.equal(shown[1], '대상: /XXX_ATO/ (SAP에서 확인하지 못함)'); assert.equal(shown[2], '[RAPIA] 대상 시스템: s (ABC/100)');
+  assert.equal(shown[1], `[RAPIA] 이 작업의 CTS를 ${NO}(으)로 정했습니다.`);
+  assert.equal(shown[2], '대상: /XXX_ATO/ (SAP에서 확인하지 못함)'); assert.equal(shown[3], '[RAPIA] 대상 시스템: s (ABC/100)');
   // Other write tools keep their lines as they were.
+  await h.declareWork();
   const w = await h.call('tools/call', { name: 'EditSource', arguments: { name: 'ZCL_B' } });
   assert.equal(w.result.content.at(-1).text, '[RAPIA] 대상 시스템: s (ABC/100)');
 });

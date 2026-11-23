@@ -24,6 +24,32 @@ RAPIA가 거는 보호와, 그 보호가 막지 못하는 것을 적은 문서�
 | 안전한 vsp 환경 | vsp 자식 프로세스에는 부모의 `SAP_*`, `VSP_*` 환경 변수를 넘기지 않고, `SAP_INSECURE=false`와 `SAP_ENABLE_TRANSPORTS=false`를 명시합니다. CTS 생성용 짧은 vsp만 `SAP_ENABLE_TRANSPORTS`를 넣지 않고 `--enable-transports`로 띄웁니다([limits.md](limits.md)의 "CTS"). |
 | vsp 파일 확인 | 관리 사본을 설치하거나 업데이트할 때 SHA-256을 기록하고, 실행하기 전에 대조합니다. 다르면 "vsp 파일이 설치된 것과 다릅니다."라며 실행하지 않습니다. 기록 파일(`vsp/state.json`)이 있는데 읽지 못하면 "vsp 설치 기록을 읽지 못했습니다."라며 실행하지 않습니다. |
 
+## 작업 관문
+
+스킬에 적혀 있던 규칙 가운데 일부를 중계 서버가 직접 확인합니다. 위의 보호(항상 거절, 기본 차단, 읽기 전용, CTS 없는 쓰기)를 모두 통과한 쓰기 도구 호출에만 이 순서로 걸리며, 각 거절 문구는 부를 도구를 알려줍니다. 이 확인을 끄는 설정이나 숨은 인자는 없습니다.
+
+1. 앱 폴더를 정하지 않았으면 거절합니다. `rapia_app_find`로 폴더를 찾아 `rapia_work_app`으로 정하라고 알려주며, 폴더 없이(`none: true`) 정하는 것은 사용자가 그렇게 말했을 때만입니다.
+2. `transport` 인자를 받는 도구는 이 작업의 CTS를 정하지 않았으면 거절합니다. 사용자에게 `사용할 CTS가 있습니까?`라고 물어 `rapia_work_cts`로 정하거나 `rapia_cts_create`로 만들라고 알려줍니다. `transport`를 받지 않는 도구(예: `Activate`)에는 2번과 3번이 걸리지 않습니다.
+3. 호출의 `transport`가 정한 CTS와 다르면(대소문자 무시) 두 값을 함께 적어 거절합니다.
+4. 오브젝트를 만들 수 있는 도구(`WriteSource`, `CreateTable`, `ImportFromFile`, `CloneObject`, 그 밖에 이름이 Create로 시작하는 도구)는 새 오브젝트 이름이 `rapia_work_names`로 등록돼 있으면 통과합니다. 아니면 연결된 시스템에 `SearchObject`로 그 이름의 같은 종류 오브젝트가 이미 있는지 물어, 있으면 통과하고 그 세션 동안 종류와 이름으로 기억합니다. 없으면 사용자에게 확인받은 이름을 등록하라고 거절하고, 확인 자체가 실패하면 그 이유와 함께 거절합니다.
+   - 이름: `WriteSource`, `CreateTable`, `CreatePackage`는 `name`, `CloneObject`는 `target_name`, `ImportFromFile`은 파일 이름(abapGit 형식, `#`은 네임스페이스의 `/`, `<그룹>.fugr.<함수>.abap`은 함수 모듈)입니다.
+   - 종류: `WriteSource`와 `CloneObject`는 `object_type`, `CreateTable`은 TABL, `CreatePackage`는 DEVC, `ImportFromFile`은 파일 종류(`.prog`, `.clas`, `.intf`, `.fugr`, `.func`, `.ddls`, `.bdef`, `.srvd`)입니다. 검색 결과의 종류(예: `DDLS/DF`)는 `/` 앞부분으로 비교하고, 함수 모듈은 `FUGR/FF`입니다. 그래서 같은 이름의 CDS 뷰가 있어도 새 동작 정의(BDEF)는 등록해야 만들 수 있습니다. 호출이나 검색 결과에서 종류를 알 수 없으면 이름만 비교합니다. 검색 결과는 맨 위 목록의 항목만 보고, 그 안에 들어 있는 다른 이름은 세지 않습니다.
+   - `WriteSource`는 `mode`나 `method`와 관계없이 항상 확인합니다. 기존 오브젝트면 한 번 조회한 뒤 기억하므로 같은 세션의 다음 쓰기는 다시 조회하지 않습니다. `EditSource`는 오브젝트를 만들지 않아 확인하지 않습니다.
+   - 만들 오브젝트의 이름을 알 수 없는데 `transport`도 받지 않는 도구(`DeployZip`, `Install`로 시작하는 도구, 이름이 빠진 `CloneObject` 등, 기본으로 막혀 있다가 풀어 둔 경우)는 거절합니다.
+   - 이 조회는 로그에 `internal: work_gate`로 표시됩니다.
+
+앱 폴더를 정한 뒤 성공한 쓰기는 기록하지 않은 쓰기로 세어 결과에 `[RAPIA] 작업이 끝나면 rapia_app_history로 이력을 기록하세요 (기록하지 않은 쓰기 N건).` 줄을 붙이고, 그 폴더에 `rapia_app_history`로 기록하면 0이 됩니다. 남아 있는 동안 `rapia_status`, `rapia_connect`, `rapia_disconnect` 결과에도 같은 줄이 붙습니다.
+
+한계:
+
+- 서버는 사용자에게 실제로 물었는지 확인하지 못합니다. 에이전트가 묻지 않고 `rapia_work_cts`나 `rapia_work_names`를 부르는 것은 스킬과 도구 설명의 지시로만 막습니다.
+- 이 관문이 막는 것은 정하기 전의 쓰기, 작업 도중 다른 CTS로 바꿔 쓰는 것, 등록하지 않은 이름으로 새 오브젝트를 만드는 것입니다. 네이밍 규칙에 맞는 이름인지는 확인하지 않습니다.
+- 정한 값은 중계 서버 프로세스 하나(대화 하나) 동안만 기억합니다. 다른 시스템에 연결하거나 연결을 끊으면 CTS와 등록한 이름은 지워집니다.
+- 검증 데이터 파일을 `rapia_app_file` 대신 평소의 파일 명령이나 셸로 옮기거나 이름을 바꾸는 것은 막지 못합니다.
+- 실제 vsp의 `SearchObject` 결과 형식(맨 위 목록에 `name`과 `type`이 있는 항목)은 실제 시스템에서 아직 확인하지 못했습니다. 형식이 다르면 등록하지 않은 이름의 생성은 모두 `검색 결과를 읽을 수 없음`으로 거절되며, 등록하면 통과합니다.
+- `transport`를 받으면서 이름을 알 수 없는 생성 호출은 CTS 규칙만 걸리고 이름 확인은 건너뜁니다. `ImportFromFile`은 파일 이름으로 오브젝트를 판단하므로, 파일 이름과 다른 오브젝트를 담은 파일은 알아보지 못합니다.
+- `rapia_cts_create`는 이미 다른 CTS가 정해져 있으면 새 번호로 바꾸지 않고 그렇다고 알립니다.
+
 ## 보호가 막지 못하는 것
 
 ### 중계 서버를 거치지 않는 일

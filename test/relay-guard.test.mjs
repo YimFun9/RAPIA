@@ -155,7 +155,7 @@ test('a call that never returns times out and the session keeps working', async 
 
 test('write tool results end with the target system; read results do not', async () => {
   const h = await harness(); await h.init(); h.addSystem({ name: 'acme (dev)', sid: 'abc', client: '080' }, 'pw');
-  await connect(h, '1');
+  await connect(h, '1'); await h.declareWork();
   const w = await callTool(h, 'EditSource', { name: 'ZCL_B' });
   assert.equal(w.result.content.at(-1).text, '[RAPIA] 대상 시스템: acme (dev) (ABC/080)');
   assert.equal((await callTool(h, 'GetSource')).result.content.length, 1);
@@ -163,7 +163,7 @@ test('write tool results end with the target system; read results do not', async
 
 test('known SAP errors get a hint line; on write tools the system line stays last', async () => {
   const h = await harness({ FAKE_VSP_MODE: 'error', FAKE_VSP_ERROR_TEXT: 'Parameter corrNr could not be found' }); await h.init(); h.addSystem({ name: 's' }, 'pw');
-  await connect(h, 's');
+  await connect(h, 's'); await h.declareWork();
   const c = (await callTool(h, 'EditSource')).result.content;
   assert.match(c.at(-2).text, /^\[RAPIA 안내\] CTS 번호가 필요합니다/); assert.match(c.at(-1).text, /^\[RAPIA\] 대상 시스템: s/);
   const g = (await callTool(h, 'GetSource')).result.content;
@@ -209,9 +209,11 @@ test('a write tool with a transport parameter is refused without a transport and
 
 test('a transport is forwarded unchanged, $TMP is removed, read tools with a transport parameter are untouched', async () => {
   const h = await harness(CTS_ENV); await h.init(); h.addSystem({ name: 's' }, 'pw');
-  await connect(h, 's');
+  await connect(h, 's'); await h.declareWork('ABCK900001');
   const r = await callTool(h, 'EditSource', { name: 'ZCL_A', transport: 'ABCK900001' });
   assert.equal(r.result.content[0].text, 'EditSource ok {"name":"ZCL_A","transport":"ABCK900001"}');
+  assert.equal(r.result.isError, undefined);
+  await callTool(h, 'rapia_work_cts', { transport: '$TMP' });
   assert.equal((await callTool(h, 'EditSource', { name: 'ZCL_A', transport: ' $tmp ' })).result.content[0].text, 'EditSource ok {"name":"ZCL_A"}');
   assert.equal(text(await callTool(h, 'GetTransport', { user: 'X' })), 'GetTransport ok {"user":"X"}');
   assert.ok(toolCalls(h).every((e) => e.ok === true));
@@ -229,7 +231,7 @@ test('write tools without a transport parameter are blocked and hidden until unb
   const h = await harness({ FAKE_VSP_TOOLS: 'GetSource,SearchObject,SetTextElements,CloneObject', FAKE_VSP_CALLS: callsFile }); await h.init(); h.addSystem({ name: 's' }, 'pw');
   const offline = await callTool(h, 'SetTextElements');
   assert.equal(text(offline), 'SetTextElements는 CTS를 지정할 수 없는 쓰기 도구라 RAPIA에서 막아 두었습니다. 필요하면 사용자에게 알리세요.');
-  await connect(h, 's');
+  await connect(h, 's'); await h.declareWork();
   const names = () => h.call('tools/list', {}).then((r) => r.result.tools.map((t) => t.name));
   assert.equal((await names()).some((n) => n === 'SetTextElements' || n === 'CloneObject'), false);
   const r = await callTool(h, 'cloneobject', { name: 'ZCL_A' });
@@ -378,7 +380,7 @@ test('F1: an unknown write-named tool is refused on a writable connection and on
 test('F1: a call after a child list_changed waits for the refreshed list', async () => {
   const h = await harness({ FAKE_VSP_MODE: 'list-change', FAKE_VSP_NEW_TOOL: 'WriteSourceV2', FAKE_VSP_TRANSPORT_TOOLS: 'EditSource,WriteSourceV2', FAKE_VSP_CALLS: callsFile });
   await h.init(); h.addSystem({ name: 's' }, 'pw');
-  await connect(h, 's');
+  await connect(h, 's'); await h.declareWork('ABCK900001');
   await callTool(h, 'GetSource'); // the child adds WriteSourceV2 and announces it; the next call is sent at once
   const refused = await callTool(h, 'WriteSourceV2', { name: 'ZCL_A' });
   assert.equal(text(refused), NO_CTS); // the transport rule applied, so the refreshed schema was used
@@ -511,7 +513,7 @@ test('I4: the CTS rule and the release/remove refusals do not depend on the name
     FAKE_VSP_TRANSPORT_TOOLS: 'RenameObject,PublishServiceBinding',
   });
   await h.init(); h.addSystem({ name: 's' }, 'pw');
-  await connect(h, 's');
+  await connect(h, 's'); await h.declareWork('ABCK900001');
   assert.deepEqual(await listNames(h), ['SearchObject', 'RenameObject', 'PublishServiceBinding', 'ListTransports', 'GetTransport']);
   for (const n of ['RenameObject', 'PublishServiceBinding']) {
     assert.equal(text(await callTool(h, n, { name: 'X' })), NO_CTS, n); assert.equal(toolCalls(h).pop().blocked, 'no_transport');
@@ -612,7 +614,7 @@ test('I5: a $TMP write whose result shows a transport gets a warning line; other
   ];
   for (const [resultText, transport, warned] of cases) {
     const h = await harness({ ...CTS_ENV, FAKE_VSP_MODE: 'text', FAKE_VSP_TEXT: resultText }); await h.init(); h.addSystem({ name: 's' }, 'pw');
-    await connect(h, 's');
+    await connect(h, 's'); await h.declareWork(transport);
     const c = (await callTool(h, 'EditSource', { name: 'ZCL_A', transport })).result.content.map((x) => x.text);
     assert.equal(c[0], resultText);
     if (warned) assert.deepEqual(c.slice(1), [TMP_WARN(warned), '[RAPIA] 대상 시스템: s (100)'], resultText);

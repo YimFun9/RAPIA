@@ -225,7 +225,7 @@ export function findTool(tools, name) {
 }
 
 /** A tool outside the read allow-list whose schema (from the child's tools/list) has a transport property. */
-function takesTransport(tools, name) {
+export function takesTransport(tools, name) {
   if (isSecondaryReadTool(name)) return false;
   const props = findTool(tools, name)?.inputSchema?.properties;
   return isPlainObject(props) && Object.hasOwn(props, 'transport');
