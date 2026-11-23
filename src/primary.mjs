@@ -3,7 +3,7 @@
 // connection and the read-only secondary connection. Login-failure accounting is shared by both (same account).
 import { dataPath } from './paths.mjs';
 import { writeJsonAtomic } from './store.mjs';
-import { findSystem, listSystems, SYSTEMS_UNREADABLE, currentNameOf } from './systems.mjs';
+import { findSystem, listSystems, SYSTEMS_UNREADABLE, currentNameOf, isConfirmed } from './systems.mjs';
 import { prepareConnection, startConnection, callTimeoutSec } from './connection.mjs';
 import {
   recordAuthFailure, clearAuthFailures, isAuthBlocked, isNetworkError, MAX_AUTH_FAILURES, reserveAttempt, releaseAttempt,
@@ -382,6 +382,7 @@ export function createConnectionManager(deps) {
     const r = await switchTo(system);
     if (r.text !== undefined) return r.kept ? keep(r.text) : toolResult(r.text, true);
     let msg = `${system.name} 연결됨 · ${sidClient(system)} · ${r.conn.readOnly ? '읽기 전용' : '쓰기 가능'}`;
+    if (!isConfirmed(system)) msg += MSG.unconfirmedTail;
     if (log.verbose) msg += '\n자세한 로그가 켜져 있습니다.';
     return toolResult(msg);
   }

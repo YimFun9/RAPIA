@@ -224,3 +224,9 @@ test('workspace: the cts skill records finished writes and the onboarding final 
   const t = read('onboarding');
   assert.ok(t.indexOf('조회도 정상입니다') < t.indexOf('Dev/고객사-앱 한글명') && t.indexOf('Dev/고객사-앱 한글명') < t.indexOf('다른 시스템을 등록하려면'));
 });
+
+test('review 5 O4: onboarding refuses an existing name, keeps the port, announces the terminal yes and explains the read-only note', () => {
+  has('onboarding', '같은 이름', '다른 이름을 묻습니다', '이미 있는 시스템을 고치지 않습니다', '포트', 'https://acme.example.invalid:44300',
+    '`yes` 입력을 받는다고 미리 알려줍니다', '대화에서 등록했으니', '터미널에서 확인하기 전이라 읽기 전용');
+  has('systems', '확인 전', '확인 여부는 대화로 정하거나 바꿀 수 없습니다');
+});

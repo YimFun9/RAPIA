@@ -9,7 +9,9 @@ import { readJson, getSetting } from './store.mjs';
 import {
   listSystems, upsertSystem, describeSystem, PROTECTED_FIELDS, SYSTEMS_UNREADABLE, SAP_USER_ID_RE, TRANSPORT_TARGET_RE,
   TRANSPORT_TARGET_MESSAGE, SOFTWARE_COMPONENT_RE, nameInCommand, nameNote, removeSystemById, envShown,
+  findSystemByName, findSimilarSystem, isConfirmed,
 } from './systems.mjs';
+import { managedVspPath } from './vsp-manager.mjs';
 import { hasSecret } from './secrets.mjs';
 import { parseCookieText, isSessionCookie } from './cookie-paste.mjs';
 import { createLogger, readEvents, formatEvent, objectOf } from './log.mjs';
@@ -195,6 +197,7 @@ export function createRelay(deps) {
       lines.push(`환경: ${String(s.env || '').toUpperCase()}`);
       lines.push(`SID/클라이언트: ${sidClient(s)}`);
       lines.push(primary.readOnly ? '읽기 전용' : '쓰기 가능');
+      if (!isConfirmed(s)) lines.push('터미널 확인: 확인 전 (대화에서 등록한 시스템이라 읽기 전용)');
       lines.push(`인증 방식: ${s.auth}`);
       const record = freshRecord(s);
       if (record.sapUser) lines.push(`SAP 사용자 ID: ${record.sapUser}`);
@@ -218,10 +221,22 @@ export function createRelay(deps) {
 
   function systemSaveTool(args) {
     const input = {};
-    // cookieFile is never taken from the conversation; the other protected fields are passed and upsertSystem keeps
-    // them out of existing systems (on create it takes url, sid, client and env only).
+    // cookieFile and confirmed are never taken from the conversation; the other protected fields are passed and
+    // upsertSystem keeps them out of existing systems (on create it takes url, sid, client and env only, and the new
+    // system is unconfirmed until the user confirms it in a terminal).
     for (const k of ['name', 'customer', 'env', 'url', 'client', 'sid', 'language', 'user', 'sapUser', 'transportTarget', 'softwareComponent', ...PROTECTED_FIELDS]) {
-      if (k !== 'auth' && k !== 'cookieFile' && args[k] !== undefined) input[k] = args[k];
+      if (k !== 'auth' && k !== 'cookieFile' && k !== 'confirmed' && args[k] !== undefined) input[k] = args[k];
+    }
+    // A NEW name that looks like an existing one (Unicode normalisation, case, whitespace) is refused; the exact
+    // existing name (trimmed, any case) still updates that system.
+    try {
+      if (!findSystemByName(args.name)) {
+        const similar = findSimilarSystem(args.name);
+        if (similar) return toolResult(`비슷한 이름의 시스템이 이미 있습니다: ${similar.name}. 다른 이름을 쓰세요.`, true);
+      }
+    } catch (e) {
+      if (e && e.code === SYSTEMS_UNREADABLE) return toolResult(MSG.systemsUnreadable, true);
+      throw e;
     }
     // auth: saml or cookie, and only a NEW system takes it (upsertSystem never changes an existing system's auth).
     // A cookie system made here always gets the default cookie file. Any other value (basic) is not taken.
@@ -310,8 +325,11 @@ export function createRelay(deps) {
       throw e;
     }
     const lines = [];
-    let version = vspTool.knownVersion();
-    if (!version) {
+    // Installed only when the vsp file is there (a recorded or last seen version alone is not enough).
+    let vspThere = false;
+    try { vspThere = fs.existsSync(env.RAPIA_VSP_PATH || managedVspPath()); } catch { /* not there */ }
+    let version = vspThere ? vspTool.knownVersion() : null;
+    if (vspThere && !version) {
       try {
         const r = await resolveVsp();
         if (r && !r.error && r.version) version = r.version;
@@ -324,7 +342,7 @@ export function createRelay(deps) {
     if (systems.length === 0) lines.push('등록된 시스템: 없음');
     else {
       lines.push(`등록된 시스템: ${systems.length}개`);
-      systems.forEach((s, i) => lines.push(`${i + 1}. ${s.name} · ${envShown(s.env)} · ${s.auth} · ${readiness(s)}`));
+      systems.forEach((s, i) => lines.push(`${i + 1}. ${s.name} · ${envShown(s.env)} · ${s.auth} · ${readiness(s)}${isConfirmed(s) ? '' : ' · 확인 전'}`));
     }
     lines.push(`현재 연결: ${mgr.current ? freshRecord(mgr.current.system).name : '없음'}`);
     return toolResult(lines.join('\n'));

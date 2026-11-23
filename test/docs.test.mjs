@@ -107,10 +107,10 @@ test('cts create: the cts doc and the cts skill describe the separate short logi
   assert.equal(guide.includes('`rapia_cts_create`로 CTS를 만드는 동작과'), false);
 });
 
-test('workspace release: plugin.json and package.json carry the same version 0.6.0', () => {
+test('review 5 fixes: plugin.json and package.json carry the same version 0.6.1', () => {
   const pkg = JSON.parse(read('package.json'));
   const plugin = JSON.parse(read('.claude-plugin/plugin.json'));
-  assert.equal(pkg.version, '0.6.0'); assert.equal(plugin.version, pkg.version);
+  assert.equal(pkg.version, '0.6.1'); assert.equal(plugin.version, pkg.version);
 });
 
 test('cts target: the cts doc and the skills say the target is found from existing requests, asked otherwise, local only on request', () => {
@@ -268,4 +268,14 @@ test('review 5 W1, W3, W4, W7, W8: the workspace doc and the README limits state
   const limits = docs['README.md'].slice(docs['README.md'].indexOf('## 꼭 알아야 할 한계'), docs['README.md'].indexOf('## 앞으로 추가할 것'));
   assert.ok(limits.includes('네트워크 공유 폴더'));
   assert.equal(docs['docs/workspace.md'].includes('임시 파일에 쓴 뒤'), false);
+});
+
+test('review 5 O6: the docs describe the unconfirmed state, name the cookie files, and the README has the row', () => {
+  expectIn({
+    'docs/safety.md': ['대화로 등록한 시스템 확인', '항상 읽기 전용으로 연결됩니다', '`cookies/<id>.txt`', '같은 사용자의 어느 프로그램이나 쓸 수 있습니다',
+      '터미널에서 확인하기 전인 시스템은 읽기 전용으로만 연결됩니다', '시스템 ID를 쿠키에서 확인해 저장했습니다'],
+    'docs/commands.md': ['이 시스템은 대화에서 등록됐습니다. 주소와 환경이 맞습니까? (yes 입력)', '터미널에서 확인하기 전이라 읽기 전용',
+      '비슷한 이름의 시스템이 이미 있습니다'],
+    'README.md': ['| 대화로 등록한 시스템 확인 |'],
+  });
 });

@@ -8,7 +8,7 @@ import {
   listSystems, findSystem, upsertSystem, removeSystem, validateSystem, maskUser,
   exportSystems, importSystems, previewImport, rejectedExtraArgs, extraArgsMessage,
   canonicalExtraArgs, findSimilarSystem, nameProblems, renameSystem, envShown, restoreSystem, removeSystemById,
-  nameInCommand, nameNote, nameCharProblems, normalizeEnv, defaultCookieFile,
+  nameInCommand, nameNote, nameCharProblems, normalizeEnv, defaultCookieFile, isConfirmed,
 } from './systems.mjs';
 import { setSecretAsync, deleteSecret, secretBackend, hasSecret } from './secrets.mjs';
 import { clearAuthFailures, isAuthBlocked } from './authguard.mjs';
@@ -19,7 +19,7 @@ import { migratePermissions, detectIndent } from './permissions.mjs';
 import { doctorReport } from './doctor.mjs';
 import { ask, askHidden, isAbort, markBusy } from './prompt.mjs';
 import { withProgress, width } from './progress.mjs';
-import { selectCookies, writeCookieFile, hostOf, realClipboard } from './cookie-paste.mjs';
+import { selectCookies, writeCookieFile, hostOf, realClipboard, sessionIdentity } from './cookie-paste.mjs';
 import { browserLogin, hasLoggedIn, pruneProfiles } from './browser-login.mjs';
 import {
   ensureShim, shimDir, pathHasDir, withDirAdded, withDirRemoved, realPathSetup, registryHasShimDir,
@@ -168,7 +168,7 @@ function listRows(systems) {
       // The mask ends in an ellipsis whose width differs between terminals: three dots keep the columns straight.
       s.auth === 'cookie' ? '-' : ((maskUser(s.user) || '-').replace(/…/g, '...')),
       s.readOnly === false ? '쓰기 가능' : '읽기 전용',
-      blocked ? '로그인 막힘' : '',
+      [blocked ? '로그인 막힘' : '', isConfirmed(s) ? '' : '확인 전'].filter(Boolean).join(', '),
     ];
   });
 }
@@ -451,15 +451,64 @@ async function systemAdd(ctx) {
   return 0;
 }
 
-async function systemSetPassword(ctx, args) {
-  const s = needSystem(ctx, args[0]);
-  if (!s) return 1;
-  // The user sees where the password will be sent before typing it (the system may have been made by the agent).
+const CONFIRM_QUESTION = '이 시스템은 대화에서 등록됐습니다. 주소와 환경이 맞습니까? (yes 입력)';
+
+/**
+ * What a credential command (set-password, cookie, login) shows before it takes anything: the system may have been
+ * made by the agent. The writable state is the one the system has once it is confirmed.
+ */
+function showTarget(ctx, s) {
   ctx.out(`시스템: ${s.name}`);
   ctx.out(`주소: ${s.url}`);
   ctx.out(`환경: ${envShown(s.env)}`);
   ctx.out(`인증 방식: ${s.auth}`);
   ctx.out(s.readOnly === false ? '쓰기 가능' : '읽기 전용');
+}
+
+/** True when s is confirmed, or the user typed yes to the confirmation question (s itself is not changed here). */
+async function confirmedByUser(ctx, s) {
+  if (isConfirmed(s)) return true;
+  return ctx.yes(CONFIRM_QUESTION);
+}
+
+/**
+ * Save what a credential command learned besides the credential: confirmed (when the user just confirmed) and, for
+ * cookies, the SID a session cookie carries when none is registered (O2). Never throws; a failure is said.
+ * @param {{ sid?: string }} [extra]
+ */
+function saveConfirmation(ctx, s, extra = {}) {
+  const input = { name: s.name };
+  if (!isConfirmed(s)) input.confirmed = true;
+  if (extra.sid) input.sid = extra.sid;
+  if (Object.keys(input).length === 1) return;
+  try {
+    upsertSystem(input, { allowProtected: true });
+  } catch (err) {
+    ctx.out(`등록 정보를 갱신하지 못했습니다: ${err.message}`);
+    return;
+  }
+  ctx.log('system_saved', { system: s.name, created: false, changed: Object.keys(input).filter((k) => k !== 'name') });
+  if (extra.sid) ctx.out(`시스템 ID를 쿠키에서 확인해 저장했습니다: ${extra.sid}`);
+  if (input.confirmed) ctx.out(`시스템을 확인했습니다. 이제 등록된 대로(${s.readOnly === false ? '쓰기 가능' : '읽기 전용'}) 연결됩니다.`);
+}
+
+/** The one SID the stored session cookies carry for this client, when the system has none registered; else ''. */
+function sidFromCookies(s, sessionNames) {
+  if (s.sid) return '';
+  const sids = new Set();
+  for (const n of sessionNames || []) {
+    const found = sessionIdentity(n);
+    if (found && (!s.client || found.client === s.client)) sids.add(found.sid);
+  }
+  return sids.size === 1 ? [...sids][0] : '';
+}
+
+async function systemSetPassword(ctx, args) {
+  const s = needSystem(ctx, args[0]);
+  if (!s) return 1;
+  // The user sees where the password will be sent before typing it (the system may have been made by the agent).
+  showTarget(ctx, s);
+  if (!(await confirmedByUser(ctx, s))) { ctx.out('취소했습니다.'); return 1; }
   const pw = await askPasswordTwice(ctx);
   if (pw.mismatch) { ctx.out('비밀번호가 서로 다릅니다. 저장하지 않았습니다.'); return 1; }
   try {
@@ -470,6 +519,7 @@ async function systemSetPassword(ctx, args) {
   }
   ctx.log('system_saved', { system: s.name, created: false, changed: ['password'] });
   ctx.out(`비밀번호를 저장했습니다: ${s.name} (로그인 막힘도 풀렸습니다)`);
+  saveConfirmation(ctx, s);
   secretNotice(ctx);
   return 0;
 }
@@ -491,8 +541,8 @@ async function systemCookie(ctx, args) {
     ctx.out(`${s.name}은(는) 쿠키 방식이 아닙니다(인증 방식: ${s.auth}). 쿠키 방식으로 쓰려면 rapia system add로 인증 방식을 cookie로 다시 등록하세요.`);
     return 1;
   }
-  ctx.out(`시스템: ${s.name}`);
-  ctx.out(`주소: ${s.url}`);
+  showTarget(ctx, s);
+  if (!(await confirmedByUser(ctx, s))) { ctx.out('취소했습니다.'); return 1; }
   if (!(await confirmSharedCookieFile(ctx, s))) return 1;
   const file = args[1];
   const clipboard = file ? null : (ctx.deps.clipboard === undefined ? realClipboard() : ctx.deps.clipboard);
@@ -541,6 +591,7 @@ async function systemCookie(ctx, args) {
   ctx.out(`쿠키 ${picked.cookies.length}개를 저장했습니다(세션: ${picked.sessionNames.join(', ')}).`);
   if (picked.dropped && picked.dropped.length) ctx.out(`다른 시스템이나 클라이언트의 세션 쿠키는 저장하지 않았습니다: ${picked.dropped.join(', ')}`);
   ctx.out(`쿠키 파일: ${s.cookieFile}`);
+  saveConfirmation(ctx, s, { sid: sidFromCookies(s, picked.sessionNames) });
   await emptyClipboard();
   ctx.out(RECONNECT_NOTE);
   return 0;
@@ -566,8 +617,8 @@ async function systemLogin(ctx, args) {
     ctx.out(`${s.name}은(는) 쿠키 방식이 아닙니다(인증 방식: ${s.auth}). 브라우저 로그인은 인증 방식이 cookie인 시스템에서만 씁니다. rapia system add로 다시 등록하세요.`);
     return 1;
   }
-  ctx.out(`시스템: ${s.name}`);
-  ctx.out(`주소: ${s.url}`);
+  showTarget(ctx, s);
+  if (!(await confirmedByUser(ctx, s))) { ctx.out('취소했습니다.'); return 1; }
   if (!(await confirmSharedCookieFile(ctx, s))) return 1;
   const vsp = await withProgress(ctx.io, 'vsp를 확인하는 중', () => resolveVsp(ctx.vspDeps));
   if (vsp.error) { ctx.out(vsp.error); return 1; }
@@ -611,6 +662,7 @@ async function systemLogin(ctx, args) {
   ctx.log('system_saved', { system: s.name, created: false, changed: ['cookie'], by_login: true });
   ctx.out(`로그인했습니다. 쿠키 ${picked.cookies.length}개를 저장했습니다(세션: ${picked.sessionNames.join(', ')}).`);
   ctx.out(`쿠키 파일: ${s.cookieFile}`);
+  saveConfirmation(ctx, s, { sid: sidFromCookies(s, picked.sessionNames) });
   ctx.out(RECONNECT_NOTE);
   return 0;
 }
@@ -851,6 +903,12 @@ async function systemEdit(ctx, args) {
     if (!ref) { ctx.out('취소했습니다.'); return 1; }
     s = findSystem(ref);
     if (!s) { ctx.out(`시스템을 찾을 수 없습니다: ${ref}`); return 1; }
+  }
+  // A system registered from the conversation: shown and confirmed here on a typed yes, like the credential commands.
+  if (!isConfirmed(s)) {
+    showTarget(ctx, s);
+    if (await ctx.yes(CONFIRM_QUESTION)) saveConfirmation(ctx, s);
+    else ctx.out('확인하지 않았습니다. 확인하기 전에는 읽기 전용으로 연결됩니다.');
   }
   const id = s.id;
   let changedAny = false;

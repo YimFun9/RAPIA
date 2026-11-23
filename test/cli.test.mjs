@@ -110,7 +110,7 @@ test('options stores extra args after -- and refuses forbidden ones', async () =
 });
 
 test('set-password clears a login block and logs the field name only', async () => {
-  const s = upsertSystem({ name: 's', url: 'https://s.example.invalid', client: '100', user: 'u' }).system;
+  const s = upsertSystem({ name: 's', url: 'https://s.example.invalid', client: '100', user: 'u' }, { allowProtected: true }).system;
   recordAuthFailure(s.id); recordAuthFailure(s.id);
   assert.equal(await runCli(['system', 'set-password', 's'], ttyIo(['New-Pw-9', 'New-Pw-9'])), 0);
   assert.equal(isAuthBlocked(s.id), false);
@@ -120,7 +120,7 @@ test('set-password clears a login block and logs the field name only', async () 
 });
 
 test('set-password output never contains the password and mismatches store nothing', async () => {
-  const s = upsertSystem({ name: 's2', url: 'https://s.example.invalid', client: '100', user: 'u' }).system;
+  const s = upsertSystem({ name: 's2', url: 'https://s.example.invalid', client: '100', user: 'u' }, { allowProtected: true }).system;
   const io = ttyIo(['Secret-Zed-7', 'Secret-Zed-7']);
   assert.equal(await runCli(['system', 'set-password', 's2'], io), 0);
   assert.equal(io.text().includes('Secret-Zed-7'), false);
@@ -137,10 +137,10 @@ test('unblock needs a typed yes', async () => {
 });
 
 test('system list prints a table: header, rule, one row per system, blocked marker last, aligned by display width', async () => {
-  upsertSystem({ name: 'l1', customer: 'acme', env: 'dev', url: 'https://l.example.invalid', client: '100', sid: 'abc', user: 'user1@example.invalid', readOnly: false });
-  upsertSystem({ name: '한글 시스템', env: 'qa', url: 'https://l.example.invalid', client: '200', user: 'u' });
+  upsertSystem({ name: 'l1', customer: 'acme', env: 'dev', url: 'https://l.example.invalid', client: '100', sid: 'abc', user: 'user1@example.invalid', readOnly: false }, { allowProtected: true });
+  upsertSystem({ name: '한글 시스템', env: 'qa', url: 'https://l.example.invalid', client: '200', user: 'u' }, { allowProtected: true });
   upsertSystem({ name: 'ck', env: 'dev', url: 'https://l.example.invalid', client: '300', auth: 'cookie', cookieFile: path.join(tmp, 'ck.txt'), readOnly: false }, { allowProtected: true });
-  const b = upsertSystem({ name: 'l4', env: 'prd', url: 'https://l.example.invalid', client: '400', sid: 'xyz', user: 'u' }).system;
+  const b = upsertSystem({ name: 'l4', env: 'prd', url: 'https://l.example.invalid', client: '400', sid: 'xyz', user: 'u' }, { allowProtected: true }).system;
   recordAuthFailure(b.id); recordAuthFailure(b.id);
   const io = ttyIo([]);
   assert.equal(await runCli(['system', 'list'], io), 0);

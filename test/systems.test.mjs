@@ -31,8 +31,8 @@ test('upsert by same name (case and spaces ignored) updates in place, keeps id, 
   assert.equal(b.created, false); assert.equal(b.system.id, a.system.id); assert.deepEqual(b.changed, ['user']); assert.equal(listSystems().length, 1);
 });
 test('protected fields cannot be changed on update without allowProtected', () => {
-  // M10: sid and client added; review 2 (P-1): env added
-  assert.deepEqual(PROTECTED_FIELDS, ['url', 'readOnly', 'auth', 'cookieFile', 'extraArgs', 'sid', 'client', 'env']);
+  // M10: sid and client added; review 2 (P-1): env added; review 5 (O1): confirmed added
+  assert.deepEqual(PROTECTED_FIELDS, ['url', 'readOnly', 'auth', 'cookieFile', 'extraArgs', 'sid', 'client', 'env', 'confirmed']);
   upsertSystem({ name: 'p', env: 'prd', url: 'https://p.example.invalid', client: '100', user: 'u' });
   const r = upsertSystem({ name: 'p', readOnly: false, auth: 'basic', extraArgs: ['--block-free-sql'], env: 'dev' });
   assert.equal(r.system.readOnly, true); assert.equal(r.system.auth, 'saml'); assert.deepEqual(r.system.extraArgs, []);
@@ -276,4 +276,21 @@ test('software component: export and import carry softwareComponent', () => {
   fs.rmSync(dataPath('systems.json'));
   importSystems(JSON.parse(JSON.stringify(data)));
   assert.equal(findSystem('o').softwareComponent, 'ZCUSTOM_DEVELOPMENT');
+});
+
+test('review 5 O1: confirmed is protected; a record without it counts as confirmed; import shows a real change only', async () => {
+  const { isConfirmed, isWritableRecord, previewImport } = await import('../src/systems.mjs');
+  assert.ok(PROTECTED_FIELDS.includes('confirmed'));
+  const base = { url: 'https://c.example.invalid', client: '100', user: 'u@example.invalid' };
+  const t = upsertSystem({ name: 'tool', ...base, confirmed: true }).system;
+  assert.equal(t.confirmed, false); assert.equal(isWritableRecord(t), false);
+  assert.equal(upsertSystem({ name: 'tool', confirmed: true }).system.confirmed, false);
+  const term = upsertSystem({ name: 'term', ...base }, { allowProtected: true }).system;
+  assert.equal(term.confirmed, true); assert.equal(isWritableRecord(term), true);
+  assert.equal(isConfirmed({ name: 'old' }), true);
+  assert.deepEqual(validateSystem({ ...term, confirmed: 'yes' }).includes('확인 여부는 true 또는 false여야 합니다'), true);
+  // Import: an existing unconfirmed system that the file marks confirmed is a change shown for the per-system yes.
+  const items = previewImport({ rapiaExport: 1, systems: [{ ...t, confirmed: true }, { ...term, confirmed: undefined }] });
+  assert.ok(items[0].changes.some((c) => c.field === 'confirmed'));
+  assert.equal(items[1].changes.some((c) => c.field === 'confirmed'), false);
 });

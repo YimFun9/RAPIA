@@ -5,9 +5,10 @@ import { readJson, writeJsonAtomic } from './store.mjs';
 /**
  * Fields of an existing system that can only be changed from the terminal (or by import). sid and client pin the
  * system's identity (--expect), so an agent must not be able to remove or change them. env is here because relabelling
- * a QA or PRD system as dev would drop the confirmation of rapia system readonly ... off.
+ * a QA or PRD system as dev would drop the confirmation of rapia system readonly ... off. confirmed is here because
+ * only the user, in a real terminal, may confirm a system registered from the conversation.
  */
-export const PROTECTED_FIELDS = ['url', 'readOnly', 'auth', 'cookieFile', 'extraArgs', 'sid', 'client', 'env'];
+export const PROTECTED_FIELDS = ['url', 'readOnly', 'auth', 'cookieFile', 'extraArgs', 'sid', 'client', 'env', 'confirmed'];
 
 /** Fields whose change by import is shown field by field and needs the user's yes. */
 export const IMPORT_CONFIRM_FIELDS = [...PROTECTED_FIELDS, 'user'];
@@ -15,8 +16,22 @@ export const IMPORT_CONFIRM_FIELDS = [...PROTECTED_FIELDS, 'user'];
 const STRING_FIELDS = ['customer', 'url', 'client', 'sid', 'language', 'user', 'cookieFile', 'sapUser', 'transportTarget', 'softwareComponent'];
 const SYSTEM_KEYS = [
   'id', 'name', 'customer', 'env', 'url', 'client', 'sid', 'language', 'auth', 'user', 'sapUser', 'transportTarget',
-  'softwareComponent', 'cookieFile', 'readOnly', 'extraArgs',
+  'softwareComponent', 'cookieFile', 'readOnly', 'extraArgs', 'confirmed',
 ];
+
+/**
+ * A system registered from the conversation (rapia_system_save) is unconfirmed (confirmed: false) until the user
+ * confirms its address and environment in a real terminal. A record without the field counts as confirmed (it was
+ * made before the field existed, or in the terminal).
+ */
+export function isConfirmed(s) {
+  return !s || s.confirmed !== false;
+}
+
+/** Writable only when the record says exactly readOnly false and the system is confirmed. */
+export function isWritableRecord(s) {
+  return Boolean(s) && s.readOnly === false && isConfirmed(s);
+}
 
 /**
  * sapUser: the SAP user id that owns the tasks of transports RAPIA creates (vsp writes it as the task owner). It is
@@ -209,7 +224,7 @@ export function findSystem(ref) {
 function normalizeField(key, value) {
   if (key === 'name') return String(value ?? '').trim();
   // readOnly, env and auth are kept as given so validateSystem can reject bad values.
-  if (key === 'readOnly' || key === 'env' || key === 'auth') return value;
+  if (key === 'readOnly' || key === 'env' || key === 'auth' || key === 'confirmed') return value;
   if (key === 'extraArgs') return Array.isArray(value) ? canonicalExtraArgs(value) : value;
   let text = String(value ?? '').trim();
   if (key === 'url') text = text.replace(/\/+$/, '');
@@ -235,7 +250,7 @@ function applyUpsert(systems, input, opts) {
   const created = index < 0;
 
   const given = {};
-  for (const k of ['env', 'name', 'auth', ...STRING_FIELDS, 'readOnly', 'extraArgs']) {
+  for (const k of ['env', 'name', 'auth', ...STRING_FIELDS, 'readOnly', 'extraArgs', 'confirmed']) {
     if (input[k] !== undefined) given[k] = normalizeField(k, input[k]);
   }
 
@@ -267,6 +282,8 @@ function applyUpsert(systems, input, opts) {
       cookieFile,
       readOnly: allowProtected && given.readOnly !== undefined ? given.readOnly : env !== 'dev',
       extraArgs: allowProtected && given.extraArgs !== undefined ? given.extraArgs : [],
+      // Made outside the terminal (rapia_system_save): unconfirmed. The terminal and import may say otherwise.
+      confirmed: allowProtected ? given.confirmed ?? true : false,
       ...(given.sapUser ? { sapUser: given.sapUser } : {}),
       ...(given.transportTarget ? { transportTarget: given.transportTarget } : {}),
       ...(given.softwareComponent ? { softwareComponent: given.softwareComponent } : {}),
@@ -298,14 +315,17 @@ export function upsertSystem(input, opts = {}) {
   return result;
 }
 
-/** The key two names are "similar" by: lower case without any whitespace. */
+/**
+ * The key two names are "similar" by: NFC normalised, lower case, every run of whitespace (any kind) one space,
+ * trimmed. rapia system add asks about such a name; rapia_system_save refuses to create one.
+ */
 function looseKey(name) {
-  return String(name ?? '').replace(/\s+/g, '').toLowerCase();
+  return String(name ?? '').normalize('NFC').toLowerCase().replace(/\s+/g, ' ').trim();
 }
 
 /**
- * An existing system whose name differs from name only by letter case or whitespace (anywhere), but is not the same
- * trimmed name. Null when there is none.
+ * An existing system whose name differs from name only by Unicode normalisation, letter case or whitespace, but is
+ * not the same trimmed name. Null when there is none.
  */
 export function findSimilarSystem(name) {
   const exact = String(name ?? '').trim();
@@ -420,6 +440,7 @@ export function validateSystem(s) {
     problems.push(SOFTWARE_COMPONENT_MESSAGE);
   }
   if (typeof s.readOnly !== 'boolean') problems.push('읽기 전용은 true 또는 false여야 합니다');
+  if (s.confirmed !== undefined && typeof s.confirmed !== 'boolean') problems.push('확인 여부는 true 또는 false여야 합니다');
   const args = s.extraArgs === undefined ? [] : s.extraArgs;
   if (!Array.isArray(args) || args.some((a) => typeof a !== 'string')) {
     problems.push('추가 옵션은 문자열 목록이어야 합니다.');
@@ -482,7 +503,7 @@ function planImport(data, skip) {
       }
       const r = applyUpsert(systems, rest, { allowProtected: true });
       const changes = before
-        ? IMPORT_CONFIRM_FIELDS.filter((k) => !sameValue(before[k], r.system[k])).map((k) => ({ field: k, from: before[k], to: r.system[k] }))
+        ? IMPORT_CONFIRM_FIELDS.filter((k) => (k === 'confirmed' ? isConfirmed(before) !== isConfirmed(r.system) : !sameValue(before[k], r.system[k]))).map((k) => ({ field: k, from: before[k], to: r.system[k] }))
         : [];
       items.push({ name: r.system.name, created: r.created, skipped: false, changes });
     } catch (e) {

@@ -1,7 +1,7 @@
 // One connection to a registered SAP system: a vsp child that passed the connect probe.
 import fs from 'node:fs';
 import { getSecretRecord } from './secrets.mjs';
-import { validateSystem, nameInCommand, nameNote } from './systems.mjs';
+import { validateSystem, nameInCommand, nameNote, isWritableRecord } from './systems.mjs';
 import { callTimeoutSec } from './store.mjs';
 import { buildLaunch, PROBE } from './vsp-launch.mjs';
 import { resultText, MSG } from './guards.mjs';
@@ -99,8 +99,8 @@ export async function prepareConnection(opts) {
     }
     throw e;
   }
-  // Writable only when the record says exactly false.
-  return { system, readOnly: system.readOnly !== false || forceReadOnly, launch, secret, redact, vspVersion: vsp.version || '' };
+  // Writable only when the record says exactly false and the system is confirmed (review 5, O1).
+  return { system, readOnly: !isWritableRecord(system) || forceReadOnly, launch, secret, redact, vspVersion: vsp.version || '' };
 }
 
 /**

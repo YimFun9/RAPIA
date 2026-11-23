@@ -1,7 +1,8 @@
 // How the vsp child process is launched for a registered SAP system.
 import fs from 'node:fs';
 import { callTimeoutSec } from './store.mjs';
-import { rejectedExtraArgs, extraArgsMessage, optionName, canonicalExtraArgs, SAP_USER_ID_RE, SAP_USER_ID_MESSAGE } from './systems.mjs';
+import { rejectedExtraArgs, extraArgsMessage, optionName, canonicalExtraArgs, SAP_USER_ID_RE, SAP_USER_ID_MESSAGE, isWritableRecord,
+} from './systems.mjs';
 
 // Confirmed on the real system: --expect SID.client works with SAML and a wrong pin is refused before logon.
 export const EXPECT_ENABLED = true;
@@ -62,7 +63,9 @@ function splitDisallowedOps(extraArgs) {
  */
 export function buildLaunch(system, opts) {
   const { vspPath, secret, baseEnv = process.env, forceReadOnly = false, transportsForCreate = false, ownerUser = '' } = opts;
-  const readOnly = system.readOnly !== false || forceReadOnly; // writable only when the record says exactly false
+  // Writable only when the record says exactly false and the system is confirmed (a system registered from the
+  // conversation stays read-only until the user confirms it in a terminal).
+  const readOnly = !isWritableRecord(system) || forceReadOnly;
   if (transportsForCreate && readOnly) throw new Error('읽기 전용 시스템에서는 CTS를 만들 수 없습니다');
 
   if (!['saml', 'basic', 'cookie'].includes(system.auth)) throw new Error('인증 방식이 올바르지 않습니다');

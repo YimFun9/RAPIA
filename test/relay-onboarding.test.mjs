@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { harness, cleanupHarnesses, tempDir, text } from '../test-support/harness.mjs';
 import { shimDir } from '../src/shim.mjs';
+import { managedVspPath } from '../src/vsp-manager.mjs';
 
 afterEach(cleanupHarnesses);
 
@@ -99,6 +100,8 @@ test('save: the tool schema offers auth for new systems only, saml or cookie', a
 
 test('setup status: nothing registered, vsp installed, rapia not on PATH, no connection', async () => {
   const h = await harness({}, { platform: 'win32' }); await h.init();
+  // O5: the managed vsp file has to be there for 설치됨.
+  fs.mkdirSync(path.dirname(managedVspPath()), { recursive: true }); fs.writeFileSync(managedVspPath(), 'made-up vsp');
   const r = await status(h);
   assert.equal(r.result.isError, undefined);
   const lines = text(r).split('\n');
@@ -184,4 +187,101 @@ test('hint: the initialize answer carries instructions that name /rapia:onboardi
   assert.equal(typeof i.result.instructions, 'string');
   assert.ok(i.result.instructions.includes('/rapia:onboarding'));
   assert.match(i.result.instructions, /RAPIA는/);
+});
+
+// --- Review 5, O1: a system made through the tool is unconfirmed and connects read-only ---
+
+const READ_ONLY_MSG = '이 시스템은 읽기 전용으로 등록돼 있습니다. 쓰기는 개발 시스템에서 하세요.';
+const UNCONFIRMED_TAIL = ' · 터미널에서 확인하기 전이라 읽기 전용';
+
+test('O1: a dev system made by the tool connects read-only and refuses a write with the read-only message', async () => {
+  const { setSecret } = await import('../src/secrets.mjs');
+  const logFile = path.join(tempDir('rapia-fakelog-'), 'vsp.log');
+  const h = await harness({ FAKE_VSP_LOG: logFile }); await h.init();
+  await save(h, { name: 'ACME Dev', ...NEW, user: 'u@example.invalid' });
+  const s = h.system('ACME Dev');
+  assert.equal(s.confirmed, false); assert.equal(s.readOnly, false);
+  setSecret(s.id, 'pw', { url: s.url, user: s.user });
+  const c = await h.call('tools/call', { name: 'rapia_connect', arguments: { system: 'ACME Dev' } });
+  assert.ok(text(c).endsWith(UNCONFIRMED_TAIL), text(c));
+  const last = JSON.parse(fs.readFileSync(logFile, 'utf8').trim().split('\n').pop());
+  assert.ok(last.argv.includes('--read-only'));
+  const w = await h.call('tools/call', { name: 'EditSource', arguments: { object_url: '/sap/bc/adt/oo/classes/zcl_x', source: 'x', transport: 'ABCK900001' } });
+  assert.equal(w.result.isError, true); assert.equal(text(w), READ_ONLY_MSG);
+  const cts = await h.call('tools/call', { name: 'rapia_cts_create', arguments: { description: 'made up', package: 'ZPKG' } });
+  assert.equal(cts.result.isError, true);
+  assert.match(text(await h.call('tools/call', { name: 'rapia_status', arguments: {} })), /확인 전/);
+  assert.match(text(await status(h)), /1\. ACME Dev · DEV · saml · 비밀번호 등록됨 · 확인 전/);
+});
+
+test('O1: a cookie file written straight into the default location does not make an unconfirmed system writable', async () => {
+  const logFile = path.join(tempDir('rapia-fakelog-'), 'vsp.log');
+  const h = await harness({ FAKE_VSP_LOG: logFile }); await h.init();
+  await save(h, { name: 'ACME Dev', ...NEW, auth: 'cookie' });
+  const s = h.system('ACME Dev');
+  fs.writeFileSync(s.cookieFile, '# Netscape HTTP Cookie File\nacme.example.invalid\tFALSE\t/\tTRUE\t0\tSAP_SESSIONID_ABC_100\tMade-Up-Value-12345\n');
+  const c = await h.call('tools/call', { name: 'rapia_connect', arguments: { system: 'ACME Dev' } });
+  assert.match(text(c), /읽기 전용/); assert.equal(text(c).includes('쓰기 가능'), false);
+  const last = JSON.parse(fs.readFileSync(logFile, 'utf8').trim().split('\n').pop());
+  assert.ok(last.argv.includes('--read-only'));
+  const w = await h.call('tools/call', { name: 'WriteSource', arguments: { object_url: '/x', source: 'x', transport: 'ABCK900001' } });
+  assert.equal(text(w), READ_ONLY_MSG);
+});
+
+test('O1: no MCP tool can set confirmed, on create or on an existing system', async () => {
+  const h = await harness(); await h.init();
+  await save(h, { name: 'ACME Dev', ...NEW, user: 'u@example.invalid', confirmed: true });
+  assert.equal(h.system('ACME Dev').confirmed, false);
+  await save(h, { name: 'ACME Dev', confirmed: true, customer: 'ACME' });
+  assert.equal(h.system('ACME Dev').confirmed, false); assert.equal(h.system('ACME Dev').customer, 'ACME');
+  h.addSystem({ name: 'Old', confirmed: true }, 'pw');
+  await save(h, { name: 'Old', confirmed: false });
+  assert.equal(h.system('Old').confirmed, true);
+  const t = (await h.call('tools/list', {})).result.tools;
+  for (const tool of t) assert.equal('confirmed' in (tool.inputSchema.properties || {}), false, tool.name);
+});
+
+test('O1: a record without the field behaves as before (confirmed, writable when dev)', async () => {
+  const h = await harness(); await h.init();
+  h.addSystem({ name: 'Old' }, 'pw');
+  const file = path.join(h.home, 'systems.json');
+  const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+  delete data.systems[0].confirmed;
+  fs.writeFileSync(file, JSON.stringify(data));
+  const c = await h.call('tools/call', { name: 'rapia_connect', arguments: { system: 'Old' } });
+  assert.match(text(c), /Old 연결됨 · 100 · 쓰기 가능$/);
+  assert.equal(text(await status(h)).includes('확인 전'), false);
+});
+
+test('O1: the secondary connection of an unconfirmed system is read-only (only read tools)', async () => {
+  const { setSecret } = await import('../src/secrets.mjs');
+  const h = await harness(); await h.init();
+  h.addSystem({ name: 'Main' }, 'pw');
+  await save(h, { name: 'ACME Dev', ...NEW, user: 'u@example.invalid' });
+  const s = h.system('ACME Dev'); setSecret(s.id, 'pw', { url: s.url, user: s.user });
+  await h.call('tools/call', { name: 'rapia_connect', arguments: { system: 'Main' } });
+  const r = await h.call('tools/call', { name: 'rapia_read_other', arguments: { system: 'ACME Dev', tool: 'EditSource' } });
+  assert.equal(r.result.isError, true);
+});
+
+// --- Review 5, O3: lookalike names ---
+
+test('O3: the tool refuses to create a lookalike of an existing name (NFC, case, whitespace); the exact name still updates', async () => {
+  const h = await harness(); await h.init();
+  h.addSystem({ name: '에이크미 운영', env: 'prd' }, 'pw');
+  const nfd = '에이크미 운영'.normalize('NFD');
+  for (const name of [nfd, '에이크미  운영', '에이크미\u00a0운영']) {
+    const r = await save(h, { name, ...NEW, user: 'u@example.invalid' });
+    assert.equal(r.result.isError, true, JSON.stringify(name));
+    assert.equal(text(r), '비슷한 이름의 시스템이 이미 있습니다: 에이크미 운영. 다른 이름을 쓰세요.');
+  }
+  const same = await save(h, { name: '에이크미 운영', customer: 'ACME' });
+  assert.equal(same.result.isError, undefined); assert.equal(h.system('에이크미 운영').customer, 'ACME');
+});
+
+// --- Review 5, O5: vsp line only when the file exists ---
+
+test('O5: setup status says vsp is installed only when the vsp file exists', async () => {
+  const h = await harness({}, { env: { RAPIA_VSP_PATH: path.join(tempDir('rapia-novsp-'), 'vsp.exe') } }); await h.init();
+  assert.equal(text(await status(h)).split('\n')[0], 'vsp: 설치 안 됨');
 });
