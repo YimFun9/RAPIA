@@ -142,13 +142,16 @@ const field = (o, keys) => {
 
 /**
  * The hit entries of a search answer: the objects of a top-level list, or of a list held directly by a top-level
- * object (for example { "results": [...] }). Nested values below an entry never count. null when there is none.
+ * object (for example { "results": [...] }; every such list is read). Nested values below an entry never count.
+ * The JSON value null is an empty answer: the real vsp answers a search without hits with the text null.
+ * null when there is no list of hits.
  */
 function hitEntries(value) {
+  if (value === null) return [];
   if (Array.isArray(value)) return value.filter(isObj);
   if (isObj(value)) {
-    const list = Object.values(value).find((v) => Array.isArray(v));
-    if (list) return list.filter(isObj);
+    const lists = Object.values(value).filter((v) => Array.isArray(v));
+    if (lists.length) return lists.flat().filter(isObj);
     if (field(value, NAME_KEYS) !== null) return [value]; // a single hit object
   }
   return null;

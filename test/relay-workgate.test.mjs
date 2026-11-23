@@ -324,3 +324,11 @@ test('fix M-1: rapia_cts_create keeps an already declared, different CTS and say
   await call(h, 'rapia_work_cts', { transport: '$TMP' });
   assert.ok(text(await call(h, 'rapia_cts_create', { description: 'y', package: 'ZPKG' })).includes(WORK_MSG.ctsKept('$TMP', 'TSTK900042')));
 });
+
+test('existence check reads the real vsp answer shapes: capitalised keys, and the text null for no hits', () => {
+  const hit = JSON.stringify([{ URI: '/sap/bc/adt/oo/classes/zcl_a', Type: 'CLAS/OC', Name: 'ZCL_A', PackageName: 'ZPKG', Description: '', ResponsiblePro: '' }], null, 2);
+  assert.equal(searchLists(hit, 'ZCL_A', 'CLAS'), true);
+  assert.equal(searchLists(hit, 'ZCL_A', 'DDLS'), false);
+  assert.equal(searchLists('null', 'ZCL_A', 'CLAS'), false); // no hits, not an unreadable answer
+  assert.equal(searchLists('{"warnings":[],"results":[{"name":"ZCL_A"}]}', 'ZCL_A'), true); // a hit after an empty list
+});
