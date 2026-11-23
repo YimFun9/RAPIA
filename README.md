@@ -34,7 +34,7 @@ rapia vsp install
 
 Claude Code에게 시킬 수도 있습니다. 이때 에이전트가 부르는 `rapia_vsp`의 `install`은 부르는 즉시 내려받습니다.
 
-터미널 명령 `rapia`와 스킬 네 개(connect, systems, doctor, cts)가 함께 설치됩니다. `rapia`를 PATH에 등록하기 전에는 Claude Code에게 `rapia_status`를 부르게 해서 전체 경로를 알아내 실행합니다. 등록 방법(`rapia setup path`)과 개발자용 로컬 폴더 설치는 [docs/commands.md](docs/commands.md)에 있습니다.
+터미널 명령 `rapia`와 스킬 다섯 개(list, connect, systems, doctor, cts)가 함께 설치됩니다. `rapia`를 PATH에 등록하기 전에는 Claude Code에게 `rapia_status`를 부르게 해서 전체 경로를 알아내 실행합니다. 등록 방법(`rapia setup path`)과 개발자용 로컬 폴더 설치는 [docs/commands.md](docs/commands.md)에 있습니다.
 
 ## 시스템 등록과 연결
 
@@ -43,7 +43,7 @@ Claude Code에게 시킬 수도 있습니다. 이때 에이전트가 부르는 `
 ### 비밀번호 방식 (saml, basic)
 
 1. 터미널에서 `rapia system add`를 실행하고 이름, 환경, 주소, 클라이언트, 인증 방식, 아이디 같은 질문에 답합니다.
-2. 비밀번호는 가려진 입력으로 두 번 받습니다. 환경이 dev가 아니면 읽기 전용으로 등록됩니다.
+2. 비밀번호는 가려진 입력으로 두 번 받습니다. 환경이 DEV가 아니면 읽기 전용으로 등록됩니다.
 3. Claude Code에서 `/rapia:list`를 실행해 시스템 번호를 확인합니다.
 4. `/rapia:connect <번호>`로 연결합니다. "이름 연결됨 · SID/클라이언트 · 읽기 전용 또는 쓰기 가능" 한 줄이 나오면 연결된 것입니다.
 
@@ -112,8 +112,8 @@ Claude Code에게 시킬 수도 있습니다. 이때 에이전트가 부르는 `
 
 ## 꼭 알아야 할 한계
 
-- 실제 시스템에서 확인한 것은 SAML 로그인을 쓰는 S/4HANA Cloud Public 시스템 한 곳뿐입니다. `basic` 인증, BAS, Eclipse, 설치 명령은 확인하지 못했습니다.
-- `rapia_cts_create`로 CTS가 실제로 만들어지는지는 시스템마다 아직 확인해야 합니다. 안 되면 ADT에서 만든 뒤 번호를 알려줍니다.
+- 실제 시스템에서 확인한 것은 S/4HANA Cloud Public 시스템 두 곳(SAML 로그인 한 곳, 2단계 인증이 있는 쿠키 방식 한 곳)과 Windows뿐입니다. `basic` 인증, BAS, Eclipse, macOS와 Linux, GitHub에서 받아 설치하는 경로는 확인하지 못했습니다.
+- `rapia_cts_create`는 한 시스템에서 CTS 생성과 대상 확인까지 됐습니다. 다른 시스템에서 안 되면 ADT에서 만든 뒤 번호를 알려줍니다.
 - 쿠키 방식은 쿠키를 사용자가 직접 갱신해야 합니다. 1회용 패스코드를 쓰는 곳에서는 브라우저에 이미 로그인했어도 `rapia system login` 창에서 한 번 더 넣어야 합니다.
 - 클립보드에서 쿠키를 읽는 것은 Windows에서만 됩니다. 다른 환경에서는 쿠키 파일을 인자로 줍니다.
 - Git Bash의 mintty처럼 표준 입력을 파이프로 주는 터미널에서는 터미널 전용 명령이 거절됩니다. PowerShell이나 Windows Terminal을 쓰세요.
@@ -142,4 +142,4 @@ npm test
 
 - RAPIA는 MIT 라이선스입니다(`LICENSE` 참고).
 - RAPIA에는 vsp가 들어 있지 않습니다. 사용자가 설치를 실행하면 vsp 실행 파일을 만든 사람의 GitHub 릴리스(<https://github.com/oisee/vibing-steampunk>)에서 내려받습니다. vsp는 MIT 라이선스이며, 저작권은 Alice Vinogradova와 기여자에게 있습니다.
-- RAPIA에는 다른 실행 의존성이 없습니다. `rapia doctor`는 선택 도구인 openwiki(MIT, LangChain)가 설치되어 있는지만 확인하며, RAPIA는 그 밖에 openwiki를 포함하거나 부르지 않습니다.
+- RAPIA에는 다른 실행 의존성이 없습니다. `rapia doctor`는 선택 도구인 openwiki(MIT, LangChain)가 설치되어 있는지와 새 버전이 있는지만 확인하며, RAPIA는 그 밖에 openwiki를 포함하거나 부르지 않습니다.

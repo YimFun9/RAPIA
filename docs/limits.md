@@ -4,7 +4,7 @@ RAPIA에 남아 있는 한계와 아직 확인하지 못한 동작의 전체 목
 
 ## 실제 시스템에서 확인한 범위
 
-- 지금까지 실제 시스템에서 확인한 것은 SAML 로그인을 쓰는 S/4HANA Cloud Public 시스템 한 곳입니다. `basic` 인증, BAS, Eclipse, 플러그인 설치 명령은 확인하지 못했습니다.
+- 지금까지 실제 시스템에서 확인한 것은 S/4HANA Cloud Public 시스템 두 곳(SAML 로그인 한 곳, 2단계 인증이 있는 쿠키 방식 한 곳)이며 모두 Windows에서 했습니다. `basic` 인증, BAS, Eclipse, macOS와 Linux, GitHub에서 받아 설치하는 경로는 확인하지 못했습니다.
 - `--read-only`와 `--disallowed-ops D`가 실제로 쓰기와 삭제를 막는 것을 본 적이 없습니다. RAPIA 쪽 거절이 첫 번째 층입니다.
 - vsp가 작업 폴더의 `.env` 파일을 읽는지 확인하지 못했습니다. 안전에 관련된 두 값(`SAP_INSECURE`, `SAP_ENABLE_TRANSPORTS`)은 환경 변수로 명시하지만, 그 밖의 값이 `.env`에서 들어올 수 있는지는 모릅니다.
 - vsp 설치와 업데이트(`rapia_vsp`)는 실제 시스템에서 아직 확인하지 못했습니다.
