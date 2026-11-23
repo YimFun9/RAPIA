@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { USAGE } from '../src/cli.mjs';
 
-const names = ['connect', 'systems', 'doctor', 'cts', 'list', 'onboarding', 'workspace'];
+const names = ['connect', 'systems', 'doctor', 'cts', 'list', 'onboarding', 'workspace', 'change'];
 const read = (n) => fs.readFileSync(new URL(`../skills/${n}/SKILL.md`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 const has = (n, ...parts) => { for (const p of parts) assert.ok(read(n).includes(p), `${n}: ${p}`); };
 const desc = (n) => read(n).match(/\ndescription: (.+)/)[1];
@@ -63,11 +63,11 @@ test('item 1: gitattributes forces LF for text', () => {
 });
 
 test('item 2: universal SAP tool is unusable', () => {
-  for (const n of ['connect', 'cts', 'onboarding', 'workspace']) assert.match(read(n), /범용 `SAP` 도구는 사용할 수 없/, n);
+  for (const n of ['connect', 'cts', 'onboarding', 'workspace', 'change']) assert.match(read(n), /범용 `SAP` 도구는 사용할 수 없/, n);
 });
 
 test('item 3: refusals are reported and never worked around', () => {
-  for (const n of ['connect', 'cts', 'onboarding', 'workspace']) assert.match(read(n), /RAPIA가 거절한 일은 .*우회하지 않/, n);
+  for (const n of ['connect', 'cts', 'onboarding', 'workspace', 'change']) assert.match(read(n), /RAPIA가 거절한 일은 .*우회하지 않/, n);
   has('connect', '주 연결을 그 시스템으로 바꾸지 않', '이번 세션', '`unblock`을 권하지 않');
 });
 
@@ -229,4 +229,15 @@ test('review 5 O4: onboarding refuses an existing name, keeps the port, announce
   has('onboarding', '같은 이름', '다른 이름을 묻습니다', '이미 있는 시스템을 고치지 않습니다', '포트', 'https://acme.example.invalid:44300',
     '`yes` 입력을 받는다고 미리 알려줍니다', '대화에서 등록했으니', '터미널에서 확인하기 전이라 읽기 전용');
   has('systems', '확인 전', '확인 여부는 대화로 정하거나 바꿀 수 없습니다');
+});
+
+test('change skill: the plan is shown and approved before any write, and a transport answer is not approval', () => {
+  has('change', '이대로 진행할까요?', '진행하라고 답한 뒤에만', '근거', 'CDS 뷰', '어느 클래스의 어느 메서드', '정해야 하는 것',
+    'CTS 번호나 CTS 설명을 알려준 것', '답하지 않은 질문은 승인되지 않은 것입니다', '계획에 없는 오브젝트', '승인 전에 쓰기 도구를 부르지 않습니다');
+  has('cts', 'change 스킬이 말하는 대로 변경 계획과 새 오브젝트 이름', 'CTS 번호나 CTS 설명을 받은 것은 수정 승인이 아닙니다');
+});
+
+test('change skill: new object names follow existing objects, are never invented, and are confirmed first', () => {
+  has('change', '이름을 지어내지 않습니다', '`GetPackage`', '근거가 된 기존 오브젝트 이름', '네이밍 규칙 문서가 있으면 그 규칙이 기존 이름보다 먼저',
+    '이름을 제안하지 않고 사용자에게 묻습니다', '사용자가 이름을 확인하기 전에는 그 오브젝트를 만들지 않습니다', '다른 이름으로 만들지 않고 멈추고 묻습니다');
 });
