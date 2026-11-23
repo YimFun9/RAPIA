@@ -9,7 +9,7 @@ let logFile;
 beforeEach(() => { logFile = path.join(tempDir('rapia-fakelog-'), 'vsp.log'); });
 afterEach(cleanupHarnesses);
 
-const OWN = ['rapia_systems', 'rapia_connect', 'rapia_disconnect', 'rapia_status', 'rapia_system_save', 'rapia_log', 'rapia_cts_create', 'rapia_read_other', 'rapia_vsp', 'rapia_setup_status', 'rapia_app_find', 'rapia_app_create', 'rapia_app_history'];
+const OWN = ['rapia_systems', 'rapia_connect', 'rapia_disconnect', 'rapia_status', 'rapia_system_save', 'rapia_log', 'rapia_cts_create', 'rapia_read_other', 'rapia_vsp', 'rapia_setup_status', 'rapia_app_find', 'rapia_app_create', 'rapia_app_history', 'rapia_app_file', 'rapia_work_app', 'rapia_work_cts', 'rapia_work_names'];
 const SAP_REFUSAL = '범용 SAP 도구는 RAPIA에서 사용할 수 없습니다. 개별 도구를 사용하세요.';
 const PROTECTED_NOTE = '주소, SID, 클라이언트, 환경, 인증 방식, 쿠키 파일, 읽기 전용, 추가 옵션은 기존 시스템에서는 터미널에서만 바꿀 수 있습니다.'; // M10: SID and client added; review 2: env added
 
@@ -121,7 +121,7 @@ test('rapia_system_save creates a system, reports validation errors, and logs on
 
 test('events are logged with object and write flag, and without argument content', async () => {
   const h = await harness(); await h.init(); h.addSystem({ name: 's' }, 'Sup3r-Secret!');
-  await h.call('tools/call', { name: 'rapia_connect', arguments: { system: 's' } });
+  await h.call('tools/call', { name: 'rapia_connect', arguments: { system: 's' } }); await h.declareWork();
   await h.call('tools/call', { name: 'EditSource', arguments: { object_url: '/sap/bc/adt/oo/classes/zcl_x', source: 'SECRET-SOURCE-BODY' } });
   const c = h.events().filter((e) => e.type === 'tool_call').pop();
   assert.equal(c.tool, 'EditSource'); assert.equal(c.object, '/sap/bc/adt/oo/classes/zcl_x'); assert.equal(c.write, true); assert.equal(c.ok, true);

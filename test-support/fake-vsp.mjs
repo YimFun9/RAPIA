@@ -190,6 +190,15 @@ function handleCall(msg) {
       if (closing && held === 0) process.exit(0);
     }, probeDelay);
   }
+  // FAKE_VSP_SEARCH (after the probe): 'error' answers with an error result, 'text' with plain text, otherwise a comma
+  // list of object names answered as a JSON list the way vsp lists search hits. Unset: the generic ok text.
+  if (name === 'SearchObject' && process.env.FAKE_VSP_SEARCH !== undefined) {
+    const s = process.env.FAKE_VSP_SEARCH;
+    if (s === 'error') return send({ content: [{ type: 'text', text: 'search failed: 500 Internal Server Error' }], isError: true });
+    if (s === 'text') return send({ content: [{ type: 'text', text: 'no idea' }] });
+    const hits = s.split(',').filter(Boolean).map((n) => ({ uri: `/sap/bc/adt/x/${n.toLowerCase()}`, type: 'CLAS/OC', name: n, packageName: '$TMP', description: 'made-up' }));
+    return send({ content: [{ type: 'text', text: JSON.stringify(hits) }] });
+  }
   const reply = !delayMs ? send : (result) => {
     held++;
     setTimeout(() => {

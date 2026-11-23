@@ -28,7 +28,7 @@ test('every rapia command in the README and the doc files exists in the usage te
 test('the README and the doc files name only tools the relay defines', () => {
   const defined = ['rapia_systems', 'rapia_connect', 'rapia_disconnect', 'rapia_status', 'rapia_system_save',
     'rapia_log', 'rapia_cts_create', 'rapia_read_other', 'rapia_vsp', 'rapia_setup_status', 'rapia_app_find', 'rapia_app_create',
-    'rapia_app_history'];
+    'rapia_app_history', 'rapia_app_file', 'rapia_work_app', 'rapia_work_cts', 'rapia_work_names'];
   for (const u of guide.match(/(?<![a-z_])rapia_[a-z_]+/g) ?? []) assert.ok(defined.includes(u), u);
 });
 
@@ -107,10 +107,10 @@ test('cts create: the cts doc and the cts skill describe the separate short logi
   assert.equal(guide.includes('`rapia_cts_create`로 CTS를 만드는 동작과'), false);
 });
 
-test('review 5 final round: plugin.json and package.json carry the same version 0.6.6', () => {
+test('review 5 final round: plugin.json and package.json carry the same version 0.7.0', () => {
   const pkg = JSON.parse(read('package.json'));
   const plugin = JSON.parse(read('.claude-plugin/plugin.json'));
-  assert.equal(pkg.version, '0.6.6'); assert.equal(plugin.version, pkg.version);
+  assert.equal(pkg.version, '0.7.0'); assert.equal(plugin.version, pkg.version);
 });
 
 test('cts target: the cts doc and the skills say the target is found from existing requests, asked otherwise, local only on request', () => {
@@ -286,4 +286,17 @@ test('review 5 final round N9: the docs say where rapia_status, setup status and
     assert.equal(docs[p].includes('`rapia_status`와 `rapia_setup_status`와 `rapia system list`의 상태 열'), false, p);
   }
   expectIn({ 'docs/commands.md': ['`시스템 ID: <SID> (쿠키에서 확인)`', '가져온 새 시스템은', '이 시스템은 아직 확인 전입니다'] });
+});
+
+test('0.7.0 work gate: the docs list the new tools and describe the gate with its limits', () => {
+  for (const t of ['rapia_app_file', 'rapia_work_app', 'rapia_work_cts', 'rapia_work_names']) assert.ok(docs['docs/commands.md'].includes(`\`${t}`), t);
+  const safety = docs['docs/safety.md'];
+  for (const s of ['## 작업 관문', '사용자에게 실제로 물었는지 확인하지 못합니다', '평소의 파일 명령이나 셸로', 'internal: work_gate', '끄는 설정이나 숨은 인자는 없습니다']) {
+    assert.ok(safety.includes(s), s);
+  }
+  for (const s of ['`rapia_work_cts`', '자동으로 이 작업의 CTS로 정해지고']) assert.ok(docs['docs/cts.md'].includes(s), s);
+  for (const s of ['`rapia_app_file { root, folder, source, env, content, date?, customer? }`', '`rapia_work_app { root, folder }`', '이름 형식이 아닌 검증 데이터 파일:']) {
+    assert.ok(docs['docs/workspace.md'].includes(s), s);
+  }
+  assert.ok(docs['README.md'].includes('| 작업 관문 |'));
 });

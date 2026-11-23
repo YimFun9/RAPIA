@@ -41,12 +41,12 @@ const FORBIDDEN_RE = /[<>:"/\\|?*\p{Cc}\p{Cf}]/u;
 // Device names Windows reserves, also with an extension (CON.txt) and with superscript digits (COM1 written small).
 const RESERVED_RE = /^(CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[0-9¹²³]|LPT[0-9¹²³])(\..*)?$/i;
 
-class WorkspaceError extends Error {}
-const fail = (text) => { throw new WorkspaceError(text); };
+export class WorkspaceError extends Error {}
+export const fail = (text) => { throw new WorkspaceError(text); };
 
-const isWin = process.platform === 'win32';
+export const isWin = process.platform === 'win32';
 const fold = (s) => String(s).normalize('NFC').toLowerCase();
-const samePath = (a, b) => (isWin ? fold(a) === fold(b) : a === b);
+export const samePath = (a, b) => (isWin ? fold(a) === fold(b) : a === b);
 
 /** Why name cannot be one file or folder name, or null when it can. */
 export function checkSegment(name) {
@@ -111,7 +111,7 @@ function devDir(rootReal, { create = false } = {}) {
 }
 
 /** The real path of p when it exists and stays inside devReal; null when missing; OUTSIDE otherwise. */
-function realInside(p, devReal) {
+export function realInside(p, devReal) {
   let real;
   try { real = fs.realpathSync.native(p); } catch (e) {
     if (e.code === 'ENOENT') return null;
@@ -122,7 +122,7 @@ function realInside(p, devReal) {
 }
 
 /** The first match of the wanted names (in that order, ignoring case) among the regular files of dir. */
-function fileNamed(dir, wanted) {
+export function fileNamed(dir, wanted) {
   let entries;
   try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return null; }
   const files = entries.filter((e) => e.isFile() || e.isSymbolicLink()).map((e) => e.name);
@@ -134,7 +134,7 @@ function fileNamed(dir, wanted) {
 }
 
 /** The first README_LINES lines of a file (at most README_BYTES are read). */
-function firstLines(file) {
+export function firstLines(file) {
   const fd = fs.openSync(file, 'r');
   try {
     const buf = Buffer.alloc(README_BYTES);
@@ -154,7 +154,7 @@ const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
  * shapes: the ID-shaped words of every other line; mentions: shapes plus the exact IDs looked for (wantedIds) that
  * appear there as a whole word, without the linked IDs. A mention makes the folder a candidate, never a link.
  */
-function readmeInfo(lines, wantedIds) {
+export function readmeInfo(lines, wantedIds) {
   const fieldAt = (label) => {
     const re = new RegExp(`^-\\s*${escapeRe(label)}:\\s*(.*)$`);
     for (let i = 0; i < lines.length; i++) { const m = re.exec(lines[i].trim()); if (m) return { i, value: m[1].trim() }; }
@@ -221,19 +221,61 @@ function scan(devReal, wantedIds) {
 const relOf = (devReal, name) => `${path.basename(devReal)}/${name}`;
 
 /** One numbered block per folder; the linked IDs and the mentioned IDs each only when there are some. */
-function describe(devReal, list, { mentions = false } = {}) {
+function describe(devReal, list, { mentions = false, dataFiles = false } = {}) {
   return list.map((a, i) => {
     const lines = [`${i + 1}. ${relOf(devReal, a.name)}`, `   고객사: ${a.customer || '알 수 없음'}`];
     if (a.linked.length) lines.push(`   프로그램 ID: ${a.linked.join(', ')}`);
     if (mentions && a.mentions.length) lines.push(`   README에 나오는 ID: ${a.mentions.join(', ')}`);
     lines.push(`   이력 파일: ${a.history || '없음'}`, `   README: ${a.readme ? '있음' : '없음'}`,
       `   하위 폴더: ${a.subfolders.length ? a.subfolders.join(', ') : '없음'}`);
+    if (dataFiles) {
+      const odd = unnamedDataFiles(devReal, a.name);
+      if (odd.length) {
+        lines.push(`   ${DATA_ODD_HEAD}`, ...odd.slice(0, DATA_ODD_MAX).map((n) => `   - ${n}`));
+        if (odd.length > DATA_ODD_MAX) lines.push(`   외 ${odd.length - DATA_ODD_MAX}개`);
+      }
+    }
     return lines.join('\n');
   });
 }
 
+// Verification data files: the extensions rapia_app_file takes and the name they get.
+export const DATA_EXTS = ['.xlsx', '.xls', '.xlsm', '.csv', '.tsv', '.txt', '.json', '.xml'];
+export const DATA_NAME_RE = /^\[[^\]]+\]-(DEV|QA|PRD)-.+-\d{4}-\d{2}-\d{2}( \(\d+\))?\.[A-Za-z0-9]+$/;
+const DATA_ODD_HEAD = '이름 형식이 아닌 검증 데이터 파일:';
+const DATA_ODD_MAX = 20;
+export const isDataExt = (name) => DATA_EXTS.includes(path.extname(name).toLowerCase());
+
+/** The data subfolder name of an app folder (any case), or null. */
+export function dataFolderName(dir) {
+  try {
+    const hit = fs.readdirSync(dir, { withFileTypes: true }).find((e) => e.isDirectory() && fold(e.name) === 'data');
+    return hit ? hit.name : null;
+  } catch { return null; }
+}
+
+/**
+ * Files with a data extension directly in the app folder or in its data folder whose name does not follow the
+ * [customer]-ENV-content-date format (data folder files shown as data/<name>). Regular files only.
+ */
+function unnamedDataFiles(devReal, name) {
+  const out = [];
+  const dir = path.join(devReal, name);
+  const take = (d, prefix) => {
+    let entries = [];
+    try { entries = fs.readdirSync(d, { withFileTypes: true }); } catch { return; }
+    for (const e of entries.filter((x) => x.isFile()).sort((a, b) => a.name.localeCompare(b.name))) {
+      if (isDataExt(e.name) && !DATA_NAME_RE.test(e.name)) out.push(prefix + e.name);
+    }
+  };
+  take(dir, '');
+  const data = dataFolderName(dir);
+  if (data) take(path.join(dir, data), `${data}/`);
+  return out;
+}
+
 /** Run fn and turn a WorkspaceError (or any other failure) into an error answer. */
-function guarded(fn) {
+export function guarded(fn) {
   try {
     return fn();
   } catch (e) {
@@ -277,7 +319,7 @@ export function findApps({ root, query }) {
     }
     if (!linked.length && !candidates.length && !unknown.length) return { text: `"${q}"에 맞는 앱 폴더가 없습니다.`, found: 0 };
     const parts = [];
-    if (linked.length) parts.push(`앱 폴더 ${linked.length}개`, ...describe(devReal, linked));
+    if (linked.length) parts.push(`앱 폴더 ${linked.length}개`, ...describe(devReal, linked, { dataFiles: true }));
     if (candidates.length) {
       parts.push(`${idSearch ? CANDIDATE_FOR_ID : CANDIDATE_ANY} ${candidates.length}개`, ...describe(devReal, candidates, { mentions: !idSearch }));
     }
@@ -376,9 +418,9 @@ export function createApp({ root, customer, name, programIds, package: pkg }) {
   });
 }
 
-const pad = (x) => String(x).padStart(2, '0');
+export const pad = (x) => String(x).padStart(2, '0');
 
-function validDate(s) {
+export function validDate(s) {
   const m = DATE_RE.exec(s);
   if (!m) return false;
   const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
@@ -469,4 +511,32 @@ export function appendHistory(args, { now = () => new Date() } = {}) {
     }
     return { text: `${rel}/${existingName}에 기록을 추가했습니다: ${day} ${t}`, folder: rel, file: existingName };
   });
+}
+
+/** The checked app folder of a { root, folder } pair: an existing folder directly inside <root>/Dev. Throws. */
+export function appDirOf(root, folder) {
+  const rootReal = realRoot(root);
+  const name = folderNameOf(folder);
+  const devReal = devDir(rootReal);
+  const rel = devReal ? relOf(devReal, name) : `Dev/${name}`;
+  const dir = devReal ? realInside(path.join(devReal, name), devReal) : null;
+  if (!dir || !fs.statSync(dir).isDirectory()) fail(`앱 폴더가 없습니다: ${rel}`);
+  if (!samePath(path.dirname(dir), devReal)) fail(OUTSIDE);
+  return { rootReal, devReal, dir, rel, name };
+}
+
+/**
+ * rapia_work_app's folder check: the same checks as rapia_app_history.
+ * @returns {{ text: string, isError?: true, folder?: string, rootReal?: string, dir?: string }}
+ */
+export function checkAppFolder({ root, folder } = {}) {
+  return guarded(() => {
+    const a = appDirOf(root, folder);
+    return { text: a.rel, folder: a.rel, rootReal: a.rootReal, dir: a.dir };
+  });
+}
+
+/** Whether two checked app folders ({ rootReal, dir }) are the same folder. */
+export function sameAppFolder(a, b) {
+  return Boolean(a && b) && samePath(a.rootReal, b.rootReal) && samePath(a.dir, b.dir);
 }

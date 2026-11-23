@@ -59,5 +59,6 @@ test('initialize instructions: a request about a specific SAP program uses the w
   assert.ok(i.result.instructions.includes('change 스킬대로 변경 계획'));
   assert.ok(i.result.instructions.includes('[고객사]-환경-내용-날짜 이름을 확인받은 뒤에 옮기세요'));
   assert.ok(i.result.instructions.includes('Dev/'));
+  for (const t of ['rapia_work_app', 'rapia_work_cts', 'rapia_work_names', 'rapia_app_file']) assert.ok(i.result.instructions.includes(t), t);
   assert.ok(i.result.instructions.includes('/rapia:onboarding'));
 });

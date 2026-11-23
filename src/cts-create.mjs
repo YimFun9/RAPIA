@@ -62,7 +62,7 @@ export function sameTarget(a, b) {
 }
 
 const TRANSPORT_NO_RE = /\b[A-Z0-9]{3}K\d{6}\b/;
-const TRANSPORT_NO_EXACT_RE = /^[A-Z0-9]{3}K\d{6}$/i;
+export const TRANSPORT_NO_EXACT_RE = /^[A-Z0-9]{3}K\d{6}$/i;
 // Top-level fields of a JSON creation answer that carry the new request number (vsp names it "transport" in its
 // write answers; "number" is the field of a request in its transport lists).
 const CREATED_NUMBER_FIELDS = ['transport', 'number', 'request', 'transportrequest', 'transport_request'];

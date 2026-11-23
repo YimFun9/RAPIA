@@ -67,6 +67,7 @@ test('review 3: after a rename while connected, the write result line and the se
   h.addSystem({ name: 'main old', sid: 'abc', readOnly: false }, 'Pw-1');
   h.addSystem({ name: 'other old', url: 'https://o.example.invalid' }, 'Pw-2');
   assert.match(text(await h.call('tools/call', { name: 'rapia_connect', arguments: { system: 'main old' } })), /main old 연결됨/);
+  await h.declareWork();
   assert.match(text(await h.call('tools/call', { name: 'rapia_read_other', arguments: { system: 'other old', tool: 'GetSource', arguments: {} } })), /other old/);
   assert.equal(await runCli(['system', 'edit', 'main old'], ttyIo(['1', 'main new', ''])), 0);
   assert.equal(await runCli(['system', 'edit', 'other old'], ttyIo(['1', 'other new', ''])), 0);

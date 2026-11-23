@@ -28,12 +28,16 @@ import {
   ensureShim, shimDir, terminalCommandPath, pathHasDir, pathValueOf, registryHasShimDir, pasteCommand, realPathSetup,
 } from './shim.mjs';
 import { vspFunctions, createVspTool, VSP_CHECK_MS } from './vsp-tool.mjs';
-import { findApps, createApp, appendHistory } from './workspace.mjs';
+import { findApps, createApp, appendHistory, checkAppFolder, sameAppFolder } from './workspace.mjs';
+import { moveDataFile } from './app-file.mjs';
 import {
   MSG, refusalFor, applyTransportRule, validateCallParams, unblockedFrom, visibleChildTools,
   universalToolName, redactDeep, sidClient, isWriteTool, decorateResult, resultText, needsSoftwareComponent,
-  givenSoftwareComponent,
+  givenSoftwareComponent, takesTransport, DELETE_EXCEPTIONS,
 } from './guards.mjs';
+import {
+  WORK_MSG, createWorkState, clearSystemPart, ctsValueOf, namesOf, createdObjectOf, searchLists,
+} from './work-gate.mjs';
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const RAPIA_VERSION = (() => {
@@ -50,7 +54,8 @@ const INSTRUCTIONS = 'RAPIA는 등록해 둔 SAP 시스템 가운데 하나에 �
   + '등록된 시스템이 없으면(rapia_systems가 그렇게 답하면) 사용자에게 /rapia:onboarding 실행을 권하세요. '
   + '요청이 특정 SAP 프로그램이나 앱에 관한 것이면 먼저 workspace 스킬로 작업 폴더의 Dev/ 아래에 있는 그 앱 폴더를 읽으세요. '
   + 'SAP에 쓰기 전에는 change 스킬대로 변경 계획과 새 오브젝트 이름을 사용자에게 보여주고 승인을 받으세요. CTS를 받은 것은 수정 승인이 아닙니다. '
-  + '사용자가 준 검증 데이터 파일(엑셀 등)을 앱 폴더의 data로 옮길 때는 원래 이름 그대로 옮기지 말고, workspace 스킬대로 어느 환경의 어떤 데이터인지 물어 [고객사]-환경-내용-날짜 이름을 확인받은 뒤에 옮기세요.';
+  + '사용자가 준 검증 데이터 파일(엑셀 등)을 앱 폴더의 data로 옮길 때는 원래 이름 그대로 옮기지 말고, workspace 스킬대로 어느 환경의 어떤 데이터인지 물어 [고객사]-환경-내용-날짜 이름을 확인받은 뒤에 옮기세요. '
+  + 'SAP에 쓰기 전에는 앱 폴더(rapia_work_app), CTS(rapia_work_cts), 사용자가 확인한 새 오브젝트 이름(rapia_work_names)을 정하고, 검증 데이터 파일은 rapia_app_file로 옮기세요.';
 const LOG_LIMIT_DEFAULT = 50;
 const SWITCH_WAIT_MS = 10000;
 
@@ -148,13 +153,31 @@ export function createRelay(deps) {
     isEnded: () => ended, toolResult,
   });
 
+  // The work state of this relay process (src/work-gate.mjs): app folder, CTS, new names, unrecorded writes.
+  const work = createWorkState();
+
+  /** A result with one more text item. */
+  const withLine = (result, line) => ({
+    ...result, content: [...(result && Array.isArray(result.content) ? result.content : []), { type: 'text', text: line }],
+  });
+  /** The history reminder appended while writes are unrecorded. */
+  const withReminder = (result) => (work.pending > 0 ? withLine(result, WORK_MSG.pending(work.pending)) : result);
+
+  /** After a successful connect: a different system than the last one clears the CTS and the names. */
+  function connectedTo(conn) {
+    if (!conn) return;
+    if (work.systemId !== null && work.systemId !== conn.system.id) clearSystemPart(work);
+    work.systemId = conn.system.id;
+  }
+
   /** rapia_connect; a successful connect gets one more line when a newer vsp exists. */
   async function connectTool(args) {
     const r = await mgr.enqueue(() => mgr.connect(args.system));
-    if (r.isError) return r;
+    if (r.isError) return withReminder(r);
+    connectedTo(mgr.current);
     const notice = await vspTool.updateNotice();
     if (notice) r.content[r.content.length - 1].text += `\n${notice}`;
-    return r;
+    return withReminder(r);
   }
 
   /** A call the relay answers itself without forwarding; logged once. */
@@ -210,6 +233,11 @@ export function createRelay(deps) {
     }
     const secondaryLine = sec.statusLine();
     if (secondaryLine) lines.push(secondaryLine);
+    lines.push(`작업 앱 폴더: ${work.app === null ? '정하지 않음' : work.app === 'none' ? '폴더 없이' : work.app.folder}`);
+    lines.push(`작업 CTS: ${work.cts || '정하지 않음'}`);
+    lines.push(`등록한 새 오브젝트 이름: ${work.names.size ? [...work.names].join(', ') : '없음'}`);
+    lines.push(`기록하지 않은 쓰기: ${work.pending}건`);
+    if (work.pending > 0) lines.push(WORK_MSG.pending(work.pending));
     lines.push(`vsp 버전: ${vspVersion}`);
     const command = terminalCommandPath(platform);
     lines.push(`터미널 명령: ${command}`);
@@ -470,7 +498,10 @@ export function createRelay(deps) {
       : [];
     if (actual === null) return [ctsTargetUnverified(requested), ...dropped];
     const lines = [ctsTargetVerified(actual)];
-    if (!sameTarget(actual, requested)) lines.push(ctsTargetMismatch(requested, actual));
+    if (!sameTarget(actual, requested)) {
+      lines.push(ctsTargetMismatch(requested, actual));
+      lines.mismatch = true; // the created request is not declared as the work's CTS
+    }
     return lines;
   }
 
@@ -523,7 +554,19 @@ export function createRelay(deps) {
       try { done.result = JSON.stringify(result ?? null).slice(0, VERBOSE_MAX); } catch { /* unserializable */ }
     }
     log.event('tool_call', done);
-    if (createdOk) for (const line of await verifiedTargetLines(conn, r.result, target, description)) result = add(line);
+    if (createdOk) {
+      const lines = await verifiedTargetLines(conn, r.result, target, description);
+      // The created number becomes the work's CTS, unless SAP reports another target than requested. Its line goes
+      // before the target lines, so the target line stays next to the target system line.
+      const no = lines.mismatch ? null : createdTransportOf(r.result, description);
+      if (no) {
+        work.cts = no.toUpperCase();
+        work.ctsSystemId = conn.system.id;
+        log.event('work_state', { tool: CTS_TOOL, cts: work.cts, auto: true });
+        result = add(WORK_MSG.ctsAutoDeclared(work.cts));
+      }
+      for (const line of lines) result = add(line);
+    }
     // RAPIA's lines go on lines of their own also in clients that join the text items without a separator.
     return onSeparateLines(decorateResult(result, { tool: CTS_TOOL, system: conn.system, write: true }));
   }
@@ -536,12 +579,70 @@ export function createRelay(deps) {
     let r;
     if (name === 'rapia_app_find') r = findApps(args);
     else if (name === 'rapia_app_create') r = createApp(args);
+    else if (name === 'rapia_app_file') r = moveDataFile(args, { now: () => new Date(now()), rename: deps.renameFile });
     else r = appendHistory(args, { now: () => new Date(now()) });
     const fields = { tool: name, ok: !r.isError };
     if (r.folder) fields.folder = r.folder;
     if (typeof r.found === 'number') fields.found = r.found;
     log.event('app_folder', fields);
+    // A recorded history entry for the declared folder settles the unrecorded writes.
+    if (name === 'rapia_app_history' && !r.isError && work.app && work.app !== 'none' && work.pending > 0) {
+      const here = checkAppFolder({ root: args.root, folder: r.folder });
+      if (!here.isError && sameAppFolder(here, work.app)) work.pending = 0;
+    }
     return toolResult(r.text, Boolean(r.isError));
+  }
+
+  /** rapia_work_app: the app folder of this conversation, or none. */
+  function workAppTool(args) {
+    const hasFolder = args.folder !== undefined || args.root !== undefined;
+    let r;
+    if (args.none === true) {
+      if (hasFolder) r = { text: WORK_MSG.appBoth, isError: true };
+      else {
+        work.app = 'none';
+        r = { text: '이 대화는 앱 폴더 없이 작업한다고 정했습니다. 사용자가 폴더 없이 하라고 한 경우에만 이렇게 합니다.' };
+      }
+    } else {
+      const c = checkAppFolder(args);
+      if (c.isError) r = c;
+      else {
+        work.app = { rootReal: c.rootReal, dir: c.dir, folder: c.folder };
+        r = { text: `이 대화의 앱 폴더를 ${c.folder}(으)로 정했습니다.` };
+      }
+    }
+    log.event('work_state', { tool: 'rapia_work_app', ok: !r.isError, app: work.app === 'none' ? 'none' : work.app ? work.app.folder : null });
+    return toolResult(r.text, Boolean(r.isError));
+  }
+
+  /** rapia_work_cts: the CTS of this work, on a connected writable system. */
+  async function workCtsTool(args) {
+    await mgr.idle();
+    const conn = mgr.current;
+    const no = (textValue, blocked) => {
+      log.event('work_state', { tool: 'rapia_work_cts', ok: false, blocked });
+      return toolResult(textValue, true);
+    };
+    if (!conn) return no(WORK_MSG.ctsNotConnected, 'not_connected');
+    if (conn.readOnly) return no(WORK_MSG.ctsReadOnly, 'read_only');
+    const value = ctsValueOf(args.transport);
+    if (!value) return no(WORK_MSG.ctsBad, 'bad_transport');
+    work.cts = value;
+    work.ctsSystemId = conn.system.id;
+    log.event('work_state', { tool: 'rapia_work_cts', ok: true, system: conn.system.name, cts: value });
+    return toolResult(`이 작업의 CTS를 ${value}(으)로 정했습니다. 쓰기 도구의 transport에는 이 값을 넘기세요.`);
+  }
+
+  /** rapia_work_names: names added to the registered new object names (all or nothing). */
+  function workNamesTool(args) {
+    const r = namesOf(args.names);
+    if (!r.names) {
+      log.event('work_state', { tool: 'rapia_work_names', ok: false });
+      return toolResult(r.empty ? WORK_MSG.namesEmpty : WORK_MSG.nameBad(r.bad), true);
+    }
+    for (const n of r.names) work.names.add(n);
+    log.event('work_state', { tool: 'rapia_work_names', ok: true, count: work.names.size });
+    return toolResult(`등록한 새 오브젝트 이름: ${[...work.names].join(', ')}`);
   }
 
   async function callOwnTool(name, args) {
@@ -550,7 +651,9 @@ export function createRelay(deps) {
       case 'rapia_connect': return connectTool(args);
       case 'rapia_disconnect': {
         const [r] = await Promise.all([mgr.enqueue(mgr.disconnect), sec.stop('user', { wait: true })]);
-        return r;
+        clearSystemPart(work);
+        work.systemId = null;
+        return withReminder(r);
       }
       case 'rapia_status': return statusTool();
       case 'rapia_system_save': return systemSaveTool(args);
@@ -561,7 +664,11 @@ export function createRelay(deps) {
       case 'rapia_setup_status': return setupStatusTool();
       case 'rapia_app_find':
       case 'rapia_app_create':
+      case 'rapia_app_file':
       case 'rapia_app_history': return appFolderTool(name, args);
+      case 'rapia_work_app': return workAppTool(args);
+      case 'rapia_work_cts': return workCtsTool(args);
+      case 'rapia_work_names': return workNamesTool(args);
       default: throw new Error(`unknown own tool ${name}`);
     }
   }
@@ -576,8 +683,73 @@ export function createRelay(deps) {
     const forwarded = rule.args === params.arguments ? params : { ...params, arguments: rule.args };
     const fields = callFields(conn.system.name, tool, params.arguments);
     const call = { fields, write: isWriteTool(tool), tmp: rule.tmp === true };
-    if (needsSoftwareComponent(tool, forwarded.arguments)) return createPackageCall(conn, forwarded, call);
-    return mgr.guardedCall(conn, { params: forwarded, ...call });
+    // DeleteBreakpoint is write-named only by its prefix; it changes no SAP object, so the gate leaves it alone.
+    const gated = (isWriteTool(tool) && !DELETE_EXCEPTIONS.some((x) => x.toLowerCase() === tool.toLowerCase()))
+      || takesTransport(conn.tools, tool);
+    if (gated) {
+      const refusal = await workGate(conn, tool, params.arguments);
+      if (refusal) return refuse(conn, tool, params.arguments, refusal);
+    }
+    const result = needsSoftwareComponent(tool, forwarded.arguments)
+      ? await createPackageCall(conn, forwarded, call)
+      : await mgr.guardedCall(conn, { params: forwarded, ...call });
+    return gated ? afterWrite(result) : result;
+  }
+
+  /**
+   * The work gate for a write that passed every older guard. In order: app folder declared, CTS declared (tools that
+   * take a transport only), the call's transport equal to the declared CTS, and for a tool that can create an object
+   * a registered or existing name.
+   * @returns {Promise<{ text: string, blocked: string } | null>}
+   */
+  async function workGate(conn, tool, args) {
+    if (work.app === null) return { text: WORK_MSG.appUndeclared, blocked: 'work_app' };
+    if (takesTransport(conn.tools, tool)) {
+      const declared = work.cts && work.ctsSystemId === conn.system.id ? work.cts : null;
+      if (!declared) return { text: WORK_MSG.ctsUndeclared, blocked: 'work_cts' };
+      const given = String(args && args.transport).trim().toUpperCase();
+      if (given !== declared) return { text: WORK_MSG.ctsMismatch(given, declared), blocked: 'work_cts_mismatch' };
+    }
+    const { creates, name } = createdObjectOf(tool, args);
+    if (!creates || !name || work.names.has(name) || work.known.has(name)) return null;
+    const found = await objectExists(conn, name);
+    if (found.error) return { text: WORK_MSG.lookupFailed(name, found.error), blocked: 'work_lookup_failed' };
+    if (!found.exists) return { text: WORK_MSG.newName(name), blocked: 'work_new_name' };
+    work.known.add(name);
+    return null;
+  }
+
+  /**
+   * Whether an object of this name exists on the connected system: one SearchObject call through the guarded path,
+   * logged as an internal tool_call (internal: 'work_gate').
+   * @returns {Promise<{ exists: boolean } | { error: string }>}
+   */
+  async function objectExists(conn, name) {
+    if (!conn.tools.some((t) => t && t.name === 'SearchObject')) return { error: WORK_MSG.searchMissing };
+    const searchArgs = { query: name, maxResults: 100 };
+    let result;
+    try {
+      result = await mgr.guardedCall(conn, {
+        params: { name: 'SearchObject', arguments: searchArgs },
+        fields: { ...callFields(conn.system.name, 'SearchObject', searchArgs), internal: 'work_gate' },
+        write: false,
+      });
+    } catch (e) {
+      return { error: String((e && e.message) || '오류').slice(0, 200) };
+    }
+    if (!result || result.isError) return { error: shortReason(result) };
+    if (mgr.current !== conn) return { error: WORK_MSG.connectionLost };
+    const first = (Array.isArray(result.content) ? result.content : []).find((c) => c && typeof c.text === 'string');
+    const listed = searchLists(first ? first.text : '', name);
+    if (listed === null) return { error: WORK_MSG.searchUnreadable };
+    return { exists: listed };
+  }
+
+  /** After a gated call: a successful one counts as unrecorded while the app is a folder, and says so. */
+  function afterWrite(result) {
+    if (!result || result.isError || !work.app || work.app === 'none') return result;
+    work.pending += 1;
+    return withLine(result, WORK_MSG.pending(work.pending));
   }
 
   /**
