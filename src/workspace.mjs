@@ -267,8 +267,9 @@ export function findApps({ root, query }) {
     } else if (idSearch) {
       linked = all.filter((a) => a.linked.includes(Q) || (a.linked.length && byName(a)));
       candidates = all.filter((a) => !linked.includes(a) && (a.mentions.includes(Q) || (!a.unknown && byName(a))));
-      // Every folder whose program cannot be told, so the user can pick one that looks right (names only).
-      unknown = all.filter((a) => a.unknown && !candidates.includes(a));
+      // Every other folder that no README header links to a program, so the user can pick one that looks right
+      // (names only). A README that mentions some other ID-shaped word (a table name, say) does not hide it.
+      unknown = all.filter((a) => a.linked.length === 0 && !candidates.includes(a));
     } else {
       linked = all.filter((a) => a.linked.length && byName(a));
       candidates = all.filter((a) => !a.linked.length && a.mentions.length && byName(a));

@@ -302,7 +302,9 @@ test('W1: an ID search gives linked folders, candidates and unknown folders, eac
   const only = findApps({ root, query: 'ZSD0101' }).text;
   assert.equal(only.includes('앱 폴더 '), false);
   assert.equal(only.includes('README에 이 ID가 나오는 폴더'), false);
-  assert.ok(only.startsWith('프로그램을 알 수 없는 폴더 1개'), only);
+  // Every folder without a header link is offered, also one whose README mentions another ID.
+  assert.ok(only.startsWith('프로그램을 알 수 없는 폴더 2개'), only);
+  assert.ok(only.includes('- Dev/ACME-메모') && only.includes('- Dev/GIGA-제조원가'), only);
   // A header folder whose README mentions another ID in its body is a candidate for that ID, not linked.
   fs.appendFileSync(path.join(root, 'Dev', 'ACME-매출정산', 'README.md'), '\n이전 버전은 ZSD0050\n');
   const old = findApps({ root, query: 'ZSD0050' }).text;
@@ -493,4 +495,18 @@ test('history: line breaks inside a value are folded so one entry stays one entr
   const t = read(path.join(root, 'Dev', 'ACME-매출정산', 'HISTORY.md'));
   assert.ok(t.includes('- 무엇을: 첫째 ## 가짜 제목 둘째\n'));
   assert.equal(t.split('\n').filter((l) => l.startsWith('## ')).length, 1);
+});
+
+test('find by ID: a folder without a header is listed even when its README mentions some other ID-shaped word', () => {
+  const root = work();
+  // No header; the README names only a table, not the program that is searched for.
+  put(path.join(root, 'Dev', 'ACME-출하처리', 'README.md'), '# 출하처리\n\n테이블 ZTSD0010에 저장합니다.\n');
+  put(path.join(root, 'Dev', 'ACME-빈폴더', 'memo.txt'), 'x');
+  const r = findApps({ root, query: 'ZSD0100' });
+  assert.equal(r.isError, undefined, r.text);
+  const section = r.text.slice(r.text.indexOf('프로그램을 알 수 없는 폴더'));
+  assert.ok(section.includes('- Dev/ACME-출하처리'), r.text);
+  assert.ok(section.includes('- Dev/ACME-빈폴더'), r.text);
+  // Names only: the README content of such a folder is not returned.
+  assert.equal(r.text.includes('ZTSD0010'), false);
 });
