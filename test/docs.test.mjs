@@ -27,7 +27,7 @@ test('every rapia command in the README and the doc files exists in the usage te
 
 test('the README and the doc files name only tools the relay defines', () => {
   const defined = ['rapia_systems', 'rapia_connect', 'rapia_disconnect', 'rapia_status', 'rapia_system_save',
-    'rapia_log', 'rapia_cts_create', 'rapia_read_other', 'rapia_vsp'];
+    'rapia_log', 'rapia_cts_create', 'rapia_read_other', 'rapia_vsp', 'rapia_setup_status'];
   for (const u of guide.match(/(?<![a-z_])rapia_[a-z_]+/g) ?? []) assert.ok(defined.includes(u), u);
 });
 
@@ -35,7 +35,7 @@ test('the README and the doc files name only tools the relay defines', () => {
 const REAL_LOOKING = [/my\d{5,}\.s4hana/i, /\.cloud\.sap\b/i, /\b[A-Z]{3}K9\d{5}\b/];
 
 test('the documents contain no customer host, system id or transport number', () => {
-  const skills = Object.fromEntries(['connect', 'systems', 'doctor', 'cts'].map((n) => [`skills/${n}`, read(`skills/${n}/SKILL.md`)]));
+  const skills = Object.fromEntries(['connect', 'systems', 'doctor', 'cts', 'list', 'onboarding'].map((n) => [`skills/${n}`, read(`skills/${n}/SKILL.md`)]));
   for (const [name, text] of Object.entries({ ...docs, ...skills })) {
     for (const re of REAL_LOOKING) assert.equal(re.test(text), false, `${name}: ${re}`);
   }
@@ -106,10 +106,10 @@ test('cts create: the cts doc and the cts skill describe the separate short logi
   assert.equal(guide.includes('`rapia_cts_create`로 CTS를 만드는 동작과'), false);
 });
 
-test('doc split release: plugin.json and package.json carry the same version 0.4.2', () => {
+test('onboarding release: plugin.json and package.json carry the same version 0.5.0', () => {
   const pkg = JSON.parse(read('package.json'));
   const plugin = JSON.parse(read('.claude-plugin/plugin.json'));
-  assert.equal(pkg.version, '0.4.2'); assert.equal(plugin.version, pkg.version);
+  assert.equal(pkg.version, '0.5.0'); assert.equal(plugin.version, pkg.version);
 });
 
 test('cts target: the cts doc and the skills say the target is found from existing requests, asked otherwise, local only on request', () => {
@@ -201,4 +201,24 @@ test('review 3: the docs name the remaining limits and the systems skill follows
   const systems = read('skills/systems/SKILL.md');
   assert.equal(systems.includes('환경을 dev에서 다른 값으로 바꾸면'), false);
   assert.ok(systems.includes('고객사, SAP 사용자 ID, CTS 대상은 질문에'));
+});
+
+test('onboarding: the README starts registration with /rapia:onboarding, lists it, counts six skills, and writes the number first', () => {
+  const t = docs['README.md'];
+  const sec = t.slice(t.indexOf('## 시스템 등록과 연결'), t.indexOf('## 자주 쓰는 명령'));
+  assert.ok(sec.indexOf('/rapia:onboarding') >= 0 && sec.indexOf('/rapia:onboarding') < sec.indexOf('### 직접 등록하기'));
+  assert.ok(t.includes('| `/rapia:onboarding` | Claude Code |'));
+  assert.ok(t.includes('스킬 여섯 개'));
+  assert.ok(t.includes('rapia system cookie 3'));
+  assert.equal(/이름\\?\|번호/.test(guide), false);
+  expectIn({ 'docs/commands.md': ['rapia_setup_status', '/rapia:onboarding', '환경 (개발 DEV / 품질 QA / 운영 PRD)',
+    '환경은 개발(DEV), 품질(QA), 운영(PRD) 중 하나여야 합니다.', '등록된 시스템이 없습니다. 처음이면 /rapia:onboarding 을 실행하세요.'] });
+});
+
+test('README planned updates: a section after the limits and before the docs, marked as not available yet', () => {
+  const t = docs['README.md'];
+  const start = t.indexOf('## 앞으로 추가할 것');
+  assert.ok(start > t.indexOf('## 꼭 알아야 할 한계') && start < t.indexOf('## 문서'));
+  const sec = t.slice(start, t.indexOf('## 문서'));
+  for (const s of ['아직 들어 있지 않습니다', 'openwiki', '네이밍 규칙', '템플릿']) assert.ok(sec.includes(s), s);
 });
