@@ -195,11 +195,22 @@ export const OWN_TOOLS = [
   },
   {
     name: 'rapia_work_names',
-    description: '새로 만들 오브젝트의 이름을 등록합니다. SAP에 아직 없는 오브젝트를 만드는 쓰기는 등록한 이름일 때만 통과합니다. 사용자가 확인한 이름만 그대로 넘기고, 스스로 이름을 정해 등록하지 마세요. 부를 때마다 더해집니다.',
+    description: '새로 만들 오브젝트의 이름과 종류를 등록합니다. SAP에 아직 없는 오브젝트를 만드는 쓰기는 이름과 종류가 모두 등록한 것과 같을 때만 통과합니다. 같은 이름이라도 종류가 다르면(예: CDS 뷰와 같은 이름의 동작 정의) 따로 등록해야 합니다. 사용자가 확인한 이름과 종류만 그대로 넘기고, 스스로 정해 등록하지 마세요. 부를 때마다 더해집니다.',
     inputSchema: {
       type: 'object',
       properties: {
-        names: { type: 'array', items: { type: 'string' }, description: '사용자가 확인한 새 오브젝트 이름들' },
+        names: {
+          type: 'array',
+          description: '사용자가 확인한 새 오브젝트들',
+          items: {
+            type: 'object',
+            properties: {
+              name: { type: 'string', description: '오브젝트 이름 (예: ZR_ORDER)' },
+              type: { type: 'string', description: '종류 코드 4자: CLAS 클래스, INTF 인터페이스, DDLS CDS 뷰, BDEF 동작 정의, SRVD 서비스 정의, SRVB 서비스 바인딩, DDLX 메타데이터 확장, TABL 테이블, PROG 프로그램, FUGR 함수 그룹, FUNC 함수 모듈, DEVC 패키지' },
+            },
+            required: ['name', 'type'],
+          },
+        },
       },
       required: ['names'],
     },

@@ -116,7 +116,7 @@ test('gate 4: a new object needs a registered name; an existing one passes once 
   await h.declareWork(TR);
   const ws = (name, extra = {}) => call(h, 'WriteSource', { object_type: 'CLAS', name, source: 'x', transport: TR, ...extra });
   const fresh = await ws('zcl_new');
-  assert.equal(text(fresh), WORK_MSG.newName('ZCL_NEW')); assert.equal(toolCalls(h).pop().blocked, 'work_new_name');
+  assert.equal(text(fresh), WORK_MSG.newName('ZCL_NEW', 'CLAS')); assert.equal(toolCalls(h).pop().blocked, 'work_new_name');
   // The lookup is an internal tool_call.
   const internal = toolCalls(h).filter((e) => e.internal === 'work_gate');
   assert.equal(internal.length, 1); assert.equal(internal[0].tool, 'SearchObject'); assert.equal(internal[0].write, false);
@@ -124,19 +124,19 @@ test('gate 4: a new object needs a registered name; an existing one passes once 
   assert.match(text(await ws('zcl_exist')), /^WriteSource ok/);
   assert.equal(calls('SearchObject').length - 1, 2); // the probe, then one lookup per unknown name
   // Registered names pass without a lookup, in any case; registering adds.
-  assert.equal(text(await call(h, 'rapia_work_names', { names: [' zcl_new '] })), '등록한 새 오브젝트 이름: ZCL_NEW');
-  assert.equal(text(await call(h, 'rapia_work_names', { names: ['ZCL_NEW', 'ZI_NEW_VIEW'] })), '등록한 새 오브젝트 이름: ZCL_NEW, ZI_NEW_VIEW');
+  assert.equal(text(await call(h, 'rapia_work_names', { names: [{ name: ' zcl_new ', type: 'clas' }] })), '등록한 새 오브젝트 이름: ZCL_NEW (CLAS)');
+  assert.equal(text(await call(h, 'rapia_work_names', { names: [{ name: 'ZCL_NEW', type: 'CLAS' }, { name: 'ZI_NEW_VIEW', type: 'DDLS' }] })), '등록한 새 오브젝트 이름: ZCL_NEW (CLAS), ZI_NEW_VIEW (DDLS)');
   assert.match(text(await ws('ZCL_NEW')), /^WriteSource ok/);
   assert.equal(calls('SearchObject').length - 1, 2);
   // EditSource never creates and skips the check; WriteSource is checked whatever mode or method say.
   await call(h, 'rapia_work_cts', { transport: TR });
   assert.match(text(await call(h, 'EditSource', { object_url: '/sap/bc/adt/oo/classes/zcl_unknown', transport: TR })), /^EditSource ok/);
   for (const extra of [{ mode: 'update' }, { mode: 'Update' }, { method: 'RUN' }, { object_type: 'PROG', method: 'x' }]) {
-    assert.equal(text(await ws('ZCL_UNKNOWN', extra)), WORK_MSG.newName('ZCL_UNKNOWN'), JSON.stringify(extra));
+    assert.equal(text(await ws('ZCL_UNKNOWN', extra)), WORK_MSG.newName('ZCL_UNKNOWN', extra.object_type || 'CLAS'), JSON.stringify(extra));
   }
   assert.match(text(await ws('ZCL_EXIST', { mode: 'update', method: 'RUN' })), /^WriteSource ok/);
   // ImportFromFile names the object by the file name.
-  assert.equal(text(await call(h, 'ImportFromFile', { file_path: 'C:\\src\\zcl_brand_new.clas.abap', transport: TR })), WORK_MSG.newName('ZCL_BRAND_NEW'));
+  assert.equal(text(await call(h, 'ImportFromFile', { file_path: 'C:\\src\\zcl_brand_new.clas.abap', transport: TR })), WORK_MSG.newName('ZCL_BRAND_NEW', 'CLAS'));
   assert.match(text(await call(h, 'ImportFromFile', { file_path: '/src/zcl_exist.clas.testclasses.abap', transport: TR })), /^ImportFromFile ok/);
 });
 
@@ -146,38 +146,46 @@ test('gate 4: a failed or unreadable lookup refuses with the reason; a registere
     await h.declareWork(TR);
     const args = { object_type: 'PROG', name: 'ZREPORT', source: 'x', transport: TR };
     const r = await call(h, 'WriteSource', args);
-    assert.equal(text(r), WORK_MSG.lookupFailed('ZREPORT', reason), mode);
+    assert.equal(text(r), WORK_MSG.lookupFailed('ZREPORT', reason, 'PROG'), mode);
     assert.equal(toolCalls(h).pop().blocked, 'work_lookup_failed');
-    await call(h, 'rapia_work_names', { names: ['zreport'] });
+    await call(h, 'rapia_work_names', { names: [{ name: 'zreport', type: 'prog' }] });
     assert.match(text(await call(h, 'WriteSource', args)), /^WriteSource ok/);
     await h.close();
   }
   // No SearchObject tool at all.
   const h = await connected({ FAKE_VSP_TOOLS: 'GetSource,WriteSource' });
   await h.declareWork(TR);
-  assert.equal(text(await call(h, 'WriteSource', { object_type: 'PROG', name: 'ZR', source: 'x', transport: TR })), WORK_MSG.lookupFailed('ZR', WORK_MSG.searchMissing));
+  assert.equal(text(await call(h, 'WriteSource', { object_type: 'PROG', name: 'ZR', source: 'x', transport: TR })), WORK_MSG.lookupFailed('ZR', WORK_MSG.searchMissing, 'PROG'));
 });
 
-test('rapia_work_names: malformed names refuse the whole call', async () => {
+test('rapia_work_names: each entry is { name, type }; a malformed entry refuses the whole call', async () => {
   const h = await harness(); await h.init();
-  for (const names of [[], 'ZCL_A', ['ZCL_A', 'bad name'], ['ZCL_A', ''], ['x'.repeat(41)], ['ZCL*'], [7]]) {
+  const ok = { name: 'ZCL_A', type: 'CLAS' };
+  const bad = [[], 'ZCL_A', [ok, { name: 'bad name', type: 'CLAS' }], [ok, { name: '', type: 'CLAS' }], [{ name: 'x'.repeat(41), type: 'CLAS' }],
+    [{ name: 'ZCL*', type: 'CLAS' }], [7], ['ZCL_A'], [{ name: 'ZCL_A' }], [{ name: 'ZCL_A', type: 'CDS' }], [{ name: 'ZCL_A', type: 'CL AS' }], [{ name: 'ZCL_A', type: 7 }]];
+  for (const names of bad) {
     const r = await call(h, 'rapia_work_names', { names });
     assert.equal(r.result.isError, true, JSON.stringify(names));
   }
+  // A bare name tells the caller the entry shape; a type that is not an ADT code names the usual codes.
+  assert.equal(text(await call(h, 'rapia_work_names', { names: ['ZCL_A'] })), WORK_MSG.entryBad);
+  assert.ok(WORK_MSG.entryBad.includes('{ "name": "ZR_ORDER", "type": "DDLS" }'));
+  assert.equal(text(await call(h, 'rapia_work_names', { names: [{ name: 'ZCL_A', type: 'CDS' }] })), WORK_MSG.typeBad('CDS'));
+  for (const s of ['DDLS', 'BDEF', 'CLAS', 'TABL']) assert.ok(WORK_MSG.typeBad('CDS').includes(s), s);
   assert.match(text(await call(h, 'rapia_status')), /등록한 새 오브젝트 이름: 없음/);
-  assert.equal(text(await call(h, 'rapia_work_names', { names: ['/ACME/CL_A', '$ZPKG'] })), '등록한 새 오브젝트 이름: /ACME/CL_A, $ZPKG');
+  assert.equal(text(await call(h, 'rapia_work_names', { names: [{ name: '/ACME/CL_A', type: 'clas' }, { name: '$ZPKG', type: 'DEVC' }] })), '등록한 새 오브젝트 이름: /ACME/CL_A (CLAS), $ZPKG (DEVC)');
 });
 
 test('state: another system or a disconnect clears CTS and names and keeps the app; the same system keeps them', async () => {
   const h = await connected();
-  await h.declareWork(TR, ['ZCL_A']);
+  await h.declareWork(TR, [{ name: 'ZCL_A', type: 'CLAS' }]);
   await call(h, 'rapia_connect', { system: 'd' }); // the same system again
   let s = text(await call(h, 'rapia_status'));
-  assert.match(s, /작업 CTS: ABCK900001/); assert.match(s, /등록한 새 오브젝트 이름: ZCL_A/);
+  assert.match(s, /작업 CTS: ABCK900001/); assert.match(s, /등록한 새 오브젝트 이름: ZCL_A \(CLAS\)/);
   await call(h, 'rapia_connect', { system: 'e' });
   s = text(await call(h, 'rapia_status'));
   assert.match(s, /작업 CTS: 정하지 않음/); assert.match(s, /등록한 새 오브젝트 이름: 없음/); assert.match(s, /작업 앱 폴더: 폴더 없이/);
-  await call(h, 'rapia_work_cts', { transport: TR }); await call(h, 'rapia_work_names', { names: ['ZCL_B'] });
+  await call(h, 'rapia_work_cts', { transport: TR }); await call(h, 'rapia_work_names', { names: [{ name: 'ZCL_B', type: 'CLAS' }] });
   await call(h, 'rapia_disconnect');
   s = text(await call(h, 'rapia_status'));
   assert.match(s, /작업 CTS: 정하지 않음/); assert.match(s, /등록한 새 오브젝트 이름: 없음/); assert.match(s, /작업 앱 폴더: 폴더 없이/);
@@ -249,7 +257,9 @@ test('work-gate helpers', () => {
   const w = createWorkState();
   assert.equal(w.app, null); assert.equal(w.cts, null); assert.equal(w.pending, 0);
   assert.equal(ctsValueOf(' abck900001 '), 'ABCK900001'); assert.equal(ctsValueOf('$tmp'), '$TMP'); assert.equal(ctsValueOf('x'), null);
-  assert.deepEqual(namesOf(['a_b']), { names: ['A_B'] }); assert.deepEqual(namesOf(['a b']), { bad: 'a b' });
+  assert.deepEqual(namesOf([{ name: ' a_b ', type: 'ddls' }]), { entries: [{ name: 'A_B', type: 'DDLS' }] });
+  assert.deepEqual(namesOf([{ name: 'a b', type: 'DDLS' }]), { error: WORK_MSG.nameBad('a b') });
+  assert.deepEqual(namesOf(['A_B']), { error: WORK_MSG.entryBad }); assert.deepEqual(namesOf([]), { error: WORK_MSG.namesEmpty });
   assert.deepEqual(createdObjectOf('EditSource', { name: 'X' }), { creates: false, name: null, type: null });
   assert.deepEqual(createdObjectOf('CreateTable', { name: 'ztab' }), { creates: true, name: 'ZTAB', type: 'TABL' });
   assert.deepEqual(createdObjectOf('CreatePackage', { name: '$zpkg' }), { creates: true, name: '$ZPKG', type: 'DEVC' });
@@ -292,9 +302,9 @@ test('fix I-1: CloneObject (when unblocked) is checked by target_name; a creatin
   setSetting('unblockedTools', ['CloneObject', 'DeployZip']);
   await h.declareWork();
   const clone = (target) => call(h, 'CloneObject', { object_type: 'CLAS', source_name: 'ZCL_SOURCE', target_name: target, package: 'ZPKG' });
-  assert.equal(text(await clone('ZCL_COPY')), WORK_MSG.newName('ZCL_COPY'));
+  assert.equal(text(await clone('ZCL_COPY')), WORK_MSG.newName('ZCL_COPY', 'CLAS'));
   assert.equal(toolCalls(h).pop().blocked, 'work_new_name');
-  await call(h, 'rapia_work_names', { names: ['ZCL_COPY'] });
+  await call(h, 'rapia_work_names', { names: [{ name: 'ZCL_COPY', type: 'CLAS' }] });
   assert.match(text(await clone('ZCL_COPY')), /^CloneObject ok/);
   const noName = await call(h, 'CloneObject', { object_type: 'CLAS', source_name: 'ZCL_SOURCE', package: 'ZPKG' });
   assert.equal(text(noName), WORK_MSG.nameUnknown('CloneObject')); assert.equal(toolCalls(h).pop().blocked, 'work_name_unknown');
@@ -307,10 +317,33 @@ test('fix I-3: a new BDEF named like its existing root DDLS is refused; the cach
   await h.declareWork(TR);
   const ws = (type) => call(h, 'WriteSource', { object_type: type, name: 'ZR_ORDER', source: 'x', transport: TR });
   assert.match(text(await ws('DDLS')), /^WriteSource ok/);
-  assert.equal(text(await ws('BDEF')), WORK_MSG.newName('ZR_ORDER'));
+  assert.equal(text(await ws('BDEF')), WORK_MSG.newName('ZR_ORDER', 'BDEF'));
   assert.match(text(await ws('DDLS')), /^WriteSource ok/);
   assert.equal(calls('SearchObject').length - 1, 2); // DDLS looked up once (then cached), BDEF once
-  assert.equal(text(await call(h, 'ImportFromFile', { file_path: 'C:\\s\\zr_order.bdef.asbdef', transport: TR })), WORK_MSG.newName('ZR_ORDER'));
+  assert.equal(text(await call(h, 'ImportFromFile', { file_path: 'C:\\s\\zr_order.bdef.asbdef', transport: TR })), WORK_MSG.newName('ZR_ORDER', 'BDEF'));
+});
+
+test('names are registered with their type: a name confirmed for a CDS view does not pass a behavior definition of the same name', async () => {
+  const h = await connected({ FAKE_VSP_SEARCH: 'ZCL_OTHER' });
+  await h.declareWork(TR, [{ name: 'ZR_NEW', type: 'DDLS' }]);
+  const ws = (type) => call(h, 'WriteSource', { object_type: type, name: 'ZR_NEW', source: 'x', transport: TR });
+  assert.match(text(await ws('DDLS')), /^WriteSource ok/);
+  const r = await ws('BDEF');
+  assert.equal(text(r), WORK_MSG.newName('ZR_NEW', 'BDEF', ['DDLS'])); assert.equal(toolCalls(h).pop().blocked, 'work_new_name');
+  assert.ok(text(r).includes('ZR_NEW (BDEF)') && text(r).includes('DDLS 종류로만 등록'), text(r));
+  assert.equal(calls('WriteSource').length, 1);
+  await call(h, 'rapia_work_names', { names: [{ name: 'zr_new', type: 'bdef' }] });
+  assert.match(text(await ws('BDEF')), /^WriteSource ok/);
+  assert.match(text(await call(h, 'rapia_status')), /등록한 새 오브젝트 이름: ZR_NEW \(DDLS\), ZR_NEW \(BDEF\)/);
+});
+
+test('a creating tool whose type cannot be told passes when the name is registered under any type', async () => {
+  const h = await connected({ FAKE_VSP_TOOLS: 'SearchObject,CreateThing', FAKE_VSP_TRANSPORT_TOOLS: 'CreateThing', FAKE_VSP_SEARCH: 'ZCL_OTHER' });
+  await h.declareWork(TR);
+  const mk = () => call(h, 'CreateThing', { name: 'ZTHING', transport: TR });
+  assert.equal(text(await mk()), WORK_MSG.newName('ZTHING', null));
+  await call(h, 'rapia_work_names', { names: [{ name: 'ZTHING', type: 'TABL' }] });
+  assert.match(text(await mk()), /^CreateThing ok/);
 });
 
 test('fix M-1: rapia_cts_create keeps an already declared, different CTS and says so', async () => {

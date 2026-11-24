@@ -5,14 +5,18 @@ import { TRANSPORT_NO_EXACT_RE } from './cts-create.mjs';
 
 // An ABAP object name as registered: letters, digits, underscore, namespace slashes, $ (local packages).
 export const OBJECT_NAME_RE = /^[A-Z0-9_/$]{1,40}$/;
+// An ADT main object type as registered: four letters or digits (CLAS, DDLS, BDEF, TABL, ...).
+export const OBJECT_TYPE_RE = /^[A-Z0-9]{4}$/;
 export const TMP = '$TMP';
 
 export const WORK_MSG = Object.freeze({
   appUndeclared: '이 대화의 앱 폴더를 정하지 않아 SAP에 쓰지 않았습니다. rapia_app_find로 앱 폴더를 찾고(없으면 사용자에게 물어 rapia_app_create로 만든 뒤) rapia_work_app으로 정하세요. 폴더 없이 작업하는 것은 사용자가 그렇게 하라고 했을 때만 rapia_work_app의 none으로 정하세요.',
   ctsUndeclared: '이 작업의 CTS를 정하지 않아 SAP에 쓰지 않았습니다. 사용자에게 "사용할 CTS가 있습니까?"라고 물어, 있으면 받은 번호를 rapia_work_cts로 정하고, 없으면 새 CTS의 설명을 받아 rapia_cts_create로 만드세요.',
   ctsMismatch: (given, declared) => `이 호출의 CTS(${given})가 이 작업에 정한 CTS(${declared})와 달라 SAP에 쓰지 않았습니다. 정한 CTS로 다시 부르세요. 다른 CTS를 써야 하면 먼저 사용자에게 묻고, 사용자가 바꾸라고 한 뒤에만 rapia_work_cts로 바꾸세요.`,
-  newName: (name) => `${name}은(는) 아직 없는 오브젝트라 SAP에 쓰지 않았습니다. 새로 만들 오브젝트의 이름은 사용자에게 확인받은 뒤 rapia_work_names로 등록하세요. 이름을 스스로 등록하지 마세요.`,
-  lookupFailed: (name, reason) => `${name}이(가) 이미 있는 오브젝트인지 확인하지 못해 SAP에 쓰지 않았습니다(${reason}). 다시 시도하거나, 사용자에게 이 이름을 확인받은 뒤 rapia_work_names로 등록하면 쓸 수 있습니다.`,
+  // otherTypes: the types this name is registered under when the call's type is not one of them.
+  newName: (name, type, otherTypes = []) => `${labelOf(name, type)}은(는) 아직 없는 오브젝트라 SAP에 쓰지 않았습니다. 새로 만들 오브젝트는 사용자에게 이름을 확인받은 뒤 rapia_work_names로 이름과 종류를 등록하세요. 스스로 등록하지 마세요.`
+    + (otherTypes.length ? ` 이 이름은 ${otherTypes.join(', ')} 종류로만 등록돼 있습니다. 종류가 다른 오브젝트는 따로 확인받아 등록해야 합니다.` : ''),
+  lookupFailed: (name, reason, type) => `${labelOf(name, type)}이(가) 이미 있는 오브젝트인지 확인하지 못해 SAP에 쓰지 않았습니다(${reason}). 다시 시도하거나, 사용자에게 이 이름을 확인받은 뒤 rapia_work_names로 이름과 종류를 등록하면 쓸 수 있습니다.`,
   pending: (n) => `[RAPIA] 작업이 끝나면 rapia_app_history로 이력을 기록하세요 (기록하지 않은 쓰기 ${n}건).`,
   ctsAutoDeclared: (no) => `[RAPIA] 이 작업의 CTS를 ${no}(으)로 정했습니다.`,
   ctsKept: (declared, created) => `[RAPIA] 이 작업에는 이미 CTS ${declared}가 정해져 있어 새 CTS ${created}(으)로 바꾸지 않았습니다. 새 CTS를 쓰려면 사용자에게 묻고, 사용자가 바꾸라고 한 뒤에만 rapia_work_cts로 바꾸세요.`,
@@ -20,7 +24,9 @@ export const WORK_MSG = Object.freeze({
   ctsNotConnected: '연결된 시스템이 없습니다. 먼저 rapia_connect로 연결하세요.',
   ctsReadOnly: '이 시스템은 읽기 전용이라 CTS를 정할 수 없습니다.',
   ctsBad: 'transport는 CTS 번호(예: ABCK900001) 또는 "$TMP"여야 합니다.',
-  namesEmpty: 'names에 사용자가 확인한 새 오브젝트 이름을 하나 이상 넘기세요.',
+  namesEmpty: 'names에 사용자가 확인한 새 오브젝트를 { name, type } 모양으로 하나 이상 넘기세요.',
+  entryBad: 'names의 항목은 이름과 종류를 함께 적은 { name, type } 모양이어야 합니다 (예: { "name": "ZR_ORDER", "type": "DDLS" }). 아무 이름도 등록하지 않았습니다.',
+  typeBad: (v) => `오브젝트 종류로 쓸 수 없는 값입니다: ${JSON.stringify(String(v ?? ''))}. 영문과 숫자 4자의 종류 코드를 쓰세요 (CLAS 클래스, INTF 인터페이스, DDLS CDS 뷰, BDEF 동작 정의, SRVD 서비스 정의, SRVB 서비스 바인딩, DDLX 메타데이터 확장, TABL 테이블, PROG 프로그램, FUGR 함수 그룹, FUNC 함수 모듈, DEVC 패키지). 아무 이름도 등록하지 않았습니다.`,
   nameBad: (v) => `오브젝트 이름으로 쓸 수 없는 값입니다: ${JSON.stringify(String(v ?? ''))}. 영문 대문자, 숫자, 밑줄, 슬래시, $만 40자 이내로 쓸 수 있습니다. 아무 이름도 등록하지 않았습니다.`,
   appBoth: 'none과 folder를 함께 넘길 수 없습니다. 폴더 없이 작업하면 none: true만, 앱 폴더가 있으면 root와 folder만 넘기세요.',
   searchMissing: '이 vsp에 SearchObject 도구가 없음',
@@ -28,13 +34,18 @@ export const WORK_MSG = Object.freeze({
   connectionLost: '확인하는 동안 연결이 끊어짐',
 });
 
+/** A name with its type when one is known: `ZR_ORDER (BDEF)`. */
+function labelOf(name, type) {
+  return type ? `${name} (${type})` : name;
+}
+
 /** The state of one relay process. app: null (undeclared), 'none', or { rootReal, folder }. */
 export function createWorkState() {
   return {
     app: null,
     cts: null, // '<number>' upper case or '$TMP'
     ctsSystemId: null, // the system the CTS was declared on
-    names: new Set(), // registered new object names (upper case)
+    names: new Set(), // registered new objects as 'TYPE:NAME' keys (upper case)
     known: new Set(), // 'TYPE:NAME' keys found to exist on the connected system in this session
     pending: 0,
     systemId: null, // the system of the last successful connect
@@ -57,16 +68,48 @@ export function ctsValueOf(v) {
   return TRANSPORT_NO_EXACT_RE.test(t) ? t : null;
 }
 
-/** The names of rapia_work_names upper-cased and trimmed, or { bad } with the first malformed value. */
+/**
+ * The entries of rapia_work_names, each { name, type } upper-cased and trimmed, or { error } with the message for
+ * the first malformed entry (nothing is registered then).
+ */
 export function namesOf(list) {
-  if (!Array.isArray(list) || list.length === 0) return { empty: true };
-  const out = [];
+  if (!Array.isArray(list) || list.length === 0) return { error: WORK_MSG.namesEmpty };
+  const entries = [];
   for (const raw of list) {
-    const v = typeof raw === 'string' ? raw.trim().toUpperCase() : '';
-    if (!OBJECT_NAME_RE.test(v)) return { bad: raw };
-    out.push(v);
+    if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return { error: WORK_MSG.entryBad };
+    if (raw.type === undefined || raw.name === undefined) return { error: WORK_MSG.entryBad };
+    const name = typeof raw.name === 'string' ? raw.name.trim().toUpperCase() : '';
+    if (!OBJECT_NAME_RE.test(name)) return { error: WORK_MSG.nameBad(raw.name) };
+    const type = typeof raw.type === 'string' ? raw.type.trim().toUpperCase() : '';
+    if (!OBJECT_TYPE_RE.test(type)) return { error: WORK_MSG.typeBad(raw.type) };
+    entries.push({ name, type });
   }
-  return { names: out };
+  return { entries };
+}
+
+const keyOf = (name, type) => `${type}:${name}`;
+
+/** Adds checked entries to the registered new objects. */
+export function registerNames(work, entries) {
+  for (const e of entries) work.names.add(keyOf(e.name, e.type));
+}
+
+/** The types a name is registered under, in the order registered. */
+export function registeredTypes(work, name) {
+  return [...work.names].filter((k) => k.slice(k.indexOf(':') + 1) === name).map((k) => k.slice(0, k.indexOf(':')));
+}
+
+/**
+ * Whether a new object of this name and type is registered. A call whose type cannot be told (type null) passes when
+ * the name is registered under any type, because such a tool could never be matched otherwise.
+ */
+export function isRegistered(work, name, type) {
+  return type ? work.names.has(keyOf(name, type)) : registeredTypes(work, name).length > 0;
+}
+
+/** The registered new objects for display: `ZR_ORDER (DDLS), ZR_ORDER (BDEF)`. */
+export function registeredList(work) {
+  return [...work.names].map((k) => labelOf(k.slice(k.indexOf(':') + 1), k.slice(0, k.indexOf(':'))));
 }
 
 const lower = (s) => String(s).toLowerCase();
