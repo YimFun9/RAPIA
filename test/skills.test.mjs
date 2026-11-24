@@ -258,3 +258,7 @@ test('0.7.0 work gate: the skills declare the app folder, the CTS and the confir
   has('cts', '`rapia_work_cts`', '사용자가 바꾸라고 한 뒤에만', '이 작업의 CTS로 스스로 정하고', '작업 관문');
   has('change', '`rapia_work_names`', '확인받은 이름을 그대로 등록', '스스로 등록해 다시 시도하지 않습니다', '작업 관문');
 });
+
+test('0.7.1 typed names: the change skill registers each new object with its type', () => {
+  has('change', '`{ names: [{ name, type }] }`', '이름이 같아도 종류가 다르면 따로 등록', '종류로만 등록돼 있습니다', 'DDLS', 'BDEF');
+});

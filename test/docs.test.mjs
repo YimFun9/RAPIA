@@ -107,10 +107,10 @@ test('cts create: the cts doc and the cts skill describe the separate short logi
   assert.equal(guide.includes('`rapia_cts_create`로 CTS를 만드는 동작과'), false);
 });
 
-test('review 5 final round: plugin.json and package.json carry the same version 0.7.0', () => {
+test('review 5 final round: plugin.json and package.json carry the same version 0.7.1', () => {
   const pkg = JSON.parse(read('package.json'));
   const plugin = JSON.parse(read('.claude-plugin/plugin.json'));
-  assert.equal(pkg.version, '0.7.0'); assert.equal(plugin.version, pkg.version);
+  assert.equal(pkg.version, '0.7.1'); assert.equal(plugin.version, pkg.version);
 });
 
 test('cts target: the cts doc and the skills say the target is found from existing requests, asked otherwise, local only on request', () => {
@@ -299,6 +299,15 @@ test('0.7.0 work gate: the docs list the new tools and describe the gate with it
     assert.ok(docs['docs/workspace.md'].includes(s), s);
   }
   assert.ok(docs['README.md'].includes('| 작업 관문 |'));
+});
+
+test('0.7.1 typed names: the docs say a new object is registered with its name and its type', () => {
+  assert.ok(docs['docs/commands.md'].includes('`rapia_work_names { names: [{ name, type }] }`'));
+  const safety = docs['docs/safety.md'];
+  for (const s of ['이름과 종류가 모두 등록한 것과 같으면 통과', '종류를 알 수 없는 호출은 그 이름이 어느 종류로든 등록돼 있으면 통과', '같은 이름의 CDS 뷰를 등록했어도 동작 정의(BDEF)는 따로 등록']) {
+    assert.ok(safety.includes(s), s);
+  }
+  assert.ok(docs['README.md'].includes('이름과 종류를 `rapia_work_names`로 등록'));
 });
 
 test('0.7.0 fix round 1: the docs state the type-aware name check, CloneObject, the kept CTS and the narrower data file rules', () => {

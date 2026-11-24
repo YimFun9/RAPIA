@@ -37,6 +37,7 @@ import {
 } from './guards.mjs';
 import {
   WORK_MSG, createWorkState, clearSystemPart, ctsValueOf, namesOf, createdObjectOf, searchLists,
+  registerNames, registeredTypes, isRegistered, registeredList,
 } from './work-gate.mjs';
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
@@ -235,7 +236,7 @@ export function createRelay(deps) {
     if (secondaryLine) lines.push(secondaryLine);
     lines.push(`작업 앱 폴더: ${work.app === null ? '정하지 않음' : work.app === 'none' ? '폴더 없이' : work.app.folder}`);
     lines.push(`작업 CTS: ${work.cts || '정하지 않음'}`);
-    lines.push(`등록한 새 오브젝트 이름: ${work.names.size ? [...work.names].join(', ') : '없음'}`);
+    lines.push(`등록한 새 오브젝트 이름: ${work.names.size ? registeredList(work).join(', ') : '없음'}`);
     lines.push(`기록하지 않은 쓰기: ${work.pending}건`);
     if (work.pending > 0) lines.push(WORK_MSG.pending(work.pending));
     lines.push(`vsp 버전: ${vspVersion}`);
@@ -638,16 +639,16 @@ export function createRelay(deps) {
     return toolResult(`이 작업의 CTS를 ${value}(으)로 정했습니다. 쓰기 도구의 transport에는 이 값을 넘기세요.`);
   }
 
-  /** rapia_work_names: names added to the registered new object names (all or nothing). */
+  /** rapia_work_names: { name, type } entries added to the registered new objects (all or nothing). */
   function workNamesTool(args) {
     const r = namesOf(args.names);
-    if (!r.names) {
+    if (!r.entries) {
       log.event('work_state', { tool: 'rapia_work_names', ok: false });
-      return toolResult(r.empty ? WORK_MSG.namesEmpty : WORK_MSG.nameBad(r.bad), true);
+      return toolResult(r.error, true);
     }
-    for (const n of r.names) work.names.add(n);
+    registerNames(work, r.entries);
     log.event('work_state', { tool: 'rapia_work_names', ok: true, count: work.names.size });
-    return toolResult(`등록한 새 오브젝트 이름: ${[...work.names].join(', ')}`);
+    return toolResult(`등록한 새 오브젝트 이름: ${registeredList(work).join(', ')}`);
   }
 
   async function callOwnTool(name, args) {
@@ -723,10 +724,10 @@ export function createRelay(deps) {
       return takesTransport(conn.tools, tool) ? null : { text: WORK_MSG.nameUnknown(tool), blocked: 'work_name_unknown' };
     }
     const key = `${type || ''}:${name}`;
-    if (work.names.has(name) || work.known.has(key)) return null;
+    if (isRegistered(work, name, type) || work.known.has(key)) return null;
     const found = await objectExists(conn, name, type);
-    if (found.error) return { text: WORK_MSG.lookupFailed(name, found.error), blocked: 'work_lookup_failed' };
-    if (!found.exists) return { text: WORK_MSG.newName(name), blocked: 'work_new_name' };
+    if (found.error) return { text: WORK_MSG.lookupFailed(name, found.error, type), blocked: 'work_lookup_failed' };
+    if (!found.exists) return { text: WORK_MSG.newName(name, type, registeredTypes(work, name)), blocked: 'work_new_name' };
     work.known.add(key);
     return null;
   }

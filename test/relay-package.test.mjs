@@ -19,7 +19,7 @@ const NO_TRANSPORT = 'CTS 번호가 없습니다. 임의로 고르지 말고 사
 const SAP_TEXT = '소프트웨어 컴포넌트를 입력하십시오(입력 도움말 사용).';
 const TR = 'TSTK900001'; // a made-up transport request
 // The new package names the tests create, registered like names the user confirmed (the work gate needs them).
-const NEW_NAMES = ['ZPKG_NEW', 'ZPKG_TWO', '$ZLOCAL'];
+const NEW_NAMES = ['ZPKG_NEW', 'ZPKG_TWO', '$ZLOCAL'].map((name) => ({ name, type: 'DEVC' }));
 
 const env = (extra = {}) => ({
   FAKE_VSP_TOOLS: 'SearchObject,GetSource,CreatePackage', FAKE_VSP_TRANSPORT_TOOLS: 'CreatePackage', FAKE_VSP_CALLS: callsFile, ...extra,

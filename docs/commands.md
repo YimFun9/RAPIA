@@ -251,7 +251,7 @@ RAPIA 자체 도구입니다. vsp의 ABAP 도구는 연결한 뒤 이 목록 뒤
 | `rapia_app_file { root, folder, source, env, content, date?, customer? }` | 검증 데이터 파일 하나를 `data`로 옮기며 `[고객사]-환경-내용-날짜` 이름 붙이기 |
 | `rapia_work_app { root, folder }` 또는 `{ none: true }` | 이 대화의 작업 앱 폴더 정하기 (폴더 없이는 사용자가 말했을 때만) |
 | `rapia_work_cts { transport }` | 이 작업의 CTS 정하기 (번호 또는 `$TMP`, 연결된 쓰기 가능 시스템 필요) |
-| `rapia_work_names { names }` | 사용자가 확인한 새 오브젝트 이름 등록 (더해짐) |
+| `rapia_work_names { names: [{ name, type }] }` | 사용자가 확인한 새 오브젝트를 이름과 종류로 등록 (더해짐). `type`은 종류 코드 4자(예: `DDLS`, `BDEF`, `CLAS`, `TABL`) |
 
 `rapia_work_app`, `rapia_work_cts`, `rapia_work_names`로 정한 값은 이 대화(중계 서버 프로세스) 동안만 기억합니다. 다른 시스템에 연결하거나 연결을 끊으면 CTS와 등록한 이름은 지워지고 앱 폴더는 남습니다. 쓰기 도구가 이 값 때문에 거절되는 규칙은 [safety.md](safety.md)의 "작업 관문"에 있습니다.
 
