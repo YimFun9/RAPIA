@@ -53,6 +53,7 @@ const NEW_SYSTEM_AUTHS = ['saml', 'cookie'];
 // The instructions of the initialize answer (the relay sent none before).
 const INSTRUCTIONS = 'RAPIA는 등록해 둔 SAP 시스템 가운데 하나에 연결해 vsp의 ABAP 도구를 중계하는 서버입니다. '
   + '등록된 시스템이 없으면(rapia_systems가 그렇게 답하면) 사용자에게 /rapia:onboarding 실행을 권하세요. '
+  + '다른 시스템에 연결하거나(rapia_connect) 다른 시스템을 보조 조회하는 것(rapia_read_other)은 사용자가 그 시스템을 직접 지시했을 때만 하세요. 필요하다고 판단되면 먼저 사용자에게 물으세요. '
   + '요청이 특정 SAP 프로그램이나 앱에 관한 것이면 먼저 workspace 스킬로 작업 폴더의 Dev/ 아래에 있는 그 앱 폴더를 읽으세요. '
   + 'SAP에 쓰기 전에는 change 스킬대로 변경 계획과 새 오브젝트 이름을 사용자에게 보여주고 승인을 받으세요. CTS를 받은 것은 수정 승인이 아닙니다. '
   + '사용자가 준 검증 데이터 파일(엑셀 등)을 앱 폴더의 data로 옮길 때는 원래 이름 그대로 옮기지 말고, workspace 스킬대로 어느 환경의 어떤 데이터인지 물어 [고객사]-환경-내용-날짜 이름을 확인받은 뒤에 옮기세요. '

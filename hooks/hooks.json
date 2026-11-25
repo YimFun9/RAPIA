@@ -1,0 +1,28 @@
+{
+  "description": "RAPIA: 다른 SAP 시스템 연결(rapia_connect)과 보조 조회(rapia_read_other)는 사용자가 직접 지시했거나 확인 창에서 허락했을 때만 진행",
+  "hooks": {
+    "UserPromptExpansion": [
+      {
+        "hooks": [
+          { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/src/consent-hook.mjs"], "timeout": 10 }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "mcp__plugin_rapia_sap__rapia_connect|mcp__plugin_rapia_sap__rapia_read_other",
+        "hooks": [
+          { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/src/consent-hook.mjs"], "timeout": 10, "onFailure": "block" }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "mcp__plugin_rapia_sap__rapia_read_other",
+        "hooks": [
+          { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/src/consent-hook.mjs"], "timeout": 10 }
+        ]
+      }
+    ]
+  }
+}
