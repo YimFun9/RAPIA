@@ -403,3 +403,12 @@ test('Small: rapia_connect to the system the secondary is on stops the secondary
   assert.equal(ev[stop].reason, 'primary_connect');
   assert.doesNotMatch(text(await callTool(h, 'rapia_status')), /보조 연결/);
 });
+
+test('rapia_read_other refuses GrepObjects on a class include without starting a child', async () => {
+  const h = await harness({ FAKE_VSP_CALLS: callsFile, FAKE_VSP_TOOLS: 'GrepObjects,GetSource' }); await h.init();
+  h.addSystem({ name: 'b' }, 'pb');
+  const r = await readOther(h, 'b', 'GrepObjects', { object_urls: ['/sap/bc/adt/oo/classes/ZBP_A/includes/implementations'], pattern: 'X' });
+  assert.equal(r.result.isError, true); assert.match(text(r), /GetSource에 include/);
+  assert.equal(toolCalls(h).pop().blocked, 'class_include_grep');
+  assert.equal(h.spawnCount, 0);
+});

@@ -687,3 +687,16 @@ test('I: a failure to clear the login failures after a successful connect is log
   assert.ok(h.events().some((e) => e.type === 'relay_error' && e.method === 'clearAuthFailures' && e.system === 'c'));
   assert.match(text(await callTool(h, 'GetSource', { name: 'Z' })), /^GetSource ok/);
 });
+
+test('GrepObjects on a class include is refused before vsp, on the main connection', async () => {
+  const h = await harness({ FAKE_VSP_CALLS: callsFile, FAKE_VSP_TOOLS: 'GrepObjects,GetSource' }); await h.init();
+  h.addSystem({ name: 's' }, 'pw'); await connect(h, 's');
+  const url = '/sap/bc/adt/oo/classes/ZBP_A/includes/implementations';
+  const r = await callTool(h, 'GrepObjects', { object_urls: [url], pattern: 'X' });
+  assert.equal(r.result.isError, true); assert.match(text(r), /GetSource에 include/);
+  assert.equal(toolCalls(h).pop().blocked, 'class_include_grep');
+  assert.equal(callsNamed('GrepObjects'), 0);
+  // The class body URL still goes through.
+  await callTool(h, 'GrepObjects', { object_urls: ['/sap/bc/adt/oo/classes/ZBP_A'], pattern: 'X' });
+  assert.equal(callsNamed('GrepObjects'), 1);
+});

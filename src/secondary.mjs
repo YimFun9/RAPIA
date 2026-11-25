@@ -3,7 +3,7 @@
 // so expiry, re-login, login-failure accounting, timeout, redaction and hints are the main path's.
 import { findSystem, currentNameOf } from './systems.mjs';
 import { secondaryIdleMin } from './store.mjs';
-import { MSG, secondaryRefusal, findTool, sidClient, validateCallParams } from './guards.mjs';
+import { MSG, secondaryRefusal, classIncludeGrepRefusal, findTool, sidClient, validateCallParams } from './guards.mjs';
 
 const IDLE_CHECK_MS = 30000;
 
@@ -118,7 +118,7 @@ export function createSecondary(deps) {
       return toolResult(text, true);
     };
 
-    const refusal = secondaryRefusal(tool);
+    const refusal = secondaryRefusal(tool) || classIncludeGrepRefusal(tool, toolArgs);
     if (refusal) return no(systemName(ref), refusal);
     let system;
     try {

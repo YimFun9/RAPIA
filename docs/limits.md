@@ -51,6 +51,7 @@ RAPIA에 남아 있는 한계와 아직 확인하지 못한 동작의 전체 목
 
 - 임의 코드 실행: `CallRFC`, `RunReport*`, `Execute*`는 항상 거절하지만, `RunUnitTests`와 `TraceExecution`은 RAP 단위 테스트가 평소 작업의 일부라 일부러 열어 두었습니다. 그래서 에이전트가 테스트 클래스를 써서(예: `$TMP`에) 실행할 수 있습니다. 그 코드가 무엇을 할 수 있는지는 RAPIA가 아니라 SAP 시스템의 권한과 ABAP Cloud 제한이 정합니다.
 - 연결은 연결할 때의 등록 정보를 씁니다. 터미널에서 읽기 전용을 켜거나 추가 옵션을 바꾸면 다시 연결한 뒤에 적용됩니다.
+- vsp의 `GrepObjects`는 URL 뒤에 `/source/main`을 붙여 소스를 읽기 때문에 클래스 include(`/oo/classes/<이름>/includes/...`, Behavior Pool의 CCIMP 등)를 읽지 못하고, 읽지 못한 것을 "No matches found"(0건)로 답합니다(실제 시스템에서 확인). 그래서 RAPIA는 클래스 include URL을 넘긴 `GrepObjects`와 `GrepObject`를 주 연결과 보조 조회 모두에서 거절하고 `GetSource`의 include 지정을 안내합니다. vsp는 클래스 본문 URL에서도 소스를 못 읽은 경우를 0건으로 답하므로(오류를 남기지 않음), 0건 결과만으로 "없다"고 결론 내리면 안 됩니다. `GrepPackage(s)`는 오브젝트의 본문만 검색해 클래스 include 안의 내용은 찾지 못합니다.
 - `rapia system add`에서 아이디나 쿠키 파일 위치에 `-` 하나를 넣으면 그 글자 그대로 저장됩니다(지우는 뜻으로 쓰이는 것은 고객사, SAP 사용자 ID, CTS 대상뿐입니다).
 
 사전 확인의 상세 기록은 [spikes/2026-11-vsp.md](spikes/2026-11-vsp.md)에 있습니다.

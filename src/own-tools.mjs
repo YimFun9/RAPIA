@@ -12,7 +12,7 @@ export const OWN_TOOLS = [
   },
   {
     name: 'rapia_connect',
-    description: 'SAP 시스템에 연결합니다. 이미 연결된 시스템이 있으면 끊고 새 시스템으로 바꿉니다.',
+    description: 'SAP 시스템에 연결합니다. 이미 연결된 시스템이 있으면 끊고 새 시스템으로 바꿉니다. 사용자가 이번 요청에서 연결할 시스템을 직접 지정했을 때만 부르세요. 사용자가 이번 메시지에서 /rapia:connect로 같은 시스템을 지정한 경우가 아니면 Claude Code가 사용자에게 확인 창을 띄웁니다.',
     inputSchema: {
       type: 'object',
       properties: { system: { type: 'string', description: 'rapia_systems 목록의 번호 또는 시스템 이름' } },
@@ -81,15 +81,16 @@ export const OWN_TOOLS = [
   },
   {
     name: 'rapia_read_other',
-    description: '현재 연결은 그대로 두고, 다른 등록 시스템(예: QA)에서 읽기 도구 하나를 읽기 전용 보조 연결로 부릅니다. 쓰기 도구는 부를 수 없습니다.',
+    description: '현재 연결은 그대로 두고, 다른 등록 시스템(예: QA)에 읽기 전용 보조 연결로 로그인해 읽기 도구 하나를 부릅니다. 보조 연결도 그 시스템에 로그인하는 연결입니다. 사용자가 그 시스템을 보라고 말한 경우에만 부르세요. 다른 시스템의 값이 필요하다고 판단되면 부르기 전에 사용자에게 먼저 물으세요. 이 대화에서 처음 조회하는 시스템이면 Claude Code가 사용자에게 확인 창을 띄웁니다. 쓰기 도구는 부를 수 없습니다.',
     inputSchema: {
       type: 'object',
       properties: {
         system: { type: 'string', description: 'rapia_systems 목록의 번호 또는 시스템 이름 (현재 연결과 다른 시스템)' },
         tool: { type: 'string', description: '부를 읽기 도구 이름 (예: GetSource)' },
         arguments: { type: 'object', description: '그 도구에 넘길 인자' },
+        reason: { type: 'string', description: '이 시스템을 왜 조회하는지 한 문장(예: "사용자가 요청한 QA 이관 확인"). 확인 창에 그대로 보입니다' },
       },
-      required: ['system', 'tool'],
+      required: ['system', 'tool', 'reason'],
     },
   },
   {

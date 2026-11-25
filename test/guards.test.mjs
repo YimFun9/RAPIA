@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   BLOCKED_TOOLS, refusalFor, applyTransportRule, validateCallParams, unblockedFrom,
   visibleChildTools, targetLine, decorateResult, redactDeep, isWriteTool, isDeleteTool, DELETE_EXCEPTIONS,
+  classIncludeGrepRefusal,
 } from '../src/guards.mjs';
 
 const schema = (name, transport) => ({ name, inputSchema: { type: 'object', properties: transport ? { transport: { type: 'string' } } : {} } });
@@ -154,4 +155,28 @@ test('the gate predicates live in guards.mjs and log.mjs no longer exports them'
   const log = await import('../src/log.mjs');
   assert.equal('isWriteTool' in log, false); assert.equal('isDeleteTool' in log, false);
   assert.equal(isWriteTool('EditSource'), true); assert.deepEqual(DELETE_EXCEPTIONS, ['DeleteBreakpoint']);
+});
+
+test('classIncludeGrepRefusal: GrepObjects/GrepObject naming a class include is refused, other URLs pass', () => {
+  const ccimp = '/sap/bc/adt/oo/classes/ZBP_SD_R_PO_SO/includes/implementations';
+  const r = classIncludeGrepRefusal('GrepObjects', { object_urls: ['/sap/bc/adt/oo/classes/zcl_a', ccimp], pattern: 'X' });
+  assert.equal(r.blocked, 'class_include_grep');
+  assert.match(r.text, /ZBP_SD_R_PO_SO\/includes\/implementations/); assert.match(r.text, /GetSource/);
+  assert.doesNotMatch(r.text, /zcl_a/); // only the offending URL is named
+  for (const name of ['grepobjects', 'GREPOBJECT', 'GrepObject']) {
+    assert.equal(classIncludeGrepRefusal(name, { object_url: `${ccimp.toLowerCase()}/source/main` })?.blocked, 'class_include_grep', name);
+  }
+  assert.equal(classIncludeGrepRefusal('GrepObjects', { object_urls: ['/sap/bc/adt/oo/classes/ZCL_A/includes'] })?.blocked, 'class_include_grep');
+  // Not class includes: the class itself, its /source/main, program includes, a class named like "includes".
+  for (const u of ['/sap/bc/adt/oo/classes/ZCL_A', '/sap/bc/adt/oo/classes/zcl_a/source/main',
+    '/sap/bc/adt/programs/includes/ZINC_A', '/sap/bc/adt/oo/classes/ZCL_INCLUDES/source/main']) {
+    assert.equal(classIncludeGrepRefusal('GrepObjects', { object_urls: [u] }), null, u);
+  }
+  // Other tools and odd arguments are left alone.
+  assert.equal(classIncludeGrepRefusal('GetSource', { object_url: ccimp }), null);
+  assert.equal(classIncludeGrepRefusal('GrepPackages', { packages: ['Z'] }), null);
+  for (const a of [undefined, null, 'x', [], { object_urls: 'x' }, { object_urls: [1, null] }]) {
+    assert.equal(classIncludeGrepRefusal('GrepObjects', a), null);
+  }
+  assert.equal(classIncludeGrepRefusal(undefined, { object_url: ccimp }), null);
 });

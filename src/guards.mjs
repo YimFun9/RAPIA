@@ -99,7 +99,30 @@ export const MSG = Object.freeze({
   authRejected: 'SAP가 로그인을 거부했습니다. 비번이 바뀌었는지 확인하세요.',
   softwareComponentUnknown: '소프트웨어 컴포넌트를 모릅니다. 사용자에게 한 번만 물어(ADT에서 같은 상위 패키지 아래의 패키지를 열면 Transport Properties에 보입니다) rapia_system_save의 softwareComponent로 저장한 뒤 다시 시도하세요. 값을 지어내지 마세요.',
   softwareComponentFilled: (value) => `[RAPIA] 소프트웨어 컴포넌트 ${value}을(를) 채워서 보냈습니다.`,
+  classIncludeGrep: (urls) => `클래스 include(${urls.join(', ')})는 GrepObjects로 검색할 수 없습니다. vsp가 이 URL 뒤에 /source/main을 붙여 소스를 읽지 못하고, 읽지 못한 것을 "No matches found"(0건)로 답합니다. GetSource에 include(예: "implementations")를 지정해 소스를 읽은 뒤 그 안에서 확인하세요. 클래스의 본문 URL(/sap/bc/adt/oo/classes/<이름>)은 GrepObjects로 검색할 수 있습니다.`,
 });
+
+// A class include URL: /sap/bc/adt/oo/classes/<name>/includes/<include>[/...] (any case). Program includes
+// (/programs/includes/<name>) are not class includes; their source does live under /source/main.
+const CLASS_INCLUDE_URL_RE = /\/oo\/classes\/[^/]+\/includes(\/|$)/i;
+
+/**
+ * vsp's GrepObject appends /source/main to every URL that does not end with it, so a class include URL (CCIMP and
+ * the other local includes) becomes a path SAP does not serve, and the failed read comes back as "No matches
+ * found". A GrepObjects or GrepObject call (any case) naming a class include is refused with a pointer to GetSource.
+ * @returns {{ text: string, blocked: string } | null}
+ */
+export function classIncludeGrepRefusal(name, args) {
+  if (typeof name !== 'string') return null;
+  const n = lower(name);
+  if (n !== 'grepobjects' && n !== 'grepobject') return null;
+  const a = isPlainObject(args) ? args : {};
+  const urls = [
+    ...(Array.isArray(a.object_urls) ? a.object_urls : []),
+    ...(a.object_url !== undefined ? [a.object_url] : []),
+  ].filter((u) => typeof u === 'string' && CLASS_INCLUDE_URL_RE.test(u));
+  return urls.length ? { text: MSG.classIncludeGrep(urls), blocked: 'class_include_grep' } : null;
+}
 
 /**
  * A CreatePackage call (any case) for a transportable package: its name does not start with $ (a missing name
