@@ -31,7 +31,7 @@ import { vspFunctions, createVspTool, VSP_CHECK_MS } from './vsp-tool.mjs';
 import { findApps, createApp, appendHistory, checkAppFolder, sameAppFolder } from './workspace.mjs';
 import { moveDataFile } from './app-file.mjs';
 import {
-  MSG, refusalFor, applyTransportRule, validateCallParams, unblockedFrom, visibleChildTools,
+  MSG, refusalFor, classIncludeGrepRefusal, applyTransportRule, validateCallParams, unblockedFrom, visibleChildTools,
   universalToolName, redactDeep, sidClient, isWriteTool, decorateResult, resultText, needsSoftwareComponent,
   givenSoftwareComponent, takesTransport, DELETE_EXCEPTIONS,
 } from './guards.mjs';
@@ -799,7 +799,7 @@ export function createRelay(deps) {
   async function onToolsCall(params) {
     const name = params.name;
     if (OWN_NAMES.has(name)) return callOwnTool(name, params.arguments || {});
-    const refusal = refusalFor(name, unblocked());
+    const refusal = refusalFor(name, unblocked()) || classIncludeGrepRefusal(name, params.arguments);
     if (refusal) return refuse(mgr.current, name, params.arguments, refusal);
     return callVspTool(params);
   }
