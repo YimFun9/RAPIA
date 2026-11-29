@@ -7,6 +7,7 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { dataPath } from './paths.mjs';
 import { runPowerShellAsync } from './secrets.mjs';
+import { t } from './i18n/index.mjs';
 
 /** The terminal command of this plugin copy. */
 export const CLI_PATH = fileURLToPath(new URL('./cli.mjs', import.meta.url));
@@ -180,34 +181,34 @@ export function buildBroadcastScript() {
  * run is injectable (tests). Rejects when the broadcast did not end with OK.
  */
 export async function runPathBroadcast(run = runPowerShellAsync) {
-  const out = await run(buildBroadcastScript(), '', '변경을 알리지 못했습니다.');
-  if (out !== 'OK') throw new Error('변경을 알리지 못했습니다.');
+  const out = await run(buildBroadcastScript(), '', t('setup.broadcastFailed'));
+  if (out !== 'OK') throw new Error(t('setup.broadcastFailed'));
   return {};
 }
 
 /** The parsed output of the read script: { value, kind }. Throws unless it is a string value of a known kind. */
 export function parseReadOutput(out) {
   const m = /^OK:(String|ExpandString):([A-Za-z0-9+/=]*)$/.exec(String(out));
-  if (!m) throw new Error('사용자 PATH를 읽지 못했습니다.');
+  if (!m) throw new Error(t('setup.pathReadFailed'));
   return { value: Buffer.from(m[2], 'base64').toString('utf8'), kind: m[1] };
 }
 
 /** The stdin text of the write script. */
 export function writeInput(value, kind) {
-  if (!PATH_KINDS.includes(kind)) throw new Error('사용자 PATH의 값 종류가 올바르지 않습니다.');
-  if (typeof value !== 'string') throw new Error('사용자 PATH 값이 올바르지 않습니다.');
+  if (!PATH_KINDS.includes(kind)) throw new Error(t('setup.pathKindBad'));
+  if (typeof value !== 'string') throw new Error(t('setup.pathValueBad'));
   return `${kind}:${Buffer.from(value, 'utf8').toString('base64')}`;
 }
 
 /** The raw user Path and its value kind from the registry (Windows). Rejects when it cannot be read. */
 export async function readUserPathWindows() {
-  return parseReadOutput(await runPowerShellAsync(buildReadUserPathScript(), '', '사용자 PATH를 읽지 못했습니다.'));
+  return parseReadOutput(await runPowerShellAsync(buildReadUserPathScript(), '', t('setup.pathReadFailed')));
 }
 
 /** Write the user Path back with the given kind (Windows). Never setx (it cuts long values), never the machine Path. */
 export async function writeUserPathWindows(value, kind) {
-  const out = await runPowerShellAsync(buildWriteUserPathScript(), writeInput(value, kind), '사용자 PATH를 쓰지 못했습니다.');
-  if (out !== 'OK') throw new Error('사용자 PATH를 쓰지 못했습니다.');
+  const out = await runPowerShellAsync(buildWriteUserPathScript(), writeInput(value, kind), t('setup.pathWriteFailed'));
+  if (out !== 'OK') throw new Error(t('setup.pathWriteFailed'));
   return {};
 }
 

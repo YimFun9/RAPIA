@@ -1,9 +1,11 @@
 ---
 name: connect
-description: 사용자가 SAP 시스템에 연결하거나 다른 시스템으로 바꾸라고 할 때, 연결 상태를 확인할 때, 사용자가 QA나 운영 같은 다른 시스템과 비교해 보라고 할 때 사용
+description: 사용자가 SAP 시스템에 연결하거나 다른 시스템으로 바꾸라고 할 때, 연결 상태를 확인할 때, 사용자가 QA나 운영 같은 다른 시스템과 비교해 보라고 할 때 사용 / Use when the user wants to connect to a SAP system or switch to another one, to check the connection status, or to compare with another system such as QA or production
 ---
 
 # SAP 시스템 연결
+
+언어: 언어 설정이 `en`이면(서버 안내문이 영어이거나 `rapia_status`·`rapia_setup_status`에 `Language: English (en)` 줄이 있으면) 사용자에게 영어로 말하고, 이 스킬의 정해진 말과 인용된 응답은 맨 끝 `## English phrases` 표의 영어 문구를 씁니다.
 
 새 세션은 연결 없이 시작하며, 자동으로 연결되는 시스템은 없습니다. 연결은 이 순서로 합니다.
 
@@ -42,3 +44,15 @@ description: 사용자가 SAP 시스템에 연결하거나 다른 시스템으�
 - 연결을 요청하지 않았는데 임의로 연결하거나 바꾸지 않습니다. 보조 연결(`rapia_read_other`)도 연결이므로 같습니다.
 - 사용자가 이번 메시지에서 `/rapia:connect`로 같은 시스템을 지정하지 않은 `rapia_connect`에는 Claude Code가 확인 창을 띄웁니다. 사용자가 거절하면 다시 시도하지 않습니다.
 - 비번이나 쿠키를 대화에 적었더라도 되풀이하지 않고, 어떤 도구에도 넘기지 않고, 명령줄에 넣지 않습니다. 등록과 비번 설정은 systems 스킬을 따릅니다.
+
+## English phrases
+
+| 한국어 | English | 종류 |
+| --- | --- | --- |
+| 연결을 막았습니다 | the connection to this system is blocked | 응답 |
+| SAP가 로그인을 거부했습니다 | SAP rejected the login | 응답 |
+| 등록 뒤에 주소나 아이디가 바뀌었습니다 | The address or login ID changed after registration | 응답 |
+| 등록 정보가 올바르지 않아 | The registration is not valid | 응답 |
+| 읽기 전용으로 등록돼 있습니다 | This system is registered as read-only | 응답 |
+| QA에서 ○○를 조회해도 될까요? | May I look up ○○ on QA? | 말 |
+| 사용자가 요청한 QA 이관 확인 | QA transport check requested by the user | 말 |

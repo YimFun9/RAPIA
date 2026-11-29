@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { dataPath } from './paths.mjs';
 import { getSetting } from './store.mjs';
+import { t } from './i18n/index.mjs';
 
 const LOG_FILE = /^(\d{4})-(\d{2})-(\d{2})\.log$/;
 const ERROR_TYPES = new Set(['connect_failed', 'child_exit', 'expired', 'auth_blocked', 'auth_rejected', 'timeout']);
@@ -119,7 +120,7 @@ export function readEvents(filter = {}) {
   return limit > 0 ? out.slice(-limit) : out;
 }
 
-const secs = (ms) => (ms / 1000).toFixed(1) + '초';
+const secs = (ms) => t('log.seconds', (ms / 1000).toFixed(1));
 
 function summary(e) {
   const p = [];
@@ -127,47 +128,49 @@ function summary(e) {
     case 'tool_call':
       if (e.tool) p.push(e.tool);
       if (e.object) p.push(e.object);
-      if (e.write === true) p.push('쓰기');
-      if (e.secondary) p.push('보조');
-      if (e.blocked !== undefined) p.push('차단');
-      if (e.ok === false) p.push('실패');
+      if (e.write === true) p.push(t('log.write'));
+      if (e.secondary) p.push(t('log.secondary'));
+      if (e.blocked !== undefined) p.push(t('log.blocked'));
+      if (e.ok === false) p.push(t('log.failed'));
       if (typeof e.ms === 'number') p.push(secs(e.ms));
       return p.join(' ');
     case 'connect':
       if (e.auth) p.push(String(e.auth));
-      if (e.readOnly) p.push('읽기 전용');
-      if (e.secondary) p.push('보조');
+      if (e.readOnly) p.push(t('log.readOnly'));
+      if (e.secondary) p.push(t('log.secondary'));
       if (typeof e.ms === 'number') p.push(secs(e.ms));
       return p.join(' ');
     case 'disconnect':
-      return e.secondary ? '보조' : '';
+      return e.secondary ? t('log.secondary') : '';
     case 'session_start':
     case 'session_end':
       if (e.rapiaVersion) p.push('rapia ' + e.rapiaVersion);
       if (e.vspVersion) p.push('vsp ' + e.vspVersion);
       return p.join(' ');
     case 'auth_blocked':
-      return e.failures !== undefined ? `연속 실패 ${e.failures}회` : '';
+      return e.failures !== undefined ? t('log.failuresInARow', e.failures) : '';
     case 'expired':
-      if (e.recovered === true) p.push('재로그인 성공');
-      else if (e.retried === true) p.push('재로그인 실패');
-      else if (e.retried === false) p.push('재시도 안 함');
+      if (e.recovered === true) p.push(t('log.reloginOk'));
+      else if (e.retried === true) p.push(t('log.reloginFailed'));
+      else if (e.retried === false) p.push(t('log.noRetry'));
       return p.join(' ');
     case 'connect_failed':
       if (e.reason) p.push(String(e.reason));
-      if (e.authFailure === true) p.push('로그인 실패');
+      if (e.authFailure === true) p.push(t('log.loginFailed'));
       return p.join(' ');
     case 'timeout':
       if (e.tool) p.push(e.tool);
-      if (typeof e.sec === 'number') p.push(`${e.sec}초 초과`);
+      if (typeof e.sec === 'number') p.push(t('log.timedOut', e.sec));
       return p.join(' ');
+    case 'settings_changed':
+      return e.key !== undefined ? t('log.settingChanged', e.key, e.value) : '';
     default:
       if (e.tool) p.push(e.tool);
       if (e.reason) p.push(String(e.reason));
       if (e.from || e.to) p.push(`${e.from ?? ''}->${e.to ?? ''}`);
       if (Array.isArray(e.changed) && e.changed.length) p.push(e.changed.join(','));
       if (e.code !== undefined && e.code !== null) p.push('code=' + e.code);
-      if (e.ok === false) p.push('실패');
+      if (e.ok === false) p.push(t('log.failed'));
       return p.join(' ');
   }
 }

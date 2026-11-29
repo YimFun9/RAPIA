@@ -1,5 +1,6 @@
 // One vsp child process: start, MCP initialize, requests by id, stop.
 import { spawn } from 'node:child_process';
+import { t } from './i18n/index.mjs';
 import { createLineReader, writeMessage } from './jsonrpc.mjs';
 
 const STDERR_RAW_KEEP = 16000; // kept before redaction, so a secret is never cut in half before it is replaced
@@ -77,7 +78,7 @@ export function startVspChild(launch, opts = {}) {
       const p = settle(msg.id);
       if (!p) return; // unknown id: ignore
       if (msg.error) {
-        const err = failure(redactText(msg.error.message || 'vsp 오류', redact), 'rpc');
+        const err = failure(redactText(msg.error.message || t('relay.vspError'), redact), 'rpc');
         err.rpcError = msg.error;
         p.reject(err);
       } else {
@@ -98,7 +99,7 @@ export function startVspChild(launch, opts = {}) {
     exited = true;
     child.alive = false;
     for (const id of [...pending.keys()]) {
-      settle(id).reject(failure(`vsp가 종료되었습니다(code ${code}).${tail() ? '\n' + tail() : ''}`, 'exit'));
+      settle(id).reject(failure(`${t('relay.vspExitedWithCode', code)}${tail() ? '\n' + tail() : ''}`, 'exit'));
     }
     resolveClosed();
     try { if (opts.onExit) opts.onExit(code, tail()); } catch { /* never throw from the exit path */ }
@@ -121,13 +122,13 @@ export function startVspChild(launch, opts = {}) {
   });
 
   function request(method, params, timeoutMs) {
-    if (exited || !child.alive) return Promise.reject(failure(`vsp가 종료되었습니다.${tail() ? '\n' + tail() : ''}`, 'exit'));
+    if (exited || !child.alive) return Promise.reject(failure(`${t('relay.vspExited')}${tail() ? '\n' + tail() : ''}`, 'exit'));
     const id = nextId++;
     return new Promise((resolve, reject) => {
       const entry = { resolve, reject, timer: null };
       if (timeoutMs > 0) {
         entry.timer = setTimeout(() => {
-          if (settle(id)) reject(failure(`vsp가 ${Math.round(timeoutMs / 1000)}초 안에 응답하지 않았습니다.`, 'timeout'));
+          if (settle(id)) reject(failure(t('relay.vspNoAnswer', Math.round(timeoutMs / 1000)), 'timeout'));
         }, timeoutMs);
       }
       pending.set(id, entry);
@@ -161,8 +162,8 @@ export function startVspChild(launch, opts = {}) {
     } catch (e) {
       await stop();
       const why = e.code === 'timeout'
-        ? 'vsp가 30초 안에 시작되지 않았습니다.'
-        : e.code === 'exit' ? 'vsp가 시작 중에 종료되었습니다.' : `vsp 초기화에 실패했습니다: ${e.message}`;
+        ? t('relay.vspStartTimeout')
+        : e.code === 'exit' ? t('relay.vspStartExit') : t('relay.vspInitFailed', e.message);
       const err = failure(`${why}${tail() ? '\n' + tail() : ''}`, e.code);
       err.stderrTail = tail();
       throw err;

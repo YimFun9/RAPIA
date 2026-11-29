@@ -1,7 +1,7 @@
 {
   "name": "rapia",
-  "version": "0.8.1",
-  "description": "SAP RAP 바이브코딩을 위한 Claude Code 플러그인",
+  "version": "0.9.0",
+  "description": "SAP RAP 바이브코딩을 위한 Claude Code 플러그인 / Claude Code plugin for vibe coding on SAP RAP",
   "author": { "name": "YimFun9" },
   "license": "MIT"
 }

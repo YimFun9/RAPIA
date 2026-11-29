@@ -9,7 +9,7 @@ let logFile;
 beforeEach(() => { logFile = path.join(tempDir('rapia-fakelog-'), 'vsp.log'); });
 afterEach(cleanupHarnesses);
 
-const OWN = ['rapia_systems', 'rapia_connect', 'rapia_disconnect', 'rapia_status', 'rapia_system_save', 'rapia_log', 'rapia_cts_create', 'rapia_read_other', 'rapia_vsp', 'rapia_setup_status', 'rapia_app_find', 'rapia_wiki_find', 'rapia_app_create', 'rapia_app_history', 'rapia_app_file', 'rapia_work_app', 'rapia_work_cts', 'rapia_work_names'];
+const OWN = ['rapia_systems', 'rapia_connect', 'rapia_disconnect', 'rapia_status', 'rapia_system_save', 'rapia_log', 'rapia_cts_create', 'rapia_read_other', 'rapia_vsp', 'rapia_ui_language', 'rapia_setup_status', 'rapia_app_find', 'rapia_wiki_find', 'rapia_app_create', 'rapia_app_history', 'rapia_app_file', 'rapia_work_app', 'rapia_work_cts', 'rapia_work_names'];
 const SAP_REFUSAL = '범용 SAP 도구는 RAPIA에서 사용할 수 없습니다. 개별 도구를 사용하세요.';
 const PROTECTED_NOTE = '주소, SID, 클라이언트, 환경, 인증 방식, 쿠키 파일, 읽기 전용, 추가 옵션은 기존 시스템에서는 터미널에서만 바꿀 수 있습니다.'; // M10: SID and client added; review 2: env added
 
@@ -354,4 +354,19 @@ test('G: cookie values are redacted only when long, or session-like and 8 charac
   h.addSystem({ name: 'c', auth: 'cookie', cookieFile }, null);
   const r = await h.call('tools/call', { name: 'rapia_connect', arguments: { system: 'c' } });
   assert.match(text(r), /values sap-client=100 \*\*\* \*\*\* \*\*\* shortval abc1234 \*\*\* end/);
+});
+
+test('a tool call during a switch adds no early list_changed when the language is unchanged', async () => {
+  const h = await harness({ FAKE_VSP_LOG: logFile }); await h.init();
+  h.addSystem({ name: 'a' }, 'pw'); h.addSystem({ name: 'b' }, 'pw');
+  await h.call('tools/call', { name: 'rapia_connect', arguments: { system: 'a' } });
+  const before = h.count('notifications/tools/list_changed');
+  const switching = h.call('tools/call', { name: 'rapia_connect', arguments: { system: 'b' } });
+  let done = false;
+  switching.then(() => { done = true; });
+  while (!done) { // calls spread over the whole switch, so some land while the old connection is gone
+    await h.call('tools/call', { name: 'rapia_status', arguments: {} });
+    await new Promise((r) => setTimeout(r, 5));
+  }
+  assert.equal(h.count('notifications/tools/list_changed'), before);
 });

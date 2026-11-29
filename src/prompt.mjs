@@ -1,9 +1,10 @@
 // Terminal prompts. io = { input, output, now?, discardPending? }. Typed passwords are never written to the output.
+import { t } from './i18n/index.mjs';
 
 const readers = new WeakMap();
 
 export function abortError() {
-  const e = new Error('취소했습니다');
+  const e = new Error(t('setup.aborted'));
   e.code = 'RAPIA_ABORT';
   return e;
 }

@@ -7,6 +7,7 @@ import { listSystems } from './systems.mjs';
 import { hasSecret, secretSelfTestAsync, secretBackend } from './secrets.mjs';
 import { isAuthBlocked } from './authguard.mjs';
 import { resolveVsp, checkUpdate, keptVspVersion } from './vsp-manager.mjs';
+import { t, lang, langSet } from './i18n/index.mjs';
 import { shimDir, pathHasDir, pathValueOf, terminalCommandPath, registryHasShimDir, pasteCommand } from './shim.mjs';
 
 /**
@@ -58,7 +59,7 @@ export async function doctorReport(deps = {}) {
     try {
       await fn();
     } catch (e) {
-      add('주의', `${label}: 점검하지 못했습니다(${errText(e)})`);
+      add(t('doctor.tagWarn'), t('doctor.checkFailed', label, errText(e)));
     }
   };
 
@@ -66,32 +67,36 @@ export async function doctorReport(deps = {}) {
     const version = deps.nodeVersion ?? process.versions.node;
     const major = parseInt(String(version).split('.')[0], 10);
     if (major >= 20) add('OK', `Node v${version}`);
-    else { ok = false; add('실패', `Node v${version}: 20 이상이 필요합니다.`); }
+    else { ok = false; add(t('doctor.tagFail'), t('doctor.nodeTooOld', version)); }
+  });
+
+  await check(t('doctor.labelLanguage'), () => {
+    if (langSet()) add('OK', t('i18n.languageLine', lang()));
   });
 
   await check('vsp', async () => {
     const r = await (deps.resolveVsp ?? resolveVsp)(deps.vspDeps);
     if (r.error) {
-      add('주의', `vsp: ${r.error}`);
+      add(t('doctor.tagWarn'), t('doctor.vspError', r.error));
       return;
     }
-    add('OK', `vsp v${r.version} (${r.managed ? '관리 중인 사본' : '사용자 지정 파일'}) ${r.path}`);
+    add('OK', t('doctor.vspLine', r.version, r.managed ? t('doctor.vspManaged') : t('doctor.vspCustom'), r.path));
     if (r.managed) {
       const u = await (deps.checkUpdate ?? checkUpdate)(deps.vspDeps);
-      if (u?.updateAvailable) add('주의', `vsp 새 버전 v${u.latest}이 있습니다(현재 v${u.current}). 올리려면: rapia vsp update`);
-      else if (u) add('OK', `vsp 최신 버전 v${u.latest}`);
+      if (u?.updateAvailable) add(t('doctor.tagWarn'), t('doctor.vspUpdate', u.latest, u.current));
+      else if (u) add('OK', t('doctor.vspLatest', u.latest));
     }
     const kept = keptVspVersion();
-    if (kept) add('OK', `보관 중인 이전 vsp 버전: ${kept === 'unknown' ? '버전 미확인' : 'v' + kept}`);
+    if (kept) add('OK', t('doctor.vspKept', kept === 'unknown' ? t('doctor.versionUnknown') : 'v' + kept));
   });
 
   let systems = [];
-  await check('등록된 시스템', () => {
+  await check(t('doctor.labelSystems'), () => {
     systems = listSystems();
-    add('OK', `등록된 시스템 ${systems.length}개`);
+    add('OK', t('doctor.systemsCount', systems.length));
   });
 
-  await check('비밀번호 확인', () => {
+  await check(t('doctor.labelPasswords'), () => {
     // Existence only: no system's password is decrypted here.
     const missing = [];
     const unreadable = [];
@@ -103,22 +108,22 @@ export async function doctorReport(deps = {}) {
         unreadable.push(s.name);
       }
     }
-    if (missing.length) add('주의', `비밀번호가 없는 시스템: ${missing.join(', ')} (rapia system set-password)`);
-    if (unreadable.length) add('주의', `비밀번호 저장 상태를 확인하지 못한 시스템: ${unreadable.join(', ')}`);
+    if (missing.length) add(t('doctor.tagWarn'), t('doctor.passwordsMissing', missing.join(', ')));
+    if (unreadable.length) add(t('doctor.tagWarn'), t('doctor.passwordsUnreadable', unreadable.join(', ')));
   });
 
-  await check('쿠키 파일 확인', () => {
+  await check(t('doctor.labelCookies'), () => {
     const missing = systems.filter((s) => s.auth === 'cookie' && !fs.existsSync(s.cookieFile)).map((s) => s.name);
-    if (missing.length) add('주의', `쿠키 파일이 없는 시스템: ${missing.join(', ')}`);
+    if (missing.length) add(t('doctor.tagWarn'), t('doctor.cookiesMissing', missing.join(', ')));
   });
 
-  await check('로그인 잠금 확인', () => {
+  await check(t('doctor.labelLock'), () => {
     const blocked = systems.filter((s) => isAuthBlocked(s.id)).map((s) => s.name);
-    if (blocked.length) add('주의', `로그인 막힘(잠금 보호 중): ${blocked.join(', ')} (비번 확인 후 rapia system unblock)`);
+    if (blocked.length) add(t('doctor.tagWarn'), t('doctor.lockBlocked', blocked.join(', ')));
   });
 
-  await check('비밀번호 저장', async () => {
-    const backend = secretBackend() === 'dpapi' ? 'Windows 사용자 암호화(DPAPI)' : '사용자 전용 권한 파일';
+  await check(t('doctor.labelStore'), async () => {
+    const backend = secretBackend() === 'dpapi' ? t('doctor.backendDpapi') : t('doctor.backendFile');
     // A round trip that stores no system's password and touches no login-failure state.
     let good = false;
     let why = '';
@@ -127,45 +132,45 @@ export async function doctorReport(deps = {}) {
     } catch (e) {
       why = errText(e);
     }
-    if (good) add('OK', `비밀번호 저장 방식: ${backend}, 왕복 시험 통과`);
-    else { ok = false; add('실패', `비밀번호 저장 방식: ${backend}, 왕복 시험 실패(${why})`); }
+    if (good) add('OK', t('doctor.storeOk', backend));
+    else { ok = false; add(t('doctor.tagFail'), t('doctor.storeFail', backend, why)); }
   });
 
-  await check('로그', () => {
+  await check(t('doctor.labelLog'), () => {
     let count = 0;
     try { count = fs.readdirSync(dataPath('logs')).filter((f) => /^\d{4}-\d{2}-\d{2}\.log$/.test(f)).length; } catch { /* no folder yet */ }
     let verbose = false;
     try { verbose = Boolean(getSetting('verboseLog')); } catch { /* default off */ }
-    add('OK', `로그 폴더 ${dataPath('logs')} (날짜 파일 ${count}개, 자세한 로그 ${verbose ? '켜짐' : '꺼짐'})`);
+    add('OK', t('doctor.logFolder', dataPath('logs'), count, verbose ? t('doctor.verboseOn') : t('doctor.verboseOff')));
   });
 
-  await check('풀린 도구', () => {
+  await check(t('doctor.labelUnblocked'), () => {
     const list = getSetting('unblockedTools');
-    if (Array.isArray(list) && list.length) add('주의', `풀려 있는 쓰기 도구: ${list.join(', ')} (rapia tools list)`);
+    if (Array.isArray(list) && list.length) add(t('doctor.tagWarn'), t('doctor.unblocked', list.join(', ')));
   });
 
-  await check('PATH 등록', async () => {
+  await check(t('doctor.labelPath'), async () => {
     // A hint, never a failure: the full path always works. Without the folder on this process's PATH the user Path
     // in the registry (deps.readUserPath, given only by the terminal command) tells whether a restart is all it takes.
     const platform = deps.platform ?? process.platform;
     const current = deps.processPath ?? pathValueOf(process.env);
-    if (pathHasDir(current, shimDir(), platform)) add('OK', `PATH 등록: 됨 (${shimDir()})`);
-    else if (await registryHasShimDir(deps.readUserPath, platform, deps.env ?? process.env)) add('OK', 'PATH 등록: 됨 (이 프로그램을 다시 시작하면 적용)');
-    else add('주의', `PATH 등록: 안 됨. rapia만 입력해 쓰려면 터미널에서 ${pasteCommand(terminalCommandPath(platform), 'setup path', platform)}`);
+    if (pathHasDir(current, shimDir(), platform)) add('OK', t('doctor.pathOk', shimDir()));
+    else if (await registryHasShimDir(deps.readUserPath, platform, deps.env ?? process.env)) add('OK', t('doctor.pathOkRestart'));
+    else add(t('doctor.tagWarn'), t('doctor.pathNo', pasteCommand(terminalCommandPath(platform), 'setup path', platform)));
   });
 
   await check('openwiki', async () => {
     let current = null;
     try { current = await (deps.runOpenwiki ?? defaultRunOpenwiki)(); } catch { current = null; }
     if (!current) {
-      add('OK', 'openwiki: 설치 안 됨(선택 기능)');
+      add('OK', t('doctor.openwikiNone'));
       return;
     }
     add('OK', `openwiki ${current}`);
     let latest = null;
     try { latest = await (deps.latestOpenwiki ?? defaultLatestOpenwiki)(); } catch { latest = null; }
     if (latest && latest !== current) {
-      add('주의', `openwiki 새 버전 ${latest}이 있습니다(현재 ${current}). 올리려면: npm install -g openwiki@latest`);
+      add(t('doctor.tagWarn'), t('doctor.openwikiNew', latest, current));
     }
   });
 

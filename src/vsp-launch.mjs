@@ -1,8 +1,12 @@
 // How the vsp child process is launched for a registered SAP system.
 import fs from 'node:fs';
 import { callTimeoutSec } from './store.mjs';
-import { rejectedExtraArgs, extraArgsMessage, optionName, canonicalExtraArgs, SAP_USER_ID_RE, SAP_USER_ID_MESSAGE, isWritableRecord,
+import { t } from './i18n/index.mjs';
+import { rejectedExtraArgs, extraArgsMessage, optionName, canonicalExtraArgs, SAP_USER_ID_RE, sapUserIdMessage, isWritableRecord,
 } from './systems.mjs';
+
+/** The code of the error buildLaunch throws for a saml or basic system without a stored password. */
+export const NO_PASSWORD = 'no_password';
 
 // Confirmed on the real system: --expect SID.client works with SAML and a wrong pin is refused before logon.
 export const EXPECT_ENABLED = true;
@@ -66,21 +70,21 @@ export function buildLaunch(system, opts) {
   // Writable only when the record says exactly false and the system is confirmed (a system registered from the
   // conversation stays read-only until the user confirms it in a terminal).
   const readOnly = !isWritableRecord(system) || forceReadOnly;
-  if (transportsForCreate && readOnly) throw new Error('읽기 전용 시스템에서는 CTS를 만들 수 없습니다');
+  if (transportsForCreate && readOnly) throw new Error(t('relay.launchReadOnlyCts'));
 
-  if (!['saml', 'basic', 'cookie'].includes(system.auth)) throw new Error('인증 방식이 올바르지 않습니다');
+  if (!['saml', 'basic', 'cookie'].includes(system.auth)) throw new Error(t('relay.launchAuthBad'));
   const extra = system.extraArgs;
   if (extra != null && !(Array.isArray(extra) && extra.every((x) => typeof x === 'string'))) {
-    throw new Error('추가 옵션 형식이 올바르지 않습니다');
+    throw new Error(t('relay.launchExtraFormat'));
   }
   // Checked on every launch, not only when a system is saved: systems.json can be edited by hand.
   const rejected = rejectedExtraArgs(extra || []);
   if (rejected.length > 0) throw new Error(extraArgsMessage(rejected));
   if ((system.auth === 'saml' || system.auth === 'basic') && (secret == null || secret === '')) {
-    throw new Error('비번이 등록되지 않았습니다');
+    throw Object.assign(new Error(t('relay.launchNoPassword')), { code: NO_PASSWORD });
   }
   if (system.auth === 'cookie' && !fs.existsSync(system.cookieFile)) {
-    throw new Error(`쿠키 파일을 찾을 수 없습니다: ${system.cookieFile}`);
+    throw new Error(t('relay.launchCookieMissing', system.cookieFile));
   }
 
   const args = ['--mode', 'focused'];
@@ -94,7 +98,7 @@ export function buildLaunch(system, opts) {
   args.push('--call-timeout', String(callTimeoutSec()));
   if (transportsForCreate) args.push('--enable-transports');
   if (transportsForCreate && ownerUser && (system.auth === 'saml' || system.auth === 'cookie')) {
-    if (typeof ownerUser !== 'string' || !SAP_USER_ID_RE.test(ownerUser)) throw new Error(SAP_USER_ID_MESSAGE);
+    if (typeof ownerUser !== 'string' || !SAP_USER_ID_RE.test(ownerUser)) throw new Error(sapUserIdMessage());
     args.push('--user', ownerUser.toUpperCase());
   }
   // Passed in canonical spelling whatever the record says (vsp may not accept --BLOCK_FREE_SQL).

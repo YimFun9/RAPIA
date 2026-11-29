@@ -5,37 +5,25 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { rapiaHome } from './paths.mjs';
+import { t } from './i18n/index.mjs';
 import {
   appDirOf, guarded, fail, WorkspaceError, realInside, fileNamed, firstLines, readmeInfo, dataFolderName, isDataExt,
-  samePath, isWin, pad, validDate, checkSegment, OUTSIDE, DATA_EXTS,
+  samePath, isWin, pad, validDate, checkSegment, DATA_EXTS,
 } from './workspace.mjs';
 
 const DATA_FOLDER = 'data';
 const DATA_PART_MAX = 80;
-const SOURCE_FORM = 'source는 옮길 파일의 절대 경로(드라이브 문자로 시작)여야 합니다.';
-const SOURCE_UNC = '네트워크 공유 폴더의 파일은 옮기지 않습니다.';
-const SOURCE_LINK = '링크(바로 가기 링크, 심볼릭 링크, 정션)인 파일은 옮기지 않습니다.';
-const sourceIndirect = (real) => `링크(정션)나 짧은 이름을 거치는 경로라 옮기지 않았습니다. 이 파일을 옮기려면 실제 경로(${real})로 다시 부르세요.`;
-const SOURCE_PROTECTED = 'RAPIA나 vsp의 설정 폴더 안에 있는 파일은 옮기지 않습니다.';
-const removeFailed = (code) => `원래 파일을 지우지 못했습니다(${code || '오류'}). 복사한 파일은 남겨 두었고 원래 파일도 그대로 있습니다. 원래 파일이 다른 프로그램에서 열려 있지 않은지 확인한 뒤 사용자가 직접 지우게 하세요.`;
-const SOURCE_NOT_FILE = 'source가 일반 파일이 아닙니다(폴더 등).';
-const sourceMissing = (p) => `옮길 파일이 없습니다: ${p}`;
-const extRefused = (ext) => `검증 데이터 파일로 옮길 수 없는 확장자입니다: ${ext || '(없음)'}. ${DATA_EXTS.join(' ')} 만 옮깁니다.`;
-const ENV_FORM = 'env는 dev, qa, prd 가운데 하나여야 합니다.';
-const CUSTOMER_NEEDED = '앱 폴더 README 머리말에 고객사가 없습니다. 사용자에게 고객사를 물어 customer로 넘기세요.';
-const copyMismatch = 'Dev 폴더로 복사한 파일의 크기가 원래 파일과 달라 옮기지 않았습니다. 원래 파일은 그대로 있습니다.';
-
 /** A part of a data file name (content or customer): checked as given, never trimmed or changed. Throws. */
 function dataPart(label, v, { brackets = false } = {}) {
-  if (typeof v !== 'string' || v.trim() === '') fail(`${label}이(가) 비어 있습니다.`);
+  if (typeof v !== 'string' || v.trim() === '') fail(t('workspace.partEmpty', label));
   const bad = brackets ? /[\\/:*?"<>|[\]\p{Cc}\p{Cf}]/u : /[\\/:*?"<>|\p{Cc}\p{Cf}]/u;
-  if (bad.test(v)) fail(`${label}에 파일 이름에 쓸 수 없는 문자가 있습니다: ${JSON.stringify(v)}`);
-  if (/^[. ]|[. ]$/.test(v)) fail(`${label}은(는) 점이나 공백으로 시작하거나 끝날 수 없습니다: ${JSON.stringify(v)}`);
-  if (v.length > DATA_PART_MAX) fail(`${label}이(가) 너무 깁니다(${DATA_PART_MAX}자 이내).`);
+  if (bad.test(v)) fail(t('workspace.partBadChar', label, JSON.stringify(v)));
+  if (/^[. ]|[. ]$/.test(v)) fail(t('workspace.partEdge', label, JSON.stringify(v)));
+  if (v.length > DATA_PART_MAX) fail(t('workspace.partTooLong', label, DATA_PART_MAX));
   return v;
 }
 
-/** The customer of an app folder's README header (`- 고객사:`), or '' when there is none. */
+/** The customer of an app folder's README header (`- 고객사:` or `- Customer:`), or '' when there is none. */
 function headerCustomer(dir, devReal) {
   const readme = fileNamed(dir, ['README.md']);
   if (!readme) return '';
@@ -64,19 +52,19 @@ function within(child, dir) {
 
 /** The checked source file: its real path and size. protectedDirs: folders a source may not be in. Throws. */
 function sourceFile(source, protectedDirs) {
-  if (typeof source !== 'string' || source === '') fail(SOURCE_FORM);
-  if (/^[\\/]{2}/.test(source)) fail(SOURCE_UNC);
-  if (!path.isAbsolute(source) || (isWin && !/^[a-z]:[\\/]/i.test(source))) fail(SOURCE_FORM);
+  if (typeof source !== 'string' || source === '') fail(t('workspace.sourceForm'));
+  if (/^[\\/]{2}/.test(source)) fail(t('workspace.sourceUnc'));
+  if (!path.isAbsolute(source) || (isWin && !/^[a-z]:[\\/]/i.test(source))) fail(t('workspace.sourceForm'));
   let st;
-  try { st = fs.lstatSync(source); } catch { fail(sourceMissing(source)); }
-  if (st.isSymbolicLink()) fail(SOURCE_LINK);
-  if (!st.isFile()) fail(SOURCE_NOT_FILE);
+  try { st = fs.lstatSync(source); } catch { fail(t('workspace.sourceMissing', source)); }
+  if (st.isSymbolicLink()) fail(t('workspace.sourceLink'));
+  if (!st.isFile()) fail(t('workspace.sourceNotFile'));
   const real = fs.realpathSync.native(source);
-  if (/^[\\/]{2}/.test(real)) fail(SOURCE_UNC);
+  if (/^[\\/]{2}/.test(real)) fail(t('workspace.sourceUnc'));
   // A folder link (a junction on Windows) on the way makes the real path differ from the given one.
-  if (!samePath(real, path.resolve(source))) fail(sourceIndirect(real));
+  if (!samePath(real, path.resolve(source))) fail(t('workspace.sourceIndirect', real));
   // RAPIA's own data (systems, cookies, settings) and vsp's folder are never moved into a working folder.
-  for (const dir of protectedDirs) if (within(isWin ? real.toLowerCase() : real, isWin ? realOrResolved(dir).toLowerCase() : realOrResolved(dir))) fail(SOURCE_PROTECTED);
+  for (const dir of protectedDirs) if (within(isWin ? real.toLowerCase() : real, isWin ? realOrResolved(dir).toLowerCase() : realOrResolved(dir))) fail(t('workspace.sourceProtected'));
   return { real, size: st.size };
 }
 
@@ -97,10 +85,10 @@ export function moveDataFile(args, {
     const app = appDirOf(root, folder);
     const src = sourceFile(source, [rapiaHomeDir, path.join(homeDir, '.vsp')]);
     const ext = path.extname(source);
-    if (!isDataExt(source)) fail(extRefused(ext));
+    if (!isDataExt(source)) fail(t('workspace.extRefused', ext || t('workspace.extNone'), DATA_EXTS.join(' ')));
     const e = typeof env === 'string' ? env.trim().toUpperCase() : '';
-    if (!['DEV', 'QA', 'PRD'].includes(e)) fail(ENV_FORM);
-    const c = dataPart('내용(content)', content);
+    if (!['DEV', 'QA', 'PRD'].includes(e)) fail(t('workspace.envForm'));
+    const c = dataPart(t('workspace.labelContent'), content);
     let day;
     if (date === undefined || date === null || date === '') {
       const d = now();
@@ -108,25 +96,25 @@ export function moveDataFile(args, {
     } else if (typeof date === 'string' && validDate(date.trim())) {
       day = date.trim();
     } else {
-      fail('date는 YYYY-MM-DD 형식의 날짜여야 합니다.');
+      fail(t('workspace.dateForm'));
     }
     const header = headerCustomer(app.dir, app.devReal);
     let cust;
-    if (header) cust = dataPart('README 머리말의 고객사', header, { brackets: true });
-    else if (customer === undefined || customer === null || customer === '') fail(CUSTOMER_NEEDED);
-    else cust = dataPart('고객사(customer)', customer, { brackets: true });
+    if (header) cust = dataPart(t('workspace.labelHeaderCustomer'), header, { brackets: true });
+    else if (customer === undefined || customer === null || customer === '') fail(t('workspace.customerNeeded'));
+    else cust = dataPart(t('workspace.labelCustomer'), customer, { brackets: true });
     const base = `[${cust}]-${e}-${c}-${day}`;
 
     let dataName = dataFolderName(app.dir);
     if (dataName) {
       const st = fs.lstatSync(path.join(app.dir, dataName));
-      if (st.isSymbolicLink() || !st.isDirectory()) fail(OUTSIDE);
+      if (st.isSymbolicLink() || !st.isDirectory()) fail(t('workspace.outside'), 'OUTSIDE');
     } else {
       dataName = DATA_FOLDER;
       fs.mkdirSync(path.join(app.dir, dataName));
     }
     const dataDir = realInside(path.join(app.dir, dataName), app.devReal);
-    if (!dataDir || !samePath(path.dirname(dataDir), app.dir)) fail(OUTSIDE);
+    if (!dataDir || !samePath(path.dirname(dataDir), app.dir)) fail(t('workspace.outside'), 'OUTSIDE');
 
     // Reserve the first free name with an exclusive create.
     let dest = null;
@@ -134,7 +122,7 @@ export function moveDataFile(args, {
     for (let n = 1; n <= 1000 && !dest; n++) {
       newName = n === 1 ? `${base}${ext}` : `${base} (${n})${ext}`;
       const why = checkSegment(newName);
-      if (why) fail(`새 파일 이름을 만들 수 없습니다: ${JSON.stringify(newName)} (${why})`);
+      if (why) fail(t('workspace.newNameFail', JSON.stringify(newName), why));
       const candidate = path.join(dataDir, newName);
       try {
         fs.closeSync(fs.openSync(candidate, 'wx'));
@@ -143,7 +131,7 @@ export function moveDataFile(args, {
         if (err.code !== 'EEXIST') throw err;
       }
     }
-    if (!dest) fail('같은 이름의 파일이 너무 많아 옮기지 않았습니다.');
+    if (!dest) fail(t('workspace.tooManySame'));
     const dropReserved = () => { try { fs.rmSync(dest, { force: true }); } catch { /* left as it is */ } };
     try {
       rename(src.real, dest);
@@ -151,7 +139,7 @@ export function moveDataFile(args, {
       if (!err || err.code !== 'EXDEV') { dropReserved(); throw err; }
       try {
         fs.copyFileSync(src.real, dest);
-        if (fs.statSync(dest).size !== src.size) fail(copyMismatch);
+        if (fs.statSync(dest).size !== src.size) fail(t('workspace.copyMismatch'));
       } catch (copyErr) {
         dropReserved();
         throw copyErr;
@@ -161,7 +149,7 @@ export function moveDataFile(args, {
       } catch (rmErr) {
         // The copy is complete and checked: it stays, and the answer says the original could not be removed.
         const moved = `${path.basename(source)} -> ${app.rel}/${dataName}/${newName}`;
-        return { text: `${moved}\n${removeFailed(rmErr && rmErr.code)}`, folder: app.rel };
+        return { text: `${moved}\n${t('workspace.removeFailed', (rmErr && rmErr.code) || t('workspace.errorWord'))}`, folder: app.rel };
       }
     }
     return { text: `${path.basename(source)} -> ${app.rel}/${dataName}/${newName}`, folder: app.rel };

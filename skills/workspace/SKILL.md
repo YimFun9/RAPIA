@@ -1,9 +1,11 @@
 ---
 name: workspace
-description: 특정 SAP 프로그램이나 앱에 관한 요청(질문, 분석, 수정, 신규 개발)이 오면 그 앱 폴더를 먼저 찾아 읽고, 없으면 만들고, 작업 중 나온 자료를 하위 폴더에 정리하고, 작업이 끝나면 기록하려고 사용. 사용자가 엑셀 같은 검증 데이터 파일을 건네거나 앱 폴더에 넣었다고 할 때도 파일 이름을 정하고 옮기기 전에 사용. 프로그램 구조나 로직을 묻는 질문에 답하기 전에 그 고객사의 OpenWiki 문서를 찾을 때도 사용
+description: 특정 SAP 프로그램이나 앱에 관한 요청(질문, 분석, 수정, 신규 개발)이 오면 그 앱 폴더를 먼저 찾아 읽고, 없으면 만들고, 작업 중 나온 자료를 하위 폴더에 정리하고, 작업이 끝나면 기록하려고 사용. 사용자가 엑셀 같은 검증 데이터 파일을 건네거나 앱 폴더에 넣었다고 할 때도 파일 이름을 정하고 옮기기 전에 사용. 프로그램 구조나 로직을 묻는 질문에 답하기 전에 그 고객사의 OpenWiki 문서를 찾을 때도 사용 / Use when a request is about a specific SAP program or app (question, analysis, change or new development), to find and read its app folder first, create it if missing, file the material from the work in subfolders, and record the result when the work ends, also when the user hands over a verification data file such as Excel before naming and moving it, and before answering a question about program structure or logic by looking up the customer OpenWiki documents
 ---
 
 # 앱 폴더
+
+언어: 언어 설정이 `en`이면(서버 안내문이 영어이거나 `rapia_status`·`rapia_setup_status`에 `Language: English (en)` 줄이 있으면) 사용자에게 영어로 말하고, 이 스킬의 정해진 말과 인용된 응답은 맨 끝 `## English phrases` 표의 영어 문구를 씁니다.
 
 프로그램마다 작업 폴더의 `Dev/고객사-앱 한글명/` 폴더를 둡니다(예: `Dev/ACME-매출정산`). 새 요청이 오면 그 폴더부터 읽고 시작하고, 작업이 끝나면 README를 현행화하고 이력 파일에 무엇을 왜 바꿨는지 기록합니다. 사용자가 매번 시키지 않아도 이렇게 합니다.
 
@@ -131,3 +133,41 @@ SAP에서 무엇을 바꾼 작업이나 남겨 둘 결과가 나온 작업이 �
 - RAPIA가 거절한 일은 사용자에게 알리고, 다른 도구나 다른 연결이나 다른 경로로 우회하지 않습니다. 앱 폴더 도구가 거절한 경로에 파일 도구로 대신 쓰지 않습니다. 쓰기 도구가 작업 관문(앱 폴더, CTS, 새 오브젝트 이름)으로 거절되면 그 문구대로 사용자에게 묻고, 사용자가 말하지 않은 폴더 없음이나 CTS나 이름을 스스로 정해 넘어가지 않습니다.
 - 범용 `SAP` 도구는 사용할 수 없습니다. 개별 도구를 씁니다.
 - 비번이나 쿠키를 대화에 적었더라도 되풀이하지 않고, 어떤 도구에도 넘기지 않고, 명령줄에 넣지 않으며, 어떤 파일에도 적지 않습니다.
+
+## English phrases
+
+The README header for an existing README is written by hand in the language that README is already written in (Korean labels for a Korean README). New folders are created by `rapia_app_create` in the current language. English template:
+
+```
+# <app name>
+
+- Customer: <customer>
+- Program ID: <IDs, comma-separated>
+- Package: <package, empty if unknown>
+- History file: <the folder's history file name>
+```
+
+| 한국어 | English | 종류 |
+| --- | --- | --- |
+| 고객사: | Customer: | 응답 |
+| - 프로그램 ID: | - Program ID: | 말 |
+| 앱 폴더 | app folder(s) | 응답 |
+| 이력 파일 | History file: | 응답 |
+| README에 이 ID가 나오는 폴더 (연결 미확인) | folder(s) whose README mentions this ID (link not confirmed) | 응답 |
+| 프로그램을 알 수 없는 폴더 | folder(s) whose program is unknown | 응답 |
+| 이 프로그램의 앱 폴더가 없습니다. 만들까요? 폴더 이름에 쓸 한글 이름을 알려 주세요. | There is no app folder for this program. Shall I create one? Tell me the Korean name to use in the folder name. | 말 |
+| 같은 고객사의 폴더가 이미 이 프로그램에 연결돼 있습니다 | A folder of the same customer is already linked to this program | 응답 |
+| 참고: 이 ID가 나오는 다른 폴더 | Note: other folders that mention this ID | 응답 |
+| [RAPIA] 작업이 끝나면 rapia_app_history로 이력을 기록하세요 | [RAPIA] When the work is done, record the history with rapia_app_history | 응답 |
+| <고객사> 위키 <날짜> 기준 | <customer> wiki as of <date> | 말 |
+| 마지막 갱신 | Last updated | 응답 |
+| 이름 형식이 아닌 검증 데이터 파일: | Verification data files not following the name format: | 응답 |
+| 원래 이름 -> 새 이름 | original name -> new name | 말 |
+| 원래 이름 -> 새 경로 | original name -> new path | 말 |
+| 목적 | Purpose | 말 |
+| 오브젝트 구조 | Object structure | 말 |
+| 주요 필터와 필드 | Key filters and fields | 말 |
+| 사용 방법 | How to use | 말 |
+| 검증 데이터 파일 이름 | Verification data file names | 말 |
+| Dev/ACME-매출정산의 README와 HISTORY.md를 읽었습니다. | I read the README and HISTORY.md of Dev/ACME-SalesSettlement. | 말 |
+| Dev/ACME-매출정산/HISTORY.md에 기록했습니다: 2026-11-23 청구 보류 해제 수정 | Recorded in Dev/ACME-SalesSettlement/HISTORY.md: 2026-11-23 Fix for releasing the billing hold | 말 |

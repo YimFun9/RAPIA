@@ -215,6 +215,18 @@ Windows에서 끝나면 다음과 같이 알립니다.
 
 `rapia setup path --remove`는 같은 확인을 받은 뒤 그 폴더를 사용자 PATH에서 빼고 `뺐습니다. 이미 열려 있는 터미널에는 남아 있습니다.`라고 알립니다. 레지스트리를 읽고 쓰는 동안 누른 키(예: 기다리다 누른 Enter)는 버려지며, 다음 질문의 답으로 쓰이지 않습니다.
 
+### `rapia setup language`
+
+화면 언어(한국어 또는 영어)를 보거나 정합니다. 다른 SAP 화면이나 사용자 입력은 바뀌지 않습니다.
+
+```
+rapia setup language          # 지금 언어 보기
+rapia setup language kor      # 한국어(ko)
+rapia setup language en       # 영어(en)
+```
+
+`kor`, `ko`, `en`, `eng`(대소문자 구분 없음)를 받고, 정하지 않았으면 한국어입니다. 정하면 `settings_changed` 사건이 로그에 남습니다. Claude Code에서는 `rapia_ui_language`로 같은 일을 합니다. 도구 설명은 바로 바뀌고, 서버 안내문은 Claude Code를 다시 시작한 뒤 바뀝니다.
+
 ### 처음 실행할 때의 등록 제안
 
 터미널 전용 명령을 실제 터미널에서 처음 실행할 때 폴더가 PATH에 없으면, 명령을 실행하기 전에 `rapia를 어디서나 쓸 수 있게 PATH에 등록할까요? (yes 입력, 다시 묻지 않으려면 no)`라고 한 번 묻습니다.
@@ -245,6 +257,7 @@ RAPIA 자체 도구입니다. vsp의 ABAP 도구는 연결한 뒤 이 목록 뒤
 | `rapia_read_other` | 다른 시스템에서 읽기 도구 하나 부르기 |
 | `rapia_vsp` | vsp 확인, 설치, 업데이트, 되돌리기 |
 | `rapia_setup_status` | 처음 설정 상태 보기 |
+| `rapia_ui_language` | 화면 언어 정하기 (`kor` 또는 `en`) |
 | `rapia_app_find` | 앱 폴더 찾기 |
 | `rapia_wiki_find` | 고객사의 OpenWiki 문서(`Dev/Openwiki/<고객사>/openwiki`)에서 관련 페이지 찾기 |
 | `rapia_app_create` | 앱 폴더 만들기 |

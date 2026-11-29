@@ -1,9 +1,11 @@
 ---
 name: onboarding
-description: RAPIA를 처음 설정할 때, 아직 등록된 시스템이 없을 때, 어떻게 시작하는지나 설정하는 법이나 첫 시스템을 등록하는 법을 물을 때 사용
+description: RAPIA를 처음 설정할 때, 아직 등록된 시스템이 없을 때, 어떻게 시작하는지나 설정하는 법이나 첫 시스템을 등록하는 법을 물을 때 사용 / Use when setting up RAPIA for the first time, when no system is registered yet, or when asked how to get started, how to set it up or how to register the first system
 ---
 
 # RAPIA 초기 설정
+
+언어: 언어 설정이 `en`이면(서버 안내문이 영어이거나 `rapia_status`·`rapia_setup_status`에 `Language: English (en)` 줄이 있으면) 사용자에게 영어로 말하고, 이 스킬의 정해진 말과 인용된 응답은 맨 끝 `## English phrases` 표의 영어 문구를 씁니다.
 
 앱의 첫 실행 설정처럼 하나씩 묻고, 연결이 되는 데까지 함께 갑니다.
 
@@ -12,6 +14,10 @@ description: RAPIA를 처음 설정할 때, 아직 등록된 시스템이 없을
 - 한 메시지에 질문은 하나만 합니다. 답을 기다린 뒤 다음으로 갑니다. 두 가지를 한꺼번에 묻지 않습니다.
 - 이미 끝난 단계는 건너뜁니다. 중간에 멈췄다가 다시 시작해도 상태 확인부터 다시 하고, 남은 단계만 진행합니다.
 - 아래 백틱 안의 문구는 그대로 씁니다.
+
+## 언어 고르기
+
+`rapia_setup_status`를 부르고, 결과에 `언어:`나 `Language:`로 시작하는 줄이 없으면 아직 언어를 고르지 않은 것입니다. 이때는 다른 말보다 먼저 정확히 `언어를 골라 주세요 / Choose a language: kor / en`이라고 묻고, 답(`kor` 또는 `en`)을 `rapia_ui_language`의 `language`로 저장한 뒤 그 언어로 계속합니다. 그 줄이 있으면 이미 정한 것이니 묻지 않습니다.
 
 ## 상태 확인
 
@@ -82,3 +88,44 @@ vsp가 `설치 안 됨`일 때만 묻습니다: `1단계. vsp를 설치할까요
 - 범용 `SAP` 도구는 사용할 수 없습니다. 개별 도구를 씁니다.
 - 기존 시스템의 주소, 클라이언트, SID, 환경, 인증 방식, 읽기 전용 상태를 바꾸려 하지 않습니다. 바꿔야 하면 사용자가 터미널에서 `rapia system edit`로 하도록 안내만 합니다.
 - 비번이나 쿠키를 대화에 적었더라도 되풀이하지 않고, 어떤 도구에도 넘기지 않고, 명령줄에 넣지 않습니다.
+
+## English phrases
+
+| 한국어 | English | 종류 |
+| --- | --- | --- |
+| 언어를 골라 주세요 / Choose a language: kor / en | 언어를 골라 주세요 / Choose a language: kor / en | 말 |
+| 언어: | Language: | 응답 |
+| RAPIA 초기 설정을 시작합니다. 지금 상태를 확인했습니다. | Starting the RAPIA setup. I checked the current state. | 말 |
+| 설치 안 됨 | not installed | 응답 |
+| 1단계. vsp를 설치할까요? (SAP에 접속하는 프로그램이며 GitHub에서 내려받습니다) | Step 1. Install vsp? (It is the program that connects to SAP, downloaded from GitHub.) | 말 |
+| 등록된 시스템이 있습니다. 하나 더 등록할까요? | A system is already registered. Register one more? | 말 |
+| 2단계. 연결할 SAP 시스템을 등록합니다. 몇 가지만 여쭙겠습니다. | Step 2. Registering the SAP system to connect to. I have a few questions. | 말 |
+| 시스템 이름을 정해 주세요. (예: ACME Dev) | Choose a name for the system. (for example ACME Dev) | 말 |
+| 고객사 이름을 알려 주세요. (비워도 됩니다) | Tell me the customer name. (it can be empty) | 말 |
+| 어느 환경입니까? 개발(DEV), 품질(QA), 운영(PRD) 중에서 골라 주세요. | Which environment is it? Choose development (DEV), quality (QA) or production (PRD). | 말 |
+| 품질과 운영 환경은 읽기 전용으로 등록됩니다. | Quality and production systems are registered as read-only. | 말 |
+| 접속 주소를 알려 주세요. (브라우저 주소창의 https://로 시작하는 부분) | Tell me the address. (the part of the browser address bar that starts with https://) | 말 |
+| 클라이언트 번호를 알려 주세요. (숫자 3자리, 모르면 SAP 화면 오른쪽 위 사용자 메뉴의 정보에서 볼 수 있습니다) | Tell me the client number. (3 digits; if you do not know it, you can see it under the information in the user menu at the top right of the SAP screen) | 말 |
+| 로그인할 때 휴대폰 패스코드 같은 2단계 인증을 넣습니까? | Do you enter a two-step verification such as a phone passcode when you log in? | 말 |
+| 로그인 아이디를 알려 주세요. (이메일 형식) | Tell me the login ID. (an e-mail address) | 말 |
+| 이대로 등록할까요? | Register it like this? | 말 |
+| 등록했습니다. 이제 비밀번호만 남았습니다. 비밀번호는 대화에 적지 않습니다. 터미널(Cursor나 VS Code라면 아래쪽 터미널 패널)에서 이 명령을 실행하고 입력해 주세요. | Registered. Only the password is left. Do not write the password in the chat. Run this command in a terminal (the terminal panel at the bottom if you use Cursor or VS Code) and enter it there. | 말 |
+| 끝나면 "했어"라고 말씀해 주세요. | Tell me "done" when you finish. | 말 |
+| 등록했습니다. 이제 로그인 정보(쿠키)만 남았습니다. 방법은 둘 중 하나입니다. | Registered. Only the login information (cookies) is left. There are two ways. | 말 |
+| rapia 명령: PATH에 없음 | rapia command: not on the PATH | 응답 |
+| 전체 경로 | full path | 응답 |
+| PATH 등록 명령: | PATH registration command: | 응답 |
+| 비밀번호 없음 | no password | 응답 |
+| 쿠키 없음 | no cookie | 응답 |
+| 3단계. 이제 직접 연결해 보겠습니다. 먼저 /rapia:list 를 실행해 보세요. | Step 3. Now try connecting yourself. First run /rapia:list. | 말 |
+| 목록에서 번호를 확인하셨으면 /rapia:connect <번호> 를 실행해 보세요. | Once you have the number from the list, run /rapia:connect <number>. | 말 |
+| 터미널에서 확인하기 전이라 읽기 전용 | read-only until confirmed in a terminal | 응답 |
+| 연결을 확인해 보겠습니다. | Let me check the connection. | 말 |
+| 조회도 정상입니다. 초기 설정이 끝났습니다. | The lookup works too. The setup is finished. | 말 |
+| 프로그램 작업은 작업 폴더의 Dev/고객사-앱 한글명 폴더에 정리되고, 작업이 끝나면 자동으로 기록됩니다. | Work on a program is filed in the Dev/customer-app name folder of the working folder, and it is recorded automatically when the work ends. | 말 |
+| 다른 시스템을 등록하려면 /rapia:onboarding 을 다시 실행하세요. | To register another system, run /rapia:onboarding again. | 말 |
+| 비밀번호나 쿠키는 터미널에서 | Passwords and cookies go in the terminal | 말 |
+| 응답별 처리 | Handling by response | 말 |
+| 등록된 시스템과 번호 보기 | See the registered systems and their numbers | 말 |
+| 연결하거나 다른 시스템으로 바꾸기 | Connect or switch to another system | 말 |
+| SAP에 쓰기 전에는 에이전트가 먼저 사용할 CTS를 묻습니다. | Before writing to SAP, the agent first asks which CTS to use. | 말 |

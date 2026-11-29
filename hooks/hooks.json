@@ -1,5 +1,5 @@
 {
-  "description": "RAPIA: 다른 SAP 시스템 연결(rapia_connect)과 보조 조회(rapia_read_other)는 사용자가 직접 지시했거나 확인 창에서 허락했을 때만 진행",
+  "description": "RAPIA: 다른 SAP 시스템 연결(rapia_connect)과 보조 조회(rapia_read_other)는 사용자가 직접 지시했거나 확인 창에서 허락했을 때만 진행 / RAPIA: connecting to another SAP system (rapia_connect) and secondary reads (rapia_read_other) go ahead only when the user asked for it or allowed it in the confirmation prompt",
   "hooks": {
     "UserPromptExpansion": [
       {

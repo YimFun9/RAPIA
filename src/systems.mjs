@@ -1,6 +1,8 @@
 import crypto from 'node:crypto';
 import { dataPath } from './paths.mjs';
 import { readJson, writeJsonAtomic } from './store.mjs';
+import { t } from './i18n/index.mjs';
+import { ENV_ALIASES } from './i18n/formats.mjs';
 
 /**
  * Fields of an existing system that can only be changed from the terminal (or by import). sid and client pin the
@@ -43,37 +45,36 @@ export function isWritableRecord(s) {
  * not the login id (with SAML that is an e-mail address) and is never used to log in. Stored upper-case.
  */
 export const SAP_USER_ID_RE = /^[A-Za-z0-9_]{1,12}$/;
-export const SAP_USER_ID_MESSAGE = 'SAP 사용자 ID는 비우거나 영문, 숫자, 밑줄로 된 12자 이내여야 합니다.';
+export const sapUserIdMessage = () => t('systems.sapUserId');
 
 /**
  * transportTarget: the transport target (for example /XXX_ATO/) new transport requests are created for. Without it
  * SAP creates a local request that can never be transported. Stored as given (trimmed).
  */
 export const TRANSPORT_TARGET_RE = /^[^\u0000-\u001f\u007f"'<>]{1,30}$/;
-export const TRANSPORT_TARGET_MESSAGE = 'CTS 대상은 비우거나 따옴표, 꺾쇠, 제어 문자 없이 30자 이내여야 합니다.';
+export const transportTargetMessage = () => t('systems.transportTarget');
 
 /**
  * softwareComponent: the software component new transportable packages are created with. SAP does not take it from
  * the parent package and vsp cannot read it, so it is remembered per system. Stored upper-case.
  */
 export const SOFTWARE_COMPONENT_RE = /^[A-Za-z0-9_/]{1,30}$/;
-export const SOFTWARE_COMPONENT_MESSAGE = '소프트웨어 컴포넌트는 비우거나 영문, 숫자, 밑줄, 슬래시로 된 30자 이내여야 합니다.';
+export const softwareComponentMessage = () => t('systems.softwareComponent');
 const ENVS = ['dev', 'qa', 'prd'];
 const AUTHS = ['saml', 'basic', 'cookie'];
 
-/** The Korean environment words a terminal answer may use for dev, qa and prd. */
-const ENV_WORDS = { '개발': 'dev', '품질': 'qa', '운영': 'prd' };
 
 /**
- * A typed environment answer as it is stored: the Korean words for development, quality and production become dev,
+ * A typed environment answer as it is stored: the Korean or English words for development, quality and production become dev,
  * qa and prd; anything else is trimmed and lower-cased (DEV, QA, PRD in any case). Other values stay invalid.
  */
 export function normalizeEnv(value) {
   const text = String(value ?? '').trim();
-  return Object.hasOwn(ENV_WORDS, text) ? ENV_WORDS[text] : text.toLowerCase();
+  const lower = text.toLowerCase();
+  return Object.hasOwn(ENV_ALIASES, lower) ? ENV_ALIASES[lower] : lower;
 }
 
-export const ENV_MESSAGE = '환경은 개발(DEV), 품질(QA), 운영(PRD) 중 하나여야 합니다.';
+export const envMessage = () => t('systems.envMessage');
 
 /** The cookie file RAPIA chooses for a cookie system with this id (rapia system add with an empty answer). */
 export function defaultCookieFile(id) {
@@ -109,11 +110,11 @@ const EXTRA_OPTIONS = {
   '--block-free-sql': null,
 };
 
-export const EXTRA_ARGS_ALLOWED = '쓸 수 있는 옵션: --allowed-packages <패키지>, --block-free-sql, --disallowed-ops <글자>';
+export const extraArgsAllowed = () => t('systems.extraArgsAllowed');
 
 /** The refusal for the rejected extra options. */
 export function extraArgsMessage(bad) {
-  return `허용되지 않는 추가 옵션입니다: ${bad.join(' ')}. ${EXTRA_ARGS_ALLOWED}`;
+  return t('systems.extraArgsRejected', bad.join(' '), extraArgsAllowed());
 }
 
 /**
@@ -174,7 +175,7 @@ function load() {
   } catch (e) {
     throw unreadable(e && e.message ? e.message : String(e));
   }
-  const bad = () => unreadable(`${file()} 파일의 형식이 올바르지 않습니다.`);
+  const bad = () => unreadable(t('setup.badFile', file()));
   if (!isPlainObject(data)) throw bad();
   if (data.systems === undefined) return [];
   if (!Array.isArray(data.systems) || !data.systems.every(isPlainObject)) throw bad();
@@ -263,7 +264,7 @@ function applyUpsert(systems, input, opts) {
   const changed = [];
   if (created) {
     if (!allowProtected && !allowNewCookie && given.auth === 'cookie') {
-      throw new Error('쿠키 방식 시스템은 터미널에서만 등록할 수 있습니다');
+      throw new Error(t('systems.cookieOnlyTerminal'));
     }
     // Only new names: an existing name is left as it is.
     const chars = nameCharProblems(given.name);
@@ -350,7 +351,7 @@ const charShown = (ch) => (/[\p{Cc}\p{Cf}]/u.test(ch) ? `U+${ch.codePointAt(0).t
 /** The refusal for the characters of name a new name may not contain, or [] when there are none. */
 export function nameCharProblems(name) {
   const bad = [...new Set(String(name ?? '').match(NAME_BAD_CHAR_RE) ?? [])];
-  return bad.length ? [`이름에 쓸 수 없는 문자가 있습니다: ${bad.map(charShown).join(' ')}`] : [];
+  return bad.length ? [t('systems.nameBadChars', bad.map(charShown).join(' '))] : [];
 }
 
 /** True when name can be put between double quotes in a command the user is told to run. */
@@ -364,21 +365,21 @@ export function nameIsSafe(name) {
  * characters that would change the command. nameNote gives the sentence that then says where to find the name.
  */
 export function nameInCommand(name) {
-  return nameIsSafe(name) ? String(name) : '<이름>';
+  return nameIsSafe(name) ? String(name) : t('systems.namePlaceholder');
 }
 export function nameNote(name) {
-  return nameIsSafe(name) ? '' : ' (이름은 rapia system list에서 확인)';
+  return nameIsSafe(name) ? '' : t('systems.nameNote');
 }
 
 /** The problems of name as the name of the system exceptId (or of a new system when exceptId is null). */
 export function nameProblems(name, exceptId = null) {
   const text = String(name ?? '').trim();
-  if (!text) return ['이름이 비어 있습니다.'];
-  if (/^[0-9]+$/.test(text)) return ['이름을 숫자만으로 지을 수 없습니다(번호와 구분되지 않습니다).'];
+  if (!text) return [t('systems.nameEmpty')];
+  if (/^[0-9]+$/.test(text)) return [t('systems.nameDigits')];
   const chars = nameCharProblems(text);
   if (chars.length) return chars;
   const other = load().find((s) => s.id !== exceptId && nameKey(s.name) === nameKey(text));
-  return other ? [`같은 이름의 시스템이 이미 있습니다: ${other.name}`] : [];
+  return other ? [t('systems.nameTaken', other.name)] : [];
 }
 
 /**
@@ -390,7 +391,7 @@ export function renameSystem(id, newName) {
   if (problems.length > 0) throw new Error(problems.join('\n'));
   const systems = load();
   const index = systems.findIndex((s) => s.id === id);
-  if (index < 0) throw new Error('시스템을 찾을 수 없습니다.');
+  if (index < 0) throw new Error(t('systems.notFound'));
   const system = { ...systems[index], name: String(newName).trim() };
   systems[index] = system;
   save(systems);
@@ -423,33 +424,33 @@ export function removeSystem(ref) {
 
 export function validateSystem(s) {
   const problems = [];
-  if (!s.name || !String(s.name).trim()) problems.push('이름이 비어 있습니다.');
-  else if (/^[0-9]+$/.test(String(s.name).trim())) problems.push('이름을 숫자만으로 지을 수 없습니다(번호와 구분되지 않습니다).');
-  if (!/^https:\/\/\S+$/.test(s.url ?? '')) problems.push('주소는 https:// 로 시작해야 합니다.');
-  else if (/^https:\/\/[^/?#]*@/.test(s.url)) problems.push('주소에 계정 정보를 넣을 수 없습니다');
-  if (!/^\d{3}$/.test(s.client ?? '')) problems.push('클라이언트는 숫자 3자리여야 합니다.');
-  if (!ENVS.includes(s.env)) problems.push(ENV_MESSAGE);
-  if (!AUTHS.includes(s.auth)) problems.push('인증 방식은 saml, basic, cookie 중 하나여야 합니다.');
-  if ((s.auth === 'saml' || s.auth === 'basic') && !s.user) problems.push('이 인증 방식에는 사용자가 필요합니다.');
-  if (s.auth === 'cookie' && !s.cookieFile) problems.push('쿠키 인증에는 쿠키 파일이 필요합니다.');
-  if (s.sid && !/^[A-Za-z0-9]{3}$/.test(s.sid)) problems.push('SID는 비우거나 영숫자 3자여야 합니다.');
-  if (s.language && !/^[A-Za-z]{2}$/.test(s.language)) problems.push('언어는 비우거나 영문 2자여야 합니다.');
+  if (!s.name || !String(s.name).trim()) problems.push(t('systems.nameEmpty'));
+  else if (/^[0-9]+$/.test(String(s.name).trim())) problems.push(t('systems.nameDigits'));
+  if (!/^https:\/\/\S+$/.test(s.url ?? '')) problems.push(t('systems.urlHttps'));
+  else if (/^https:\/\/[^/?#]*@/.test(s.url)) problems.push(t('systems.urlCredentials'));
+  if (!/^\d{3}$/.test(s.client ?? '')) problems.push(t('systems.clientDigits'));
+  if (!ENVS.includes(s.env)) problems.push(envMessage());
+  if (!AUTHS.includes(s.auth)) problems.push(t('systems.authValues'));
+  if ((s.auth === 'saml' || s.auth === 'basic') && !s.user) problems.push(t('systems.userNeeded'));
+  if (s.auth === 'cookie' && !s.cookieFile) problems.push(t('systems.cookieFileNeeded'));
+  if (s.sid && !/^[A-Za-z0-9]{3}$/.test(s.sid)) problems.push(t('systems.sidFormat'));
+  if (s.language && !/^[A-Za-z]{2}$/.test(s.language)) problems.push(t('systems.languageFormat'));
   if (s.sapUser !== undefined && s.sapUser !== '' && !(typeof s.sapUser === 'string' && SAP_USER_ID_RE.test(s.sapUser))) {
-    problems.push(SAP_USER_ID_MESSAGE);
+    problems.push(sapUserIdMessage());
   }
   if (s.transportTarget !== undefined && s.transportTarget !== ''
     && !(typeof s.transportTarget === 'string' && TRANSPORT_TARGET_RE.test(s.transportTarget))) {
-    problems.push(TRANSPORT_TARGET_MESSAGE);
+    problems.push(transportTargetMessage());
   }
   if (s.softwareComponent !== undefined && s.softwareComponent !== ''
     && !(typeof s.softwareComponent === 'string' && SOFTWARE_COMPONENT_RE.test(s.softwareComponent))) {
-    problems.push(SOFTWARE_COMPONENT_MESSAGE);
+    problems.push(softwareComponentMessage());
   }
-  if (typeof s.readOnly !== 'boolean') problems.push('읽기 전용은 true 또는 false여야 합니다');
-  if (s.confirmed !== undefined && typeof s.confirmed !== 'boolean') problems.push('확인 여부는 true 또는 false여야 합니다');
+  if (typeof s.readOnly !== 'boolean') problems.push(t('systems.readOnlyBool'));
+  if (s.confirmed !== undefined && typeof s.confirmed !== 'boolean') problems.push(t('systems.confirmedBool'));
   const args = s.extraArgs === undefined ? [] : s.extraArgs;
   if (!Array.isArray(args) || args.some((a) => typeof a !== 'string')) {
-    problems.push('추가 옵션은 문자열 목록이어야 합니다.');
+    problems.push(t('systems.extraArgsList'));
   } else {
     const bad = rejectedExtraArgs(args);
     if (bad.length > 0) problems.push(extraArgsMessage(bad));
@@ -471,8 +472,8 @@ export function envShown(env) {
 }
 
 export function describeSystem(s) {
-  const who = s.auth === 'cookie' ? '쿠키' : maskUser(s.user);
-  return [s.name, who, s.readOnly ? '읽기 전용' : null].filter(Boolean).join('  ');
+  const who = s.auth === 'cookie' ? t('systems.cookie') : maskUser(s.user);
+  return [s.name, who, s.readOnly ? t('systems.readOnly') : null].filter(Boolean).join('  ');
 }
 
 export function exportSystems() {
@@ -486,7 +487,7 @@ export function exportSystems() {
  */
 function planImport(data, skip) {
   if (!data || data.rapiaExport !== 1 || !Array.isArray(data.systems)) {
-    throw new Error('RAPIA 내보내기 파일이 아닙니다.');
+    throw new Error(t('systems.notExportFile'));
   }
   const systems = load();
   const items = [];
@@ -494,7 +495,7 @@ function planImport(data, skip) {
     const isObj = item && typeof item === 'object';
     const label = isObj && String(item.name ?? '').trim() ? String(item.name).trim() : `#${i + 1}`;
     try {
-      if (!isObj) throw new Error('항목 형식이 올바르지 않습니다.');
+      if (!isObj) throw new Error(t('systems.badItem'));
       const { id, ...rest } = item;
       const key = nameKey(rest.name);
       const before = systems.find((s) => nameKey(s.name) === key);

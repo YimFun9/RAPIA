@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { dataPath } from './paths.mjs';
+import { t, settingsWritten } from './i18n/index.mjs';
 
 const DEFAULT_SETTINGS = {
   verboseLog: false,
@@ -23,7 +24,7 @@ export function readJson(file, fallback) {
   try {
     return JSON.parse(text);
   } catch {
-    throw new Error(`${file} 파일의 형식이 올바르지 않습니다.`);
+    throw new Error(t('setup.badFile', file));
   }
 }
 
@@ -48,7 +49,7 @@ function settingsFile() {
 function readSettings() {
   const saved = readJson(settingsFile(), {});
   if (saved === null || typeof saved !== 'object' || Array.isArray(saved)) {
-    throw new Error(`설정 파일(settings.json)의 형식이 올바르지 않습니다. 파일을 확인하세요: ${settingsFile()}`);
+    throw new Error(t('setup.badSettings', settingsFile()));
   }
   return saved;
 }
@@ -82,4 +83,5 @@ export function setSetting(key, value) {
   const saved = readSettings();
   saved[key] = value;
   writeJsonAtomic(settingsFile(), saved);
+  settingsWritten();
 }

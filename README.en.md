@@ -6,7 +6,7 @@ RAPIA is a Claude Code plugin for SAP developers. You pick one of the SAP system
 
 If your customers' sources are documented with OpenWiki, questions about existing programs are answered from those documents before SAP is queried ([OpenWiki reference](#openwiki-reference)).
 
-> RAPIA's messages, prompts and skills are in Korean. Where this guide quotes something RAPIA prints, the Korean text is shown as it appears, with its meaning in English. The detailed documents under `docs/` are in Korean.
+> RAPIA's messages are Korean by default. To get English, choose it in onboarding or run `rapia setup language en`. Where this guide quotes something RAPIA prints, the English text is shown. The skills and the detailed documents under `docs/` are in Korean.
 
 ## Requirements
 
@@ -42,6 +42,8 @@ You can also ask Claude Code to do it. In that case the agent calls `install` of
 
 The terminal command `rapia` and eight skills (onboarding, list, connect, systems, doctor, cts, workspace, change) are installed with the plugin. Until `rapia` is on your PATH, ask Claude Code to call `rapia_status` to get its full path. How to add it to PATH (`rapia setup path`) and how developers install from a local folder are in [docs/commands.md](docs/commands.md).
 
+RAPIA's messages are Korean by default. To use English, choose it at the first question of onboarding, run `rapia setup language kor|en` in a terminal (for English, `rapia setup language en`), or ask Claude Code to call `rapia_ui_language`. After the change, RAPIA's screen text and the README and HISTORY it creates in new app folders come out in that language.
+
 ## Registering and connecting systems
 
 If this is your first time, run `/rapia:onboarding` in Claude Code.
@@ -56,7 +58,7 @@ You run the registration commands yourself in PowerShell or Windows Terminal. Pa
 1. Run `rapia system add` in a terminal and answer the questions: name, environment, address, client, authentication type, user ID.
 2. The password is entered twice, hidden. A system whose environment is not DEV is registered read-only.
 3. Run `/rapia:list` in Claude Code to see the system's number.
-4. Connect with `/rapia:connect <number>`. A single line "<name> 연결됨 · SID/client · 읽기 전용 or 쓰기 가능" (connected · read-only or writable) means it is connected.
+4. Connect with `/rapia:connect <number>`. A single line `<name> connected · SID/client · read-only or writable` means it is connected.
 
 #### Cookie systems (two-factor authentication)
 
@@ -96,8 +98,8 @@ All commands and their details are in [docs/commands.md](docs/commands.md).
 
 - Before writing to SAP, the agent asks whether you have a CTS to use. If you do, give it the number.
 - If not, the agent asks only for the new CTS's description and creates it with `rapia_cts_create`. It finds the package by looking up the object.
-- The result carries the target read back from SAP as a line `대상: <value> (SAP에서 확인)` (target, confirmed in SAP).
-- The last line of a write result is "[RAPIA] 대상 시스템: <name> (SID/client)" (target system). Check that it is the system you meant.
+- The result carries the target read back from SAP as a line `Target: <value> (confirmed in SAP)`.
+- The last line of a write result is "[RAPIA] Target system: <name> (SID/client)". Check that it is the system you meant.
 - You release CTSs yourself.
 - Creating packages is blocked: vsp always sends an empty transport layer for a package, which SAP refuses. Create packages in ADT.
 
@@ -113,16 +115,16 @@ The server enforces a work gate. Before writing, this conversation's app folder 
 
 Program work is organized under `Dev` in the working folder (the folder Claude Code was opened in), one folder per app. Four rules:
 
-1. Each program has a folder `Dev/<customer>-<app name in Korean>/`.
+1. Each program has a folder `Dev/<customer>-<app name>/`.
 2. A new request starts by reading that folder. If there is none, the folder is created with a README and HISTORY skeleton.
 3. By-products are filed into fixed subfolders (`mail`, `spec`, `design`, `source`, `frontend`, `data`, `notes`).
 4. When the work is done, the README is brought up to date and HISTORY records what changed and why.
 
-Example: `Dev/ACME-매출정산/README.md`, `Dev/ACME-매출정산/HISTORY.md`, `Dev/ACME-매출정산/spec/` (매출정산 = sales settlement)
+Example: `Dev/ACME-SalesSettlement/README.md`, `Dev/ACME-SalesSettlement/HISTORY.md`, `Dev/ACME-SalesSettlement/spec/`
 
 `Dev/Openwiki` is not an app folder; it holds each customer's OpenWiki documents ([OpenWiki reference](#openwiki-reference)).
 
-Verification data files (spreadsheets exported from screens, query results) go into `data` named `[customer]-environment-content-date.extension` (for example `[ACME]-QA-1000 플랜트 A100 자재-2026-11-23.xlsx`). For a file you put there, the agent asks which environment and what data it is, and only after you confirm the new name does it move and rename the file with `rapia_app_file` (the content is never changed and nothing is overwritten). `rapia_app_find` lists verification data files that do not follow this format.
+Verification data files (spreadsheets exported from screens, query results) go into `data` named `[customer]-environment-content-date.extension` (for example `[ACME]-QA-Plant 1000 material A100-2026-11-23.xlsx`). For a file you put there, the agent asks which environment and what data it is, and only after you confirm the new name does it move and rename the file with `rapia_app_file` (the content is never changed and nothing is overwritten). `rapia_app_find` lists verification data files that do not follow this format.
 
 The agent does this without being asked each time, following the workspace skill, and never moves or renames existing folders. The three app folder tools never change or shorten existing content (they only create new files and append to the history). The agent updates an app folder's README with its normal file tools; it may correct what is written but does not delete sections you wrote. Details are in [docs/workspace.md](docs/workspace.md).
 
@@ -138,7 +140,7 @@ If your customers' sources are documented with [OpenWiki](https://github.com/lan
 ### How it works
 
 - Questions about a program (structure, logic, relations, location) are looked up in this order: the app folder's README and history → that customer's OpenWiki documents → SAP (only when the documents lack it, are not enough, or the current SAP state is needed).
-- The agent does not hand you a list of documents or paths; it answers your question directly from what it read. The answer ends with one line naming the wiki and its date, such as `ACME 위키 2026-11-20 기준` (based on the ACME wiki as of 2026-11-20).
+- The agent does not hand you a list of documents or paths; it answers your question directly from what it read. The answer ends with one line naming the wiki and its date, such as `Based on the ACME wiki of 2026-11-20`.
 - Data checks (table values, current state) are done in SAP, not from the documents.
 - Before writing to SAP, the agent reads the source from SAP again, not from the documents: the documents reflect the source as it was when pulled with abapGit and may differ from SAP. If they differ, the agent tells you the wiki may be out of date.
 - The customer is the connected system's customer. Another customer's documents are read only when you name that customer.
@@ -159,8 +161,8 @@ If your customers' sources are documented with [OpenWiki](https://github.com/lan
    ```
    <working folder>/
    └─ Dev/
-      ├─ ACME-매출정산/          app folder
-      ├─ ACME-재고조회/          app folder
+      ├─ ACME-SalesSettlement/          app folder
+      ├─ ACME-StockInquiry/          app folder
       └─ Openwiki/
          ├─ ACME/                ACME sources (one abapGit repository)
          │  ├─ src/ ...
