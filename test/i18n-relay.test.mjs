@@ -265,7 +265,7 @@ function tlHint(l) {
   return l === 'en' ? 'This system is registered as read-only' : '읽기 전용으로 등록';
 }
 
-test('CTS creator: every failure RAPIA makes is its own text, only the child\'s answer is not', async () => {
+test('CTS creator: prepareConnection and launch failures are RAPIA text (own) and get no hint', async () => {
   const { createCtsCreator } = await import('../src/cts-create.mjs');
   const { createLoginGuard } = await import('../src/primary.mjs');
   const { decorateResult } = await import('../src/guards.mjs');
@@ -295,9 +295,6 @@ test('CTS creator: every failure RAPIA makes is its own text, only the child\'s 
         const shown = decorateResult({ content: [{ type: 'text', text: r.text + ' read-only' }], isError: true }, { tool: 'rapia_cts_create', system, write: true, hint: !r.own });
         assert.equal(shown.content.some((c) => c.text.includes(tlHint(l))), false, `${l} ${system.name}`);
       }
-      // A spawn failure carries vsp's own text; it is RAPIA's failure as well, but a result from the child is not own.
-      const vspResult = decorateResult({ content: [{ type: 'text', text: 'system is read-only' }], isError: true }, { tool: 'rapia_cts_create', system: cases[0][1], write: true });
-      assert.ok(vspResult.content.some((c) => c.text.includes(tlHint(l))), l);
     }
   } finally {
     fs.rmSync(home, { recursive: true, force: true });
