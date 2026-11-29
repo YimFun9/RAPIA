@@ -12,6 +12,11 @@ export const README_LABELS = {
   package: ['패키지', 'Package'],
   history: ['이력 파일', 'History file'],
 };
+/** The header label of an app folder README in language l ('ko' or 'en'); throws for an unknown key. */
+export function label(key, l) {
+  if (!Object.hasOwn(README_LABELS, key)) throw new Error('README label missing: ' + key);
+  return README_LABELS[key][l === 'en' ? 1 : 0];
+}
 export const README_SECTIONS = {
   ko: ['## 목적', '## 오브젝트 구조', '## 주요 필터와 필드', '## 사용 방법'],
   en: ['## Purpose', '## Object structure', '## Key filters and fields', '## How to use'],

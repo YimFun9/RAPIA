@@ -19,7 +19,7 @@ import { startVspChild, redactText } from './vsp-child.mjs';
 import { createConnectionManager, createLoginGuard, VERBOSE_MAX } from './primary.mjs';
 import { createSecondary } from './secondary.mjs';
 import {
-  createCtsCreator, CTS_TOOL, ctsPackageRequired, ctsOwnerUnknown, ctsTargetUnknown, ctsOwnerHint, ctsSeveralTargets,
+  createCtsCreator, CTS_TOOL, CTS_MSG, ctsOwnerHint, ctsSeveralTargets,
   isTaskOwnerRefusal, onSeparateLines, ownersOf, targetsOf, ctsSeveralOwners, ctsLookupFailed, ctsOwnerSaved, ctsTargetSaved,
   ctsTargetVerified, ctsTargetUnverified, ctsTargetMismatch, sameTarget, createdTransportOf, transportTargetOf,
 } from './cts-create.mjs';
@@ -534,7 +534,7 @@ export function createRelay(deps) {
     if (conn.readOnly) return no(MSG.ctsReadOnly, 'read_only');
     if (!description) return no(MSG.ctsNoDescription, 'no_description');
     const pkg = typeof args.package === 'string' ? args.package.trim() : '';
-    if (!pkg) return no(ctsPackageRequired(), 'no_package');
+    if (!pkg) return no(CTS_MSG.packageRequired, 'no_package');
     const sap = universalToolName(conn.tools);
     if (!sap) return no(MSG.ctsUnsupported, 'no_cts_tool');
     const explicitTarget = typeof args.target === 'string' ? args.target.trim() : '';
@@ -544,8 +544,8 @@ export function createRelay(deps) {
     const withSaved = (textValue) => [textValue, ...saved].join('\n');
     // A failed lookup says so: the owner or target is not unknown, the list could not be read.
     if ((!owner || target === null) && failed) return no(withSaved(ctsLookupFailed(failed)), 'lookup_failed');
-    const ownerUnknown = owners.length > 1 ? `${ctsOwnerUnknown()}\n${ctsSeveralOwners(owners)}` : ctsOwnerUnknown();
-    const targetUnknown = targets.length > 1 ? `${ctsTargetUnknown()}\n${ctsSeveralTargets(targets)}` : ctsTargetUnknown();
+    const ownerUnknown = owners.length > 1 ? `${CTS_MSG.ownerUnknown}\n${ctsSeveralOwners(owners)}` : CTS_MSG.ownerUnknown;
+    const targetUnknown = targets.length > 1 ? `${CTS_MSG.targetUnknown}\n${ctsSeveralTargets(targets)}` : CTS_MSG.targetUnknown;
     // Both unknown: both are said at once, so the user is asked one time.
     if (!owner) return no(withSaved(target === null ? `${ownerUnknown}\n${targetUnknown}` : ownerUnknown), 'owner_unknown');
     if (target === null) return no(withSaved(targetUnknown), 'target_unknown');
@@ -585,7 +585,7 @@ export function createRelay(deps) {
       for (const line of lines) result = add(line);
     }
     // RAPIA's lines go on lines of their own also in clients that join the text items without a separator.
-    return onSeparateLines(decorateResult(result, { tool: CTS_TOOL, system: conn.system, write: true }));
+    return onSeparateLines(decorateResult(result, { tool: CTS_TOOL, system: conn.system, write: true, hint: !r.own }));
   }
 
   /**
@@ -637,14 +637,14 @@ export function createRelay(deps) {
       if (hasFolder) r = { text: WORK_MSG.appBoth, isError: true };
       else {
         work.app = 'none';
-        r = { text: WORK_MSG.appNone };
+        r = { text: t('work.appNone') };
       }
     } else {
       const c = checkAppFolder(args);
       if (c.isError) r = c;
       else {
         work.app = { rootReal: c.rootReal, dir: c.dir, folder: c.folder };
-        r = { text: WORK_MSG.appSet(c.folder) };
+        r = { text: t('work.appSet', c.folder) };
       }
     }
     log.event('work_state', { tool: 'rapia_work_app', ok: !r.isError, app: work.app === 'none' ? 'none' : work.app ? work.app.folder : null });
@@ -666,7 +666,7 @@ export function createRelay(deps) {
     work.cts = value;
     work.ctsSystemId = conn.system.id;
     log.event('work_state', { tool: 'rapia_work_cts', ok: true, system: conn.system.name, cts: value });
-    return toolResult(WORK_MSG.ctsSet(value));
+    return toolResult(t('work.ctsSet', value));
   }
 
   /** rapia_work_names: { name, type } entries added to the registered new objects (all or nothing). */
@@ -678,7 +678,7 @@ export function createRelay(deps) {
     }
     registerNames(work, r.entries);
     log.event('work_state', { tool: 'rapia_work_names', ok: true, count: work.names.size });
-    return toolResult(WORK_MSG.namesRegistered(registeredList(work).join(', ')));
+    return toolResult(t('work.namesRegistered', registeredList(work).join(', ')));
   }
 
   /** rapia_ui_language: saves the display language; the answer is in the new language. */

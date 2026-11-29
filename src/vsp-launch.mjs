@@ -5,6 +5,9 @@ import { t } from './i18n/index.mjs';
 import { rejectedExtraArgs, extraArgsMessage, optionName, canonicalExtraArgs, SAP_USER_ID_RE, sapUserIdMessage, isWritableRecord,
 } from './systems.mjs';
 
+/** An error whose text is RAPIA's own (rapia: true): its text is never searched for hints, which come from SAP and vsp text only. */
+const ownError = (message, props = {}) => Object.assign(new Error(message), { rapia: true }, props);
+
 /** The code of the error buildLaunch throws for a saml or basic system without a stored password. */
 export const NO_PASSWORD = 'no_password';
 
@@ -70,21 +73,21 @@ export function buildLaunch(system, opts) {
   // Writable only when the record says exactly false and the system is confirmed (a system registered from the
   // conversation stays read-only until the user confirms it in a terminal).
   const readOnly = !isWritableRecord(system) || forceReadOnly;
-  if (transportsForCreate && readOnly) throw new Error(t('relay.launchReadOnlyCts'));
+  if (transportsForCreate && readOnly) throw ownError(t('relay.launchReadOnlyCts'));
 
-  if (!['saml', 'basic', 'cookie'].includes(system.auth)) throw new Error(t('relay.launchAuthBad'));
+  if (!['saml', 'basic', 'cookie'].includes(system.auth)) throw ownError(t('relay.launchAuthBad'));
   const extra = system.extraArgs;
   if (extra != null && !(Array.isArray(extra) && extra.every((x) => typeof x === 'string'))) {
-    throw new Error(t('relay.launchExtraFormat'));
+    throw ownError(t('relay.launchExtraFormat'));
   }
   // Checked on every launch, not only when a system is saved: systems.json can be edited by hand.
   const rejected = rejectedExtraArgs(extra || []);
-  if (rejected.length > 0) throw new Error(extraArgsMessage(rejected));
+  if (rejected.length > 0) throw ownError(extraArgsMessage(rejected));
   if ((system.auth === 'saml' || system.auth === 'basic') && (secret == null || secret === '')) {
-    throw Object.assign(new Error(t('relay.launchNoPassword')), { code: NO_PASSWORD });
+    throw ownError(t('relay.launchNoPassword'), { code: NO_PASSWORD });
   }
   if (system.auth === 'cookie' && !fs.existsSync(system.cookieFile)) {
-    throw new Error(t('relay.launchCookieMissing', system.cookieFile));
+    throw ownError(t('relay.launchCookieMissing', system.cookieFile));
   }
 
   const args = ['--mode', 'focused'];
@@ -98,7 +101,7 @@ export function buildLaunch(system, opts) {
   args.push('--call-timeout', String(callTimeoutSec()));
   if (transportsForCreate) args.push('--enable-transports');
   if (transportsForCreate && ownerUser && (system.auth === 'saml' || system.auth === 'cookie')) {
-    if (typeof ownerUser !== 'string' || !SAP_USER_ID_RE.test(ownerUser)) throw new Error(sapUserIdMessage());
+    if (typeof ownerUser !== 'string' || !SAP_USER_ID_RE.test(ownerUser)) throw ownError(sapUserIdMessage());
     args.push('--user', ownerUser.toUpperCase());
   }
   // Passed in canonical spelling whatever the record says (vsp may not accept --BLOCK_FREE_SQL).
