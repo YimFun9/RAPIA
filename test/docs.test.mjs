@@ -6,9 +6,11 @@ import { USAGE } from '../src/cli.mjs';
 const read = (p) => fs.readFileSync(new URL(`../${p}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 // The README is the short guide; the details live in five doc files under docs/.
 const DOC_FILES = ['docs/commands.md', 'docs/cts.md', 'docs/safety.md', 'docs/limits.md', 'docs/workspace.md'];
-const docs = Object.fromEntries(['README.md', ...DOC_FILES, 'docs/spikes/2026-11-vsp.md'].map((p) => [p, read(p)]));
+const docs = Object.fromEntries(['README.md', 'README.en.md', ...DOC_FILES, 'docs/spikes/2026-11-vsp.md'].map((p) => [p, read(p)]));
 // "The documentation says X somewhere" (and negative checks): the README and the four doc files together.
 const guide = ['README.md', ...DOC_FILES].map((p) => docs[p]).join('\n');
+// The command and tool checks also cover the English README.
+const named = [guide, docs['README.en.md']].join('\n');
 // Each key is the file where the text now belongs; each string must appear in that file.
 const expectIn = (where) => {
   for (const [name, list] of Object.entries(where)) for (const s of list) assert.ok(docs[name].includes(s), `${name}: ${s}`);
@@ -17,7 +19,7 @@ const expectIn = (where) => {
 test('every rapia command in the README and the doc files exists in the usage text', () => {
   const re = /\brapia (system|permissions|tools|vsp|log|doctor)(?: ([a-z][a-z-]*))?/g;
   let count = 0;
-  for (const m of guide.matchAll(re)) {
+  for (const m of named.matchAll(re)) {
     const cmd = m[2] ? `rapia ${m[1]} ${m[2]}` : `rapia ${m[1]}`;
     assert.ok(USAGE.includes(cmd), cmd);
     count++;
@@ -29,7 +31,7 @@ test('the README and the doc files name only tools the relay defines', () => {
   const defined = ['rapia_systems', 'rapia_connect', 'rapia_disconnect', 'rapia_status', 'rapia_system_save',
     'rapia_log', 'rapia_cts_create', 'rapia_read_other', 'rapia_vsp', 'rapia_setup_status', 'rapia_app_find', 'rapia_app_create',
     'rapia_app_history', 'rapia_app_file', 'rapia_work_app', 'rapia_work_cts', 'rapia_work_names', 'rapia_wiki_find'];
-  for (const u of guide.match(/(?<![a-z_])rapia_[a-z_]+/g) ?? []) assert.ok(defined.includes(u), u);
+  for (const u of named.match(/(?<![a-z_])rapia_[a-z_]+/g) ?? []) assert.ok(defined.includes(u), u);
 });
 
 // I12: generic patterns only; the test itself must not name a real customer, host or system id.
@@ -349,4 +351,25 @@ test('openwiki: the setup says the wiki is a real folder in Dev and names every 
   assert.ok(ws.includes('위키 폴더 밖을 가리키는 파일과 폴더는 건너뜁니다'));
   for (const s of ['있는 고객사 폴더', '1 MiB를 넘어 검색하지 않은 페이지', '앞 2000개 항목만', '읽은 양이 많아']) assert.ok(ws.includes(s), s);
   assert.ok(ws.includes('Dev/Openwiki는 OpenWiki 문서 자리라서 앱 폴더로 쓸 수 없습니다.'));
+});
+
+test('README languages: each README links the other on its first line, and the English one keeps the same sections', () => {
+  const ko = docs['README.md'];
+  const en = docs['README.en.md'];
+  assert.equal(ko.split('\n')[0], '**한국어** | [English](README.en.md)');
+  assert.equal(en.split('\n')[0], '[한국어](README.md) | **English**');
+  const heads = (t) => t.split('\n').filter((l) => /^#{2,4} /.test(l)).map((l) => l.match(/^#+/)[0].length);
+  assert.deepEqual(heads(en), heads(ko), 'same heading levels in the same order');
+  // Every relative link of either README points to a file that exists, and every in-page anchor to a heading
+  // (GitHub's slug: lower case, punctuation dropped, spaces to dashes).
+  const slug = (h) => h.trim().toLowerCase().replace(/[^\p{L}\p{N} -]/gu, '').replace(/ /g, '-');
+  for (const [name, t] of [['README.md', ko], ['README.en.md', en]]) {
+    const anchors = new Set(t.split('\n').filter((l) => /^#+ /.test(l)).map((l) => slug(l.replace(/^#+ /, ''))));
+    for (const [, target] of t.matchAll(/\]\(([^)]+)\)/g)) {
+      if (/^https?:/.test(target)) continue;
+      if (target.startsWith('#')) assert.ok(anchors.has(target.slice(1)), `${name}: ${target}`);
+      else assert.ok(fs.existsSync(new URL(`../${target}`, import.meta.url)), `${name}: ${target}`);
+    }
+  }
+  for (const s of ['https://github.com/langchain-ai/openwiki', 'npm install -g openwiki', 'Dev/Openwiki/', 'rapia_wiki_find']) assert.ok(en.includes(s), s);
 });
