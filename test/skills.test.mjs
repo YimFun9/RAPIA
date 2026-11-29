@@ -271,3 +271,86 @@ test('0.7.0 work gate: the skills declare the app folder, the CTS and the confir
 test('0.7.1 typed names: the change skill registers each new object with its type', () => {
   has('change', '`{ names: [{ name, type }] }`', '이름이 같아도 종류가 다르면 따로 등록', '종류로만 등록돼 있습니다', 'DDLS', 'BDEF');
 });
+
+// --- i18n: language rule, English phrases tables, onboarding language question ---
+const LANG_RULE = '언어: 언어 설정이 `en`이면(서버 안내문이 영어이거나 `rapia_status`·`rapia_setup_status`에 `Language: English (en)` 줄이 있으면) 사용자에게 영어로 말하고, 이 스킬의 정해진 말과 인용된 응답은 맨 끝 `## English phrases` 표의 영어 문구를 씁니다.';
+const PHRASES_HEAD = '## English phrases';
+const TABLE_HEADER = '| 한국어 | English | 종류 |';
+const HANGUL = /[가-힣]/;
+// Spans that are commands, paths, placeholders or the user's own words, not phrases the agent says or quotes.
+const NOT_A_PHRASE = [
+  /^(rapia |& |\$env|set "|--|\/rapia|;|PATH=)/, /^Dev\//, /^<[^>]*>$/,
+  /^(해|했어|진행해|반영해|확인해봐|봐줘|~하고 싶어|~해야 하는데|다시 연결해|2번에 연결해|QA에서 확인해봐|출고 금액에 고정자산 항목 추가|ZCL_X의 메서드 M에서 상수 10을 20으로 바꿔)$/,
+  /^와 제어 문자/, /^스펙 3\.2절 /, /^ZACME_R_ORDER_ITEM /, /^사용자가 요청한 QA 이관 확인$/,
+];
+const splitSkill = (n) => {
+  const t = read(n);
+  const i = t.indexOf(`\n${PHRASES_HEAD}\n`);
+  return { body: i < 0 ? t : t.slice(0, i), table: i < 0 ? '' : t.slice(i) };
+};
+const phrasesOf = (body) => {
+  const noCode = body.replace(/```[\s\S]*?```/g, '');
+  const out = new Set();
+  const ticks = [...noCode.matchAll(/`([^`\n]+)`/g)].map((m) => m[1]);
+  const rest = noCode.replace(/`[^`\n]+`/g, ' ');
+  const quotes = [...rest.matchAll(/"([^"\n]+)"/g)].map((m) => m[1]);
+  for (const s of [...ticks, ...quotes]) if (HANGUL.test(s) && !NOT_A_PHRASE.some((r) => r.test(s))) out.add(s);
+  return out;
+};
+const rowsOf = (table) => table.split('\n').filter((l) => l.startsWith('|')).slice(2).map((l) => {
+  const c = l.replace(/^\|\s*/, '').replace(/\s*\|\s*$/, '').split(/\s\|\s/);
+  return { ko: c[0], en: c[1], kind: c[2] };
+});
+
+test('every skill has the language rule and an English phrases table', () => {
+  for (const n of names) {
+    const t = read(n);
+    assert.ok(t.includes(LANG_RULE), `${n}: language rule`);
+    assert.ok(t.includes(`\n${PHRASES_HEAD}\n`), `${n}: heading`);
+    assert.ok(splitSkill(n).table.includes(TABLE_HEADER), `${n}: table header`);
+    assert.ok(t.indexOf(LANG_RULE) < t.indexOf('\n## ') || n === 'systems' || t.indexOf(LANG_RULE) < t.indexOf(PHRASES_HEAD), `${n}: rule placement`);
+    for (const r of rowsOf(splitSkill(n).table)) assert.ok(r.en && ['말', '응답'].includes(r.kind), `${n}: bad row ${r.ko}`);
+  }
+});
+
+test('every fixed Korean phrase and quoted response has an English entry', () => {
+  for (const n of names) {
+    const { body, table } = splitSkill(n);
+    const have = new Set(rowsOf(table).map((r) => r.ko));
+    for (const p of phrasesOf(body)) assert.ok(have.has(p), `${n}: no English entry for ${p}`);
+  }
+});
+
+test('quoted responses match the English catalog', async () => {
+  const { catalogs } = await import('../src/i18n/index.mjs');
+  const texts = [];
+  const walk = (v) => {
+    if (typeof v === 'string') texts.push(v);
+    else if (typeof v === 'function') { for (const a of ['X', ['X']]) { try { const r = v(a, a, a, a, a); if (typeof r === 'string') texts.push(r); } catch { /* skip */ } } }
+    else if (v && typeof v === 'object') Object.values(v).forEach(walk);
+  };
+  walk(catalogs.en);
+  for (const n of names) {
+    for (const r of rowsOf(splitSkill(n).table).filter((x) => x.kind === '응답')) {
+      const piece = r.en.split(/<[^>]*>|\.\.\./).map((s) => s.trim()).sort((a, b) => b.length - a.length)[0];
+      assert.ok(piece.length >= 3, `${n}: too short ${r.en}`);
+      assert.ok(texts.some((t) => t.includes(piece)), `${n}: not in the en catalog: ${piece}`);
+    }
+  }
+});
+
+test('onboarding asks the language first when it is not chosen', () => {
+  const t = read('onboarding');
+  const a = t.indexOf('## 언어 고르기');
+  assert.ok(a > 0 && a < t.indexOf('## 상태 확인'));
+  const sec = t.slice(a, t.indexOf('## 상태 확인'));
+  for (const p of ['언어를 골라 주세요 / Choose a language: kor / en', '`rapia_ui_language`', '`rapia_setup_status`', '`언어:`', '`Language:`']) assert.ok(sec.includes(p), p);
+});
+
+test('skill descriptions carry English after a slash', () => {
+  for (const n of names) {
+    const d = desc(n);
+    const m = d.match(/ \/ ([A-Z][^:]+)$/);
+    assert.ok(m && /[a-z]{3,} [a-z]{3,}/.test(m[1]) && !HANGUL.test(m[1]), `${n}: ${d.slice(-80)}`);
+  }
+});

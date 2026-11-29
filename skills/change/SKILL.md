@@ -1,9 +1,11 @@
 ---
 name: change
-description: SAP 오브젝트를 고치거나 새로 만들기 전(WriteSource, EditSource, CreateTable, ImportFromFile, Activate 같은 쓰기 도구를 부르기 전)에, 무엇을 어떻게 바꿀지 변경 계획과 새 오브젝트 이름을 사용자에게 보여주고 승인을 받으려고 사용
+description: SAP 오브젝트를 고치거나 새로 만들기 전(WriteSource, EditSource, CreateTable, ImportFromFile, Activate 같은 쓰기 도구를 부르기 전)에, 무엇을 어떻게 바꿀지 변경 계획과 새 오브젝트 이름을 사용자에게 보여주고 승인을 받으려고 사용 / Use before changing or creating a SAP object, before calling a write tool such as WriteSource, EditSource, CreateTable, ImportFromFile or Activate, to show the user the change plan and the new object names and get approval
 ---
 
 # 변경 계획 먼저
+
+언어: 언어 설정이 `en`이면(서버 안내문이 영어이거나 `rapia_status`·`rapia_setup_status`에 `Language: English (en)` 줄이 있으면) 사용자에게 영어로 말하고, 이 스킬의 정해진 말과 인용된 응답은 맨 끝 `## English phrases` 표의 영어 문구를 씁니다.
 
 SAP에 쓰기 전에 무엇을 어떻게 바꿀지 사용자에게 보여주고, 사용자가 승인한 뒤에만 씁니다. 사용자가 스펙이나 요청을 줬다고 해서, CTS를 알려줬다고 해서 곧바로 코딩하지 않습니다.
 
@@ -69,3 +71,14 @@ SAP에 쓰기 전에 무엇을 어떻게 바꿀지 사용자에게 보여주고,
 - RAPIA가 거절한 일은 사용자에게 알리고, 다른 도구나 다른 연결이나 다른 경로로 우회하지 않습니다. 작업 관문(앱 폴더, CTS, 새 오브젝트 이름)의 거절도 같습니다.
 - 범용 `SAP` 도구는 사용할 수 없습니다. 개별 도구를 씁니다.
 - 비번이나 쿠키를 대화에 적었더라도 되풀이하지 않고, 어떤 도구에도 넘기지 않고, 명령줄에 넣지 않습니다.
+
+## English phrases
+
+| 한국어 | English | 종류 |
+| --- | --- | --- |
+| 이대로 진행할까요? | Shall I go ahead like this? | 말 |
+| 이 이름은 ... 종류로만 등록돼 있습니다 | This name is registered only as type ... | 응답 |
+| 아직 없는 오브젝트라 SAP에 쓰지 않았습니다 | is an object that does not exist yet, so nothing was written to SAP | 응답 |
+| 이미 있는 오브젝트인지 확인하지 못해 | Could not check whether | 응답 |
+| 계획에 적는 것 | What goes in the plan | 말 |
+| 새 오브젝트 이름 | New object names | 말 |

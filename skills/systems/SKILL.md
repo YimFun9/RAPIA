@@ -1,9 +1,11 @@
 ---
 name: systems
-description: 시스템 등록, 항목 고치기와 이름 바꾸기, 비번 설정, 주소 변경, 읽기 전용 켜기와 끄기, 로그인 막힘 해제, 시스템 삭제, 기존 설정 가져오기와 내보내기, rapia 명령을 PATH에 등록하기처럼 SAP 시스템을 등록하거나 고치거나 지우려 할 때 사용
+description: 시스템 등록, 항목 고치기와 이름 바꾸기, 비번 설정, 주소 변경, 읽기 전용 켜기와 끄기, 로그인 막힘 해제, 시스템 삭제, 기존 설정 가져오기와 내보내기, rapia 명령을 PATH에 등록하기처럼 SAP 시스템을 등록하거나 고치거나 지우려 할 때 사용 / Use to register, edit, rename or delete a SAP system, set a password, change an address, turn read-only on or off, release a login block, import or export settings, or put the rapia command on the PATH
 ---
 
 # SAP 시스템 등록과 관리
+
+언어: 언어 설정이 `en`이면(서버 안내문이 영어이거나 `rapia_status`·`rapia_setup_status`에 `Language: English (en)` 줄이 있으면) 사용자에게 영어로 말하고, 이 스킬의 정해진 말과 인용된 응답은 맨 끝 `## English phrases` 표의 영어 문구를 씁니다.
 
 ## 절대 하지 않는 것
 
@@ -74,3 +76,25 @@ description: 시스템 등록, 항목 고치기와 이름 바꾸기, 비번 설�
 - `지우지 못한 파일이 있습니다. 직접 지우세요: <경로>`가 나오면 그 파일에 로그인 세션이 들어 있으니 사용자가 직접 지우도록 그 경로를 그대로 전합니다. 에이전트가 그 파일을 읽지 않습니다.
 - 저장한 뒤 이미 연결된 세션은 다시 연결해야 새 쿠키를 씁니다.
 - 비번이나 쿠키를 대화에 적었더라도 되풀이하지 않고, 어떤 도구에도 넘기지 않고, 명령줄에 넣지 않습니다.
+
+## English phrases
+
+| 한국어 | English | 종류 |
+| --- | --- | --- |
+| PATH 등록: 안 됨 | PATH registration: not done | 응답 |
+| PATH 등록: 됨 | PATH registered: yes | 응답 |
+| PATH 등록: 됨 (이 프로그램을 다시 시작하면 적용) | PATH registration: done (takes effect after this program restarts) | 응답 |
+| 터미널 명령 | Terminal command | 응답 |
+| 이 폴더를 사용자 PATH에 등록할까요? (yes 입력) | Add this folder to the user PATH? (type yes) | 응답 |
+| 등록했습니다. | Added. | 응답 |
+| 실행 중인 프로그램에 알리는 중 | Telling running programs | 응답 |
+| rapia를 어디서나 쓸 수 있게 PATH에 등록할까요? (yes 입력, 다시 묻지 않으려면 no) | Add rapia to the PATH so you can use it anywhere? (type yes, or no to not be asked again) | 응답 |
+| 지우지 못한 파일이 있습니다. 직접 지우세요: <경로> | A file could not be deleted. Delete it yourself: <path> | 응답 |
+| 확인 전 | unconfirmed | 응답 |
+| CTS 소유자로 쓸 SAP 사용자 ID를 알 수 없습니다 | The SAP user ID to use as the CTS owner is unknown | 응답 |
+| CTS 대상을 알 수 없습니다 | The CTS target is unknown | 응답 |
+| 소프트웨어 컴포넌트를 모릅니다 | The software component is unknown | 응답 |
+| (비우면 유지, - 입력 시 지움) | (empty keeps it, - clears it) | 응답 |
+| 되돌리지 못했습니다 | Could not roll back | 응답 |
+| 쿠키 방식 시스템의 쿠키 갱신 | Renewing the cookies of a cookie-based system | 말 |
+| 등록 정보가 올바르지 않아 | The registration is not valid | 응답 |

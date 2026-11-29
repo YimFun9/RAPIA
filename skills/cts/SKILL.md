@@ -1,9 +1,11 @@
 ---
 name: cts
-description: WriteSource, EditSource, CreateTable, ImportFromFile, Activate처럼 SAP에 쓰는 도구를 부르기 전이나 패키지(CreatePackage)를 만들려 할 때, 그리고 응답이 CTS 번호가 없다고 할 때 사용할 CTS(트랜스포트 요청)를 정하려고 사용
+description: WriteSource, EditSource, CreateTable, ImportFromFile, Activate처럼 SAP에 쓰는 도구를 부르기 전이나 패키지(CreatePackage)를 만들려 할 때, 그리고 응답이 CTS 번호가 없다고 할 때 사용할 CTS(트랜스포트 요청)를 정하려고 사용 / Use to decide which CTS (transport request) to use before calling a SAP write tool such as WriteSource, EditSource, CreateTable, ImportFromFile or Activate, before creating a package, and when a response says there is no CTS number
 ---
 
 # CTS 정하기
+
+언어: 언어 설정이 `en`이면(서버 안내문이 영어이거나 `rapia_status`·`rapia_setup_status`에 `Language: English (en)` 줄이 있으면) 사용자에게 영어로 말하고, 이 스킬의 정해진 말과 인용된 응답은 맨 끝 `## English phrases` 표의 영어 문구를 씁니다.
 
 작업이란 사용자의 요청 하나입니다. 새 요청, 다른 프로그램이나 패키지, 다른 시스템은 새 작업입니다.
 
@@ -38,3 +40,24 @@ CTS를 정하기 전에 change 스킬이 말하는 대로 변경 계획과 새 �
 - CTS를 지정할 수 없어 기본으로 막힌 쓰기 도구(`SetTextElements`, `CloneObject`, `MoveObject`, `DeployZip`, `InstallZADTVSP`, `InstallAbapGit`, `InstallDummyTest`)가 필요하면 사용자에게 알립니다. 사용자가 터미널에서 풀 수 있습니다.
 - 오브젝트 삭제는 막혀 있습니다(Delete, Remove, Drop, Undeploy, Purge로 시작하는 도구). 다른 방법으로 시도하지 않고, 필요하면 사용자가 ADT에서 직접 합니다.
 - 비번이나 쿠키를 대화에 적었더라도 되풀이하지 않고, 어떤 도구에도 넘기지 않고, 명령줄에 넣지 않습니다.
+
+## English phrases
+
+| 한국어 | English | 종류 |
+| --- | --- | --- |
+| 사용할 CTS가 있습니까? | Is there a CTS to use? | 말 |
+| [RAPIA] 이 작업의 CTS를 <번호>(으)로 정했습니다. | [RAPIA] The CTS of this work is set to <number>. | 응답 |
+| 이미 CTS ...가 정해져 있어 | CTS ... is already set for this work | 응답 |
+| CTS 소유자로 쓸 SAP 사용자 ID를 알 수 없습니다 | The SAP user ID to use as the CTS owner is unknown | 응답 |
+| SAP가 CTS 작업(task) 소유자를 받아들이지 않았습니다 | SAP did not accept the owner of the CTS task | 응답 |
+| CTS 대상을 알 수 없습니다 | The CTS target is unknown | 응답 |
+| 대상: <값> (SAP에서 확인) | Target: <value> (confirmed in SAP) | 응답 |
+| 대상: <값> (SAP에서 확인하지 못함) | Target: <value> (could not be confirmed in SAP) | 응답 |
+| [RAPIA 경고] 요청한 대상(...)과 실제 대상(...)이 다릅니다 | [RAPIA warning] The requested target (...) differs from the actual target (...) | 응답 |
+| CTS 소유자 <ID>(을)를 기존 CTS에서 찾아 저장했습니다 | Found CTS owner <ID> in the existing CTS requests and saved it | 응답 |
+| CTS 대상 <값>(을)를 기존 CTS에서 찾아 저장했습니다 | Found CTS target <value> in the existing CTS requests and saved it | 응답 |
+| 기존 CTS 목록(ListTransports)을 조회하지 못해 | The list of existing CTS requests (ListTransports) could not be read | 응답 |
+| CTS 생성이 이 vsp 버전에서 지원되지 않습니다 | This vsp version cannot create a CTS | 응답 |
+| [RAPIA 경고] 로컬($TMP)이라고 했지만 CTS ...에 등록된 것으로 보입니다 | [RAPIA warning] You said local ($TMP), but this appears to be registered in CTS ... | 응답 |
+| [RAPIA] 소프트웨어 컴포넌트 <값>을(를) 채워서 보냈습니다. | [RAPIA] Sent with the software component <value> filled in. | 응답 |
+| 소프트웨어 컴포넌트를 모릅니다 | The software component is unknown | 응답 |
