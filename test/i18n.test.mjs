@@ -141,3 +141,23 @@ test('setup status shows the language line once chosen', async () => {
   const setup = await h.call('tools/call', { name: 'rapia_setup_status', arguments: {} });
   assert.equal(text(setup).split('\n').includes('Language: English (en)'), true);
 });
+
+test('a corrupt settings.json is read a bounded number of times and the error stays Korean', () => {
+  fs.mkdirSync(process.env.RAPIA_HOME, { recursive: true });
+  const file = path.join(process.env.RAPIA_HOME, 'settings.json');
+  const real = fs.readFileSync;
+  for (const bad of ['{bad', '[1]']) {
+    fs.writeFileSync(file, bad);
+    let reads = 0;
+    fs.readFileSync = (p, ...rest) => { if (String(p) === file) reads += 1; return real(p, ...rest); };
+    try {
+      assert.throws(() => getSetting('verboseLog'), /형식이 올바르지 않습니다/);
+      assert.ok(reads <= 2, `settings.json read ${reads} times for ${bad}`);
+      reads = 0;
+      assert.equal(lang(), 'ko');
+      assert.ok(reads <= 2, `lang() read settings.json ${reads} times for ${bad}`);
+    } finally {
+      fs.readFileSync = real;
+    }
+  }
+});

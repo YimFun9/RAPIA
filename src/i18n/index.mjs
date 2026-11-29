@@ -14,8 +14,12 @@ export function parseLang(value) {
   return ALIASES[value.trim().toLowerCase()] ?? null;
 }
 
+// A failing read builds its error text with t(), which asks for the language again: the guard stops that loop.
+let reading = false;
 function savedLang() {
-  try { return parseLang(getSetting('uiLanguage')); } catch { return null; }
+  if (reading) return null;
+  reading = true;
+  try { return parseLang(getSetting('uiLanguage')); } catch { return null; } finally { reading = false; }
 }
 
 /** The current language; ko when the setting is missing, invalid or unreadable. */
