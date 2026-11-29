@@ -109,10 +109,10 @@ test('cts create: the cts doc and the cts skill describe the separate short logi
   assert.equal(guide.includes('`rapia_cts_create`로 CTS를 만드는 동작과'), false);
 });
 
-test('plugin.json and package.json carry the same version 0.8.1', () => {
+test('plugin.json and package.json carry the same version 0.9.0', () => {
   const pkg = JSON.parse(read('package.json'));
   const plugin = JSON.parse(read('.claude-plugin/plugin.json'));
-  assert.equal(pkg.version, '0.8.1'); assert.equal(plugin.version, pkg.version);
+  assert.equal(pkg.version, '0.9.0'); assert.equal(plugin.version, pkg.version);
 });
 
 test('cts target: the cts doc and the skills say the target is found from existing requests, asked otherwise, local only on request', () => {

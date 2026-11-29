@@ -32,3 +32,6 @@ export function historyLangOf(text) {
   }
   return null;
 }
+
+/** File names a history may already have, in the order they are looked for. */
+export const HISTORY_FILE_NAMES = ['HISTORY.md', '변경이력.md', 'CHANGELOG.md'];

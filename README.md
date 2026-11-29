@@ -40,6 +40,8 @@ Claude Code에게 시킬 수도 있습니다. 이때 에이전트가 부르는 `
 
 터미널 명령 `rapia`와 스킬 여덟 개(onboarding, list, connect, systems, doctor, cts, workspace, change)가 함께 설치됩니다. `rapia`를 PATH에 등록하기 전에는 Claude Code에게 `rapia_status`를 부르게 해서 전체 경로를 알아내 실행합니다. 등록 방법(`rapia setup path`)과 개발자용 로컬 폴더 설치는 [docs/commands.md](docs/commands.md)에 있습니다.
 
+RAPIA의 메시지는 기본이 한국어입니다. 영어로 쓰려면 온보딩 첫 질문에서 고르거나, 터미널에서 `rapia setup language kor|en`을 실행하거나, Claude Code에게 `rapia_ui_language`를 부르게 하세요. 바꾸면 이후 RAPIA의 화면 문구와 앱 폴더에 새로 만드는 README·HISTORY가 그 언어로 나옵니다.
+
 ## 시스템 등록과 연결
 
 처음이면 Claude Code에서 `/rapia:onboarding`을 실행합니다.

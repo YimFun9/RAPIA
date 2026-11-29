@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { parseLang, lang, langSet, setLang, t, catalogs } from '../src/i18n/index.mjs';
 import { getSetting, setSetting } from '../src/store.mjs';
 import { runCli } from '../src/cli.mjs';
@@ -160,4 +161,64 @@ test('a corrupt settings.json is read a bounded number of times and the error st
       fs.readFileSync = real;
     }
   }
+});
+
+/** Source text with comments removed. A comment starts at a line start or after whitespace or ; { } , so `//` inside a URL string stays. */
+function stripComments(src) {
+  return src
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/(^|[\s;{},])\/\/.*$/gm, '$1');
+}
+
+function srcFiles(dir, out = []) {
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    const p = path.join(dir, e.name);
+    if (e.isDirectory()) srcFiles(p, out);
+    else if (e.name.endsWith('.mjs')) out.push(p);
+  }
+  return out;
+}
+
+test('no Hangul left in src outside the Korean catalog and formats', () => {
+  const root = fileURLToPath(new URL('../src', import.meta.url));
+  const skip = [path.join(root, 'i18n', 'ko') + path.sep, path.join(root, 'i18n', 'formats.mjs')];
+  const bad = [];
+  for (const f of srcFiles(root)) {
+    if (skip.some((s) => f === s || f.startsWith(s))) continue;
+    if (/[가-힣]/u.test(stripComments(fs.readFileSync(f, 'utf8')))) bad.push(path.relative(root, f));
+  }
+  assert.deepEqual(bad, []);
+  // The stripping keeps text after a URL in a string
+  assert.match(stripComments("const u = 'https://x'; const k = '가';"), /[가-힣]/);
+});
+
+test('en output keeps Korean only from user input', async () => {
+  const h = await harness();
+  setSetting('uiLanguage', 'en');
+  await h.init();
+  const seen = [];
+  seen.push(text(await h.call('tools/call', { name: 'rapia_system_save', arguments: { name: 'dev one', url: 'https://x.example.invalid', customer: '한국상사', password: 'p' } })));
+  seen.push(text(await h.call('tools/call', { name: 'rapia_status', arguments: {} })));
+  const root = path.join(tmp, 'work'); fs.mkdirSync(root);
+  seen.push(text(await h.call('tools/call', { name: 'rapia_app_create', arguments: { root, customer: '한국상사', name: 'Sales', programIds: ['ZSD0100'] } })));
+  for (const s of seen) assert.doesNotMatch(s.replaceAll('한국상사', ''), /[가-힣]/, s);
+});
+
+test('fixed descriptions carry English after a slash', () => {
+  const rd = (p) => JSON.parse(fs.readFileSync(new URL(`../${p}`, import.meta.url), 'utf8'));
+  const pkg = rd('package.json').description;
+  const plugin = rd('.claude-plugin/plugin.json').description;
+  const market = rd('.claude-plugin/marketplace.json').plugins[0].description;
+  const hooks = rd('hooks/hooks.json').description;
+  for (const d of [pkg, plugin, market]) assert.ok(d.startsWith('SAP RAP 바이브코딩을 위한 Claude Code 플러그인 / Claude Code plugin for vibe coding on SAP RAP'), d);
+  assert.ok(hooks.startsWith('RAPIA: 다른 SAP 시스템'));
+  assert.ok(hooks.endsWith(' / RAPIA: connecting to another SAP system (rapia_connect) and secondary reads (rapia_read_other) go ahead only when the user asked for it or allowed it in the confirmation prompt'));
+});
+
+test('README language section in both languages', () => {
+  const rd = (p) => fs.readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
+  assert.ok(rd('README.md').includes('rapia setup language'));
+  const en = rd('README.en.md');
+  assert.ok(en.includes('rapia setup language en'));
+  assert.equal(en.includes("RAPIA's messages, prompts and skills are in Korean"), false);
 });

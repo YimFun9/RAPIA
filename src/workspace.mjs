@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { t, tl, lang } from './i18n/index.mjs';
-import { README_LABELS, README_SECTIONS, HISTORY, historyLangOf } from './i18n/formats.mjs';
+import { README_LABELS, README_SECTIONS, HISTORY, HISTORY_FILE_NAMES, historyLangOf } from './i18n/formats.mjs';
 
 // The exported messages below are the Korean texts (kept for tests); the code itself shows t() of the current language.
 export const NO_APPS = tl('ko', 'workspace.noApps');
@@ -16,7 +16,7 @@ export const OPENWIKI_NOT_APP = tl('ko', 'workspace.openwikiNotApp');
 const UNKNOWN_NAMES_MAX = 30;
 
 export const README_HEADER_SECTIONS = README_SECTIONS.ko;
-const HISTORY_NAMES = ['HISTORY.md', '변경이력.md', 'CHANGELOG.md'];
+const HISTORY_NAMES = HISTORY_FILE_NAMES;
 const NEW_HISTORY = 'HISTORY.md';
 const historyHead = (l) => [HISTORY[l].title, '', HISTORY[l].guide, ''];
 const README_LINES = 40;
