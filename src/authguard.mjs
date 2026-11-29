@@ -2,6 +2,7 @@
 // state/auth-fail.json. An attempt is reserved before it is made (under a short exclusive lock file), so the
 // attempts that are reserved or have failed never exceed MAX_AUTH_FAILURES, however many processes try at once.
 import fs from 'node:fs';
+import { t } from './i18n/index.mjs';
 import { dataPath } from './paths.mjs';
 import { readJson, writeJsonAtomic } from './store.mjs';
 
@@ -16,7 +17,7 @@ const LOCK_RETRY_MS = 20;
 const LOCK_BUSY_CODES = ['EPERM', 'EBUSY', 'EACCES'];
 
 export function checkId(id) {
-  if (typeof id !== 'string' || !ID_RE.test(id)) throw new Error('시스템 ID 형식이 올바르지 않습니다.');
+  if (typeof id !== 'string' || !ID_RE.test(id)) throw new Error(t('relay.authIdBad'));
 }
 
 function stateFile() {
@@ -41,7 +42,7 @@ function withStateLock(fn) {
     } catch (e) {
       // On Windows a lock file being deleted by another process can give EPERM, EBUSY or EACCES: wait as for EEXIST.
       if (LOCK_BUSY_CODES.includes(e.code)) {
-        if (Date.now() > end) throw new Error('로그인 실패 기록(state/auth-fail.json)을 잠그지 못했습니다.');
+        if (Date.now() > end) throw new Error(t('relay.authLockFailed'));
         sleepSync(LOCK_RETRY_MS);
         continue;
       }
@@ -53,7 +54,7 @@ function withStateLock(fn) {
       try { fs.rmSync(lock, { force: true }); } catch { /* another process removed it */ }
       continue;
     }
-    if (Date.now() > end) throw new Error('로그인 실패 기록(state/auth-fail.json)을 잠그지 못했습니다.');
+    if (Date.now() > end) throw new Error(t('relay.authLockFailed'));
     sleepSync(LOCK_RETRY_MS);
   }
   try {
@@ -124,7 +125,7 @@ export function recordAuthFailure(id) {
   return withStateLock(() => {
     const data = loadRaw();
     const count = countIn(data, id);
-    if (!Number.isFinite(count)) throw new Error('로그인 실패 기록(state/auth-fail.json)의 형식이 올바르지 않습니다.');
+    if (!Number.isFinite(count)) throw new Error(t('relay.authFormatBad'));
     data[id] = { count: count + 1, lastAt: new Date().toISOString() };
     writeJsonAtomic(stateFile(), data);
     return count + 1;

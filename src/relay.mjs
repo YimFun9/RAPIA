@@ -19,11 +19,11 @@ import { startVspChild, redactText } from './vsp-child.mjs';
 import { createConnectionManager, createLoginGuard, VERBOSE_MAX } from './primary.mjs';
 import { createSecondary } from './secondary.mjs';
 import {
-  createCtsCreator, CTS_TOOL, CTS_PACKAGE_REQUIRED, CTS_OWNER_UNKNOWN, CTS_TARGET_UNKNOWN, ctsOwnerHint, ctsSeveralTargets,
+  createCtsCreator, CTS_TOOL, ctsPackageRequired, ctsOwnerUnknown, ctsTargetUnknown, ctsOwnerHint, ctsSeveralTargets,
   isTaskOwnerRefusal, onSeparateLines, ownersOf, targetsOf, ctsSeveralOwners, ctsLookupFailed, ctsOwnerSaved, ctsTargetSaved,
   ctsTargetVerified, ctsTargetUnverified, ctsTargetMismatch, sameTarget, createdTransportOf, transportTargetOf,
 } from './cts-create.mjs';
-import { OWN_TOOLS, OWN_NAMES, LOG_LIMIT_MAX } from './own-tools.mjs';
+import { ownTools, OWN_NAMES, LOG_LIMIT_MAX } from './own-tools.mjs';
 import { t, tl, lang, langSet, setLang } from './i18n/index.mjs';
 import {
   ensureShim, shimDir, terminalCommandPath, pathHasDir, pathValueOf, registryHasShimDir, pasteCommand, realPathSetup,
@@ -47,20 +47,12 @@ const RAPIA_VERSION = (() => {
   try { return JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version || '0'; } catch { return '0'; }
 })();
 
-const NOT_CONNECTED = '연결된 시스템이 없습니다. 먼저 rapia_systems로 목록을 보고 rapia_connect로 연결하세요.';
-const PROTECTED_NOTE = '주소, SID, 클라이언트, 환경, 인증 방식, 쿠키 파일, 읽기 전용, 추가 옵션은 기존 시스템에서는 터미널에서만 바꿀 수 있습니다.';
-const AUTH_NOTE = '대화로는 새 시스템을 saml이나 cookie 방식으로만 등록할 수 있습니다. 그 밖의 인증 방식은 받지 않아 saml로 처리했습니다. basic 시스템은 터미널에서 rapia system add로 등록하세요.';
 // The auth values rapia_system_save takes, and only for a system that does not exist yet.
 const NEW_SYSTEM_AUTHS = ['saml', 'cookie'];
-// The instructions of the initialize answer (the relay sent none before).
-const INSTRUCTIONS = 'RAPIA는 등록해 둔 SAP 시스템 가운데 하나에 연결해 vsp의 ABAP 도구를 중계하는 서버입니다. '
-  + '등록된 시스템이 없으면(rapia_systems가 그렇게 답하면) 사용자에게 /rapia:onboarding 실행을 권하세요. '
-  + '다른 시스템에 연결하거나(rapia_connect) 다른 시스템을 보조 조회하는 것(rapia_read_other)은 사용자가 그 시스템을 직접 지시했을 때만 하세요. 필요하다고 판단되면 먼저 사용자에게 물으세요. '
-  + '요청이 특정 SAP 프로그램이나 앱에 관한 것이면 먼저 workspace 스킬로 작업 폴더의 Dev/ 아래에 있는 그 앱 폴더를 읽으세요. '
-  + '프로그램에 관한 질문(구조, 로직, 관계, 위치)은 앱 폴더 다음으로 rapia_wiki_find로 그 고객사의 OpenWiki 문서를 찾아 읽고 답하세요. 위키에 없거나 부족하거나 사용자가 지금 SAP 상태를 원할 때만 SAP에서 조회하세요. 데이터 확인은 위키가 아니라 SAP에서 하세요. SAP에 쓰기 전에는 위키가 아니라 SAP에서 소스를 다시 읽으세요. '
-  + 'SAP에 쓰기 전에는 change 스킬대로 변경 계획과 새 오브젝트 이름을 사용자에게 보여주고 승인을 받으세요. CTS를 받은 것은 수정 승인이 아닙니다. '
-  + '사용자가 준 검증 데이터 파일(엑셀 등)을 앱 폴더의 data로 옮길 때는 원래 이름 그대로 옮기지 말고, workspace 스킬대로 어느 환경의 어떤 데이터인지 물어 [고객사]-환경-내용-날짜 이름을 확인받은 뒤에 옮기세요. '
-  + 'SAP에 쓰기 전에는 앱 폴더(rapia_work_app), CTS(rapia_work_cts), 사용자가 확인한 새 오브젝트 이름(rapia_work_names)을 정하고, 검증 데이터 파일은 rapia_app_file로 옮기세요.';
+/** The instructions of the initialize answer, in language l. */
+export function instructions(l = lang()) {
+  return tl(l, 'relay.instructions');
+}
 const LOG_LIMIT_DEFAULT = 50;
 const SWITCH_WAIT_MS = 10000;
 
@@ -120,7 +112,7 @@ export function createRelay(deps) {
 
   function currentTools() {
     const child = mgr.current ? mgr.current.tools : cachedTools();
-    return [...OWN_TOOLS, ...visibleChildTools(child, unblocked())];
+    return [...ownTools(), ...visibleChildTools(child, unblocked())];
   }
 
   // The advertised list changes with the tool names and with the display language (descriptions).
@@ -204,7 +196,7 @@ export function createRelay(deps) {
     }
     if (systems.length === 0) return toolResult(MSG.noSystems);
     const lines = systems.map((s, i) => `${i + 1}. ${describeSystem(s)}`);
-    lines.push(`현재: ${mgr.current ? freshRecord(mgr.current.system).name : '연결 없음'}`);
+    lines.push(t('relay.systemsCurrent', mgr.current ? freshRecord(mgr.current.system).name : t('relay.noConnection')));
     return toolResult(lines.join('\n'));
   }
 
@@ -223,38 +215,38 @@ export function createRelay(deps) {
     const primary = mgr.current;
     // Never runs vsp: the connection's version, else the recorded or last resolved one.
     let vspVersion = (primary && primary.vspVersion) || vspTool.knownVersion();
-    if (!vspVersion) vspVersion = env.RAPIA_VSP_PATH ? '확인 전(rapia_vsp status로 확인)' : '설치 안 됨';
+    if (!vspVersion) vspVersion = env.RAPIA_VSP_PATH ? t('relay.vspUnverified') : t('relay.vspNotInstalled');
     if (primary) {
       const s = primary.system;
-      lines.push(`현재 시스템: ${freshRecord(s).name}`);
-      if (s.customer) lines.push(`고객사: ${s.customer}`);
-      lines.push(`환경: ${String(s.env || '').toUpperCase()}`);
-      lines.push(`SID/클라이언트: ${sidClient(s)}`);
-      lines.push(primary.readOnly ? '읽기 전용' : '쓰기 가능');
-      if (!isConfirmed(s)) lines.push('터미널 확인: 확인 전 (대화에서 등록한 시스템이라 읽기 전용)');
-      lines.push(`인증 방식: ${s.auth}`);
+      lines.push(t('relay.statusSystem', freshRecord(s).name));
+      if (s.customer) lines.push(t('relay.statusCustomer', s.customer));
+      lines.push(t('relay.statusEnv', String(s.env || '').toUpperCase()));
+      lines.push(t('relay.statusSidClient', sidClient(s)));
+      lines.push(t(primary.readOnly ? 'relay.readOnly' : 'relay.writable'));
+      if (!isConfirmed(s)) lines.push(t('relay.statusUnconfirmed'));
+      lines.push(t('relay.statusAuth', s.auth));
       const record = freshRecord(s);
-      if (record.sapUser) lines.push(`SAP 사용자 ID: ${record.sapUser}`);
-      if (record.transportTarget) lines.push(`CTS 대상: ${record.transportTarget}`);
-      if (record.softwareComponent) lines.push(`소프트웨어 컴포넌트: ${record.softwareComponent}`);
+      if (record.sapUser) lines.push(t('relay.statusSapUser', record.sapUser));
+      if (record.transportTarget) lines.push(t('relay.statusTransportTarget', record.transportTarget));
+      if (record.softwareComponent) lines.push(t('relay.statusSoftwareComponent', record.softwareComponent));
     } else {
-      lines.push('현재 시스템: 연결 없음');
+      lines.push(t('relay.statusNoSystem'));
     }
     const secondaryLine = sec.statusLine();
     if (secondaryLine) lines.push(secondaryLine);
-    lines.push(`작업 앱 폴더: ${work.app === null ? '정하지 않음' : work.app === 'none' ? '폴더 없이' : work.app.folder}`);
-    lines.push(`작업 CTS: ${work.cts || '정하지 않음'}`);
-    lines.push(`등록한 새 오브젝트 이름: ${work.names.size ? registeredList(work).join(', ') : '없음'}`);
-    lines.push(`기록하지 않은 쓰기: ${work.pending}건`);
+    lines.push(t('relay.statusApp', work.app === null ? t('relay.unset') : work.app === 'none' ? t('relay.statusAppNone') : work.app.folder));
+    lines.push(t('relay.statusCts', work.cts || t('relay.unset')));
+    lines.push(t('relay.statusNames', work.names.size ? registeredList(work).join(', ') : t('relay.none')));
+    lines.push(t('relay.statusPending', work.pending));
     if (work.pending > 0) lines.push(WORK_MSG.pending(work.pending));
-    lines.push(`vsp 버전: ${vspVersion}`);
+    lines.push(t('relay.statusVsp', vspVersion));
     const command = terminalCommandPath(platform);
-    lines.push(`터미널 명령: ${command}`);
+    lines.push(t('relay.statusCommand', command));
     // Judged from this relay process's own PATH, then from the user Path in the registry (deps.readUserPath, given
     // by the relay entry on Windows): registered there means it takes effect once this program is restarted.
-    if (pathHasDir(pathValueOf(env), shimDir(), platform)) lines.push('PATH 등록: 됨');
-    else if (await registryHasShimDir(deps.readUserPath, platform, env)) lines.push('PATH 등록: 됨 (이 프로그램을 다시 시작하면 적용)');
-    else lines.push(`PATH 등록: 안 됨 (터미널에서 ${pasteCommand(command, 'setup path', platform)})`);
+    if (pathHasDir(pathValueOf(env), shimDir(), platform)) lines.push(t('relay.pathYes'));
+    else if (await registryHasShimDir(deps.readUserPath, platform, env)) lines.push(t('relay.pathYesRestart'));
+    else lines.push(t('relay.pathNo', pasteCommand(command, 'setup path', platform)));
     return toolResult(lines.join('\n'));
   }
 
@@ -271,7 +263,7 @@ export function createRelay(deps) {
     try {
       if (!findSystemByName(args.name)) {
         const similar = findSimilarSystem(args.name);
-        if (similar) return toolResult(`비슷한 이름의 시스템이 이미 있습니다: ${similar.name}. 다른 이름을 쓰세요.`, true);
+        if (similar) return toolResult(t('relay.similarName', similar.name), true);
       }
     } catch (e) {
       if (e && e.code === SYSTEMS_UNREADABLE) return toolResult(MSG.systemsUnreadable, true);
@@ -288,28 +280,28 @@ export function createRelay(deps) {
       r = upsertSystem(input, { allowNewCookie: true });
     } catch (e) {
       if (e && e.code === SYSTEMS_UNREADABLE) return toolResult(MSG.systemsUnreadable, true);
-      return toolResult(authNote ? `${e.message}\n${AUTH_NOTE}` : e.message, true);
+      return toolResult(authNote ? `${e.message}\n${t('relay.authNote')}` : e.message, true);
     }
     if (r.created && r.system.auth === 'cookie') {
       const failed = prepareCookieFile(r.system);
       if (failed) return toolResult(failed, true);
     }
     const lines = [];
-    if (r.created) lines.push(`${r.system.name} 시스템을 등록했습니다.`);
-    else if (r.changed.length) lines.push(`${r.system.name} 시스템을 고쳤습니다: ${r.changed.join(', ')}`);
-    else lines.push(`${r.system.name} 시스템에서 바뀐 항목이 없습니다.`);
+    if (r.created) lines.push(t('relay.saved', r.system.name));
+    else if (r.changed.length) lines.push(t('relay.edited', r.system.name, r.changed.join(', ')));
+    else lines.push(t('relay.unchanged', r.system.name));
     // Protected fields are ignored on update (auth included); on create only url, sid, client, env and auth are taken.
     const takenOnCreate = ['url', 'sid', 'client', 'env', ...(authTaken ? ['auth'] : [])];
     const ignored = PROTECTED_FIELDS.filter((k) => Object.hasOwn(args, k) && !(r.created && takenOnCreate.includes(k))
       && !(k === 'auth' && authNote));
-    if (ignored.length) lines.push(PROTECTED_NOTE);
-    if (authNote) lines.push(AUTH_NOTE);
-    if (Object.hasOwn(args, 'password')) lines.push('비번은 대화로 받지 않습니다. 입력한 비번은 저장하지 않았습니다.');
+    if (ignored.length) lines.push(t('relay.protectedNote'));
+    if (authNote) lines.push(t('relay.authNote'));
+    if (Object.hasOwn(args, 'password')) lines.push(t('relay.passwordNotTaken'));
     const n = nameInCommand(r.system.name);
     if (r.system.auth === 'cookie') {
-      lines.push(`쿠키는 터미널에서 rapia system cookie "${n}" 또는 rapia system login "${n}" 명령으로 받으세요.${nameNote(r.system.name)}`);
+      lines.push(t('relay.cookieHow', n, nameNote(r.system.name)));
     } else {
-      lines.push(`비번은 터미널에서 rapia system set-password "${n}" 명령으로 등록하세요.${nameNote(r.system.name)}`);
+      lines.push(t('relay.passwordHow', n, nameNote(r.system.name)));
     }
     if (r.created || r.changed.length) log.event('system_saved', { system: r.system.name, by: 'agent', created: r.created, changed: r.changed });
     return toolResult(lines.join('\n'));
@@ -329,8 +321,8 @@ export function createRelay(deps) {
       let restored = true;
       try { removeSystemById(system.id); } catch { restored = false; }
       if (made) { try { fs.rmSync(system.cookieFile, { force: true }); } catch { /* an empty file stays */ } }
-      const tail = restored ? '시스템을 등록하지 않았습니다.' : '등록 정보를 되돌리지 못했습니다. 터미널에서 rapia system list로 확인하세요.';
-      return `쿠키 파일을 준비하지 못했습니다(${(e && e.code) || '오류'}). ${tail}`;
+      const tail = t(restored ? 'relay.cookieFileRemoved' : 'relay.cookieFileKept');
+      return t('relay.cookieFileFailed', (e && e.code) || t('relay.errorWord'), tail);
     }
   }
 
@@ -344,10 +336,10 @@ export function createRelay(deps) {
 
   /** The secret readiness of a system: password stored (saml, basic) or session cookie present (cookie). */
   function readiness(s) {
-    if (s.auth === 'cookie') return hasSessionCookie(s.cookieFile) ? '쿠키 있음' : '쿠키 없음';
+    if (s.auth === 'cookie') return t(hasSessionCookie(s.cookieFile) ? 'relay.cookiePresent' : 'relay.cookieAbsent');
     let has = false;
     try { has = hasSecret(s.id); } catch { /* shown as none */ }
-    return has ? '비밀번호 등록됨' : '비밀번호 없음';
+    return t(has ? 'relay.passwordPresent' : 'relay.passwordAbsent');
   }
 
   /**
@@ -374,20 +366,20 @@ export function createRelay(deps) {
         if (r && !r.error && r.version) version = r.version;
       } catch { /* not installed */ }
     }
-    lines.push(version ? `vsp: 설치됨 (v${version})` : 'vsp: 설치 안 됨');
+    lines.push(version ? t('relay.setupVspInstalled', version) : t('relay.setupVspMissing'));
     // Judged from this relay's own PATH: a terminal opened from the same program has the same one.
-    if (pathHasDir(pathValueOf(env), shimDir(), platform)) lines.push('rapia 명령: 터미널에서 바로 쓸 수 있음');
+    if (pathHasDir(pathValueOf(env), shimDir(), platform)) lines.push(t('relay.setupCommandOk'));
     else {
-      lines.push(`rapia 명령: PATH에 없음 (전체 경로: ${pasteCommand(terminalCommandPath(platform), '', platform).trim()})`);
+      lines.push(t('relay.setupCommandNotOnPath', pasteCommand(terminalCommandPath(platform), '', platform).trim()));
       // The bare word rapia does not run yet, so the registration command is given ready to paste.
-      lines.push(`PATH 등록 명령: ${pasteCommand(terminalCommandPath(platform), 'setup path', platform)}`);
+      lines.push(t('relay.setupPathCommand', pasteCommand(terminalCommandPath(platform), 'setup path', platform)));
     }
-    if (systems.length === 0) lines.push('등록된 시스템: 없음');
+    if (systems.length === 0) lines.push(t('relay.setupNoSystems'));
     else {
-      lines.push(`등록된 시스템: ${systems.length}개`);
-      systems.forEach((s, i) => lines.push(`${i + 1}. ${s.name} · ${envShown(s.env)} · ${s.auth} · ${readiness(s)}${isConfirmed(s) ? '' : ' · 확인 전'}`));
+      lines.push(t('relay.setupSystemCount', systems.length));
+      systems.forEach((s, i) => lines.push(`${i + 1}. ${s.name} · ${envShown(s.env)} · ${s.auth} · ${readiness(s)}${isConfirmed(s) ? '' : t('relay.setupUnconfirmed')}`));
     }
-    lines.push(`현재 연결: ${mgr.current ? freshRecord(mgr.current.system).name : '없음'}`);
+    lines.push(t('relay.setupCurrent', mgr.current ? freshRecord(mgr.current.system).name : t('relay.none')));
     // Last: existing callers read the lines above by position.
     // The existing test pins the line count with no language chosen, so the unset line is not shown (see report).
     if (langSet()) lines.push(t('i18n.languageLine', lang()));
@@ -399,18 +391,18 @@ export function createRelay(deps) {
     const filter = {};
     if (scope === 'session') filter.session = log.session;
     else if (scope === 'today') { const d = new Date(now()); d.setHours(0, 0, 0, 0); filter.since = d; }
-    else if (scope !== 'all') return toolResult('scope는 session, today, all 중 하나여야 합니다.', true);
+    else if (scope !== 'all') return toolResult(t('relay.logScopeBad'), true);
     if (typeof args.system === 'string' && args.system !== '') filter.system = args.system;
     if (args.errorsOnly === true) filter.errorsOnly = true;
     if (args.writesOnly === true) filter.writesOnly = true;
     const n = Number(args.limit);
     filter.limit = Number.isInteger(n) && n > 0 ? Math.min(n, LOG_LIMIT_MAX) : LOG_LIMIT_DEFAULT;
     const events = readEvents(filter);
-    return toolResult(events.length ? events.map(formatEvent).join('\n') : '해당하는 로그가 없습니다.');
+    return toolResult(events.length ? events.map(formatEvent).join('\n') : t('relay.logNone'));
   }
 
   /** The first line of a result's text, cut short (a failed lookup's reason). */
-  const shortReason = (result) => (resultText(result).split(/\r?\n/).map((l) => l.trim()).find(Boolean) || '원인 불명').slice(0, 200);
+  const shortReason = (result) => (resultText(result).split(/\r?\n/).map((l) => l.trim()).find(Boolean) || t('relay.unknownReason')).slice(0, 200);
 
   /**
    * The owner and the transport target of a new transport request.
@@ -534,7 +526,7 @@ export function createRelay(deps) {
     if (conn.readOnly) return no(MSG.ctsReadOnly, 'read_only');
     if (!description) return no(MSG.ctsNoDescription, 'no_description');
     const pkg = typeof args.package === 'string' ? args.package.trim() : '';
-    if (!pkg) return no(CTS_PACKAGE_REQUIRED, 'no_package');
+    if (!pkg) return no(ctsPackageRequired(), 'no_package');
     const sap = universalToolName(conn.tools);
     if (!sap) return no(MSG.ctsUnsupported, 'no_cts_tool');
     const explicitTarget = typeof args.target === 'string' ? args.target.trim() : '';
@@ -544,8 +536,8 @@ export function createRelay(deps) {
     const withSaved = (textValue) => [textValue, ...saved].join('\n');
     // A failed lookup says so: the owner or target is not unknown, the list could not be read.
     if ((!owner || target === null) && failed) return no(withSaved(ctsLookupFailed(failed)), 'lookup_failed');
-    const ownerUnknown = owners.length > 1 ? `${CTS_OWNER_UNKNOWN}\n${ctsSeveralOwners(owners)}` : CTS_OWNER_UNKNOWN;
-    const targetUnknown = targets.length > 1 ? `${CTS_TARGET_UNKNOWN}\n${ctsSeveralTargets(targets)}` : CTS_TARGET_UNKNOWN;
+    const ownerUnknown = owners.length > 1 ? `${ctsOwnerUnknown()}\n${ctsSeveralOwners(owners)}` : ctsOwnerUnknown();
+    const targetUnknown = targets.length > 1 ? `${ctsTargetUnknown()}\n${ctsSeveralTargets(targets)}` : ctsTargetUnknown();
     // Both unknown: both are said at once, so the user is asked one time.
     if (!owner) return no(withSaved(target === null ? `${ownerUnknown}\n${targetUnknown}` : ownerUnknown), 'owner_unknown');
     if (target === null) return no(withSaved(targetUnknown), 'target_unknown');
@@ -621,8 +613,7 @@ export function createRelay(deps) {
     const given = typeof a.customer === 'string' ? a.customer.trim() : '';
     let out = r.text;
     if (!r.isError && connected && given && fold(given) !== fold(connected)) {
-      out = `주의: 연결된 시스템의 고객사(${connected})와 다른 고객사(${given})의 위키입니다. 사용자가 이 고객사를 말한 경우에만 쓰세요.
-${out}`;
+      out = `${t('relay.wikiOtherCustomer', connected, given)}\n${out}`;
     }
     const fields = { tool: 'rapia_wiki_find', ok: !r.isError };
     if (typeof r.found === 'number') fields.found = r.found;
@@ -638,14 +629,14 @@ ${out}`;
       if (hasFolder) r = { text: WORK_MSG.appBoth, isError: true };
       else {
         work.app = 'none';
-        r = { text: '이 대화는 앱 폴더 없이 작업한다고 정했습니다. 사용자가 폴더 없이 하라고 한 경우에만 이렇게 합니다.' };
+        r = { text: WORK_MSG.appNone };
       }
     } else {
       const c = checkAppFolder(args);
       if (c.isError) r = c;
       else {
         work.app = { rootReal: c.rootReal, dir: c.dir, folder: c.folder };
-        r = { text: `이 대화의 앱 폴더를 ${c.folder}(으)로 정했습니다.` };
+        r = { text: WORK_MSG.appSet(c.folder) };
       }
     }
     log.event('work_state', { tool: 'rapia_work_app', ok: !r.isError, app: work.app === 'none' ? 'none' : work.app ? work.app.folder : null });
@@ -667,7 +658,7 @@ ${out}`;
     work.cts = value;
     work.ctsSystemId = conn.system.id;
     log.event('work_state', { tool: 'rapia_work_cts', ok: true, system: conn.system.name, cts: value });
-    return toolResult(`이 작업의 CTS를 ${value}(으)로 정했습니다. 쓰기 도구의 transport에는 이 값을 넘기세요.`);
+    return toolResult(WORK_MSG.ctsSet(value));
   }
 
   /** rapia_work_names: { name, type } entries added to the registered new objects (all or nothing). */
@@ -679,7 +670,7 @@ ${out}`;
     }
     registerNames(work, r.entries);
     log.event('work_state', { tool: 'rapia_work_names', ok: true, count: work.names.size });
-    return toolResult(`등록한 새 오브젝트 이름: ${registeredList(work).join(', ')}`);
+    return toolResult(WORK_MSG.namesRegistered(registeredList(work).join(', ')));
   }
 
   /** rapia_ui_language: saves the display language; the answer is in the new language. */
@@ -728,7 +719,7 @@ ${out}`;
     await mgr.idle(); // a call that arrives during a switch waits for it
     const conn = mgr.current;
     const tool = params.name;
-    if (!conn) return refuse(null, tool, params.arguments, { text: NOT_CONNECTED, blocked: 'not_connected' });
+    if (!conn) return refuse(null, tool, params.arguments, { text: t('relay.notConnected'), blocked: 'not_connected' });
     const rule = applyTransportRule(tool, params.arguments, { readOnly: conn.readOnly, tools: conn.tools });
     if (rule.text) return refuse(conn, tool, params.arguments, rule);
     const forwarded = rule.args === params.arguments ? params : { ...params, arguments: rule.args };
@@ -793,7 +784,7 @@ ${out}`;
         write: false,
       });
     } catch (e) {
-      return { error: String((e && e.message) || '오류').slice(0, 200) };
+      return { error: String((e && e.message) || t('relay.errorWord')).slice(0, 200) };
     }
     if (!result || result.isError) return { error: shortReason(result) };
     if (mgr.current !== conn) return { error: WORK_MSG.connectionLost };
@@ -869,7 +860,7 @@ ${out}`;
           protocolVersion: p.protocolVersion,
           capabilities: { tools: { listChanged: true } },
           serverInfo: { name: 'rapia', version: RAPIA_VERSION },
-          instructions: INSTRUCTIONS,
+          instructions: instructions(),
         });
       }
       case 'ping':
@@ -886,7 +877,7 @@ ${out}`;
         return reply(msg.id, withRestartNote(msg.params.name, await onToolsCall(msg.params)));
       }
       default:
-        return replyError(msg.id, -32601, `지원하지 않는 메서드입니다: ${msg.method}`);
+        return replyError(msg.id, -32601, t('relay.methodUnsupported', msg.method));
     }
   }
 
@@ -913,7 +904,7 @@ ${out}`;
       await work;
     } catch (e) {
       log.event('relay_error', { method: msg.method, reason: redact(String(e && e.message)).slice(0, 300) });
-      replyError(msg.id, -32603, '중계 서버 내부 오류가 발생했습니다.');
+      replyError(msg.id, -32603, t('relay.internalError'));
     } finally {
       inflight.delete(work);
     }
@@ -921,7 +912,7 @@ ${out}`;
 
   const reader = createLineReader(
     (msg) => { handleMessage(msg).catch(() => {}); },
-    () => replyError(null, -32700, 'JSON 형식이 올바르지 않습니다.'),
+    () => replyError(null, -32700, t('relay.badJson')),
   );
   input.on('data', (chunk) => { try { reader.push(chunk); } catch { /* handlers catch their own errors */ } });
 

@@ -3,7 +3,8 @@ import fs from 'node:fs';
 import { getSecretRecord } from './secrets.mjs';
 import { validateSystem, nameInCommand, nameNote, isWritableRecord, confirmedInvalid } from './systems.mjs';
 import { callTimeoutSec } from './store.mjs';
-import { buildLaunch, PROBE } from './vsp-launch.mjs';
+import { buildLaunch, PROBE, NO_PASSWORD } from './vsp-launch.mjs';
+import { t } from './i18n/index.mjs';
 import { resultText, MSG } from './guards.mjs';
 
 export { callTimeoutSec };
@@ -70,18 +71,18 @@ export async function prepareConnection(opts) {
     const n = nameInCommand(system.name);
     // A broken confirmed value is repaired by rapia system edit (it asks the confirmation question).
     const edit = confirmedInvalid(system) ? `, rapia system edit "${n}"` : '';
-    throw new Error(`등록 정보가 올바르지 않아 연결하지 않았습니다: ${list}. 터미널에서 rapia system readonly "${n}" on|off, rapia system options "${n}" --${edit} 또는 rapia system add로 고치세요.${nameNote(system.name)}`);
+    throw new Error(t('relay.badRecord', list, n, edit, nameNote(system.name)));
   }
 
   const vsp = await resolveVsp();
-  if (!vsp || vsp.error) throw new Error(vsp && vsp.error ? vsp.error : 'vsp를 찾을 수 없습니다.');
+  if (!vsp || vsp.error) throw new Error(vsp && vsp.error ? vsp.error : t('relay.vspNotFound'));
 
   let secret = null;
   if (system.auth !== 'cookie') {
     const rec = getSecretRecord(system.id);
     // The password goes only to the address and account it was registered for.
     if (rec && (rec.url !== system.url || rec.user !== system.user)) {
-      throw new Error(`등록 뒤에 주소나 아이디가 바뀌었습니다. 터미널에서 rapia system set-password "${nameInCommand(system.name)}"으로 비번을 다시 등록하세요.${nameNote(system.name)}`);
+      throw new Error(t('relay.addressChanged', nameInCommand(system.name), nameNote(system.name)));
     }
     secret = rec ? rec.password : null;
   }
@@ -96,8 +97,8 @@ export async function prepareConnection(opts) {
   try {
     launch = buildLaunch(system, { vspPath: vsp.path, secret, baseEnv, forceReadOnly, transportsForCreate, ownerUser });
   } catch (e) {
-    if (e.message === '비번이 등록되지 않았습니다') {
-      throw new Error(`비번이 등록되지 않았습니다. 터미널에서 rapia system set-password "${nameInCommand(system.name)}" 명령으로 등록하세요.${nameNote(system.name)}`);
+    if (e.code === NO_PASSWORD) {
+      throw new Error(t('relay.noPassword', nameInCommand(system.name), nameNote(system.name)));
     }
     throw e;
   }
@@ -175,7 +176,7 @@ export async function startConnection(prepared, opts) {
     if (conn.tools.some((t) => t && t.name === PROBE.name)) {
       const r = await forwardCall({ name: PROBE.name, arguments: PROBE.arguments }, PROBE_TIMEOUT_MS);
       if (r && r.isError) {
-        const err = new Error(`연결 확인 조회가 실패했습니다: ${resultText(r) || '원인 불명'}`);
+        const err = new Error(t('relay.probeFailed', resultText(r) || t('relay.unknownReason')));
         err.probeText = resultText(r);
         throw err;
       }

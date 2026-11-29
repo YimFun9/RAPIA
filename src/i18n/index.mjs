@@ -58,3 +58,27 @@ export function tl(l, key, ...args) {
 export function t(key, ...args) {
   return tl(lang(), key, ...args);
 }
+
+/**
+ * A read-only object over one catalog area, for constants other modules import by name (MSG, WORK_MSG): a text entry
+ * reads the current language on every access, a function entry is called with its arguments. adapt maps an entry name
+ * to a function that turns the caller's arguments into the catalog function's arguments.
+ */
+export function view(area, adapt = {}) {
+  const names = () => Object.keys(catalogs.ko[area]);
+  return new Proxy(Object.create(null), {
+    get(_, name) {
+      if (typeof name !== 'string' || !Object.hasOwn(catalogs.ko[area], name)) return undefined;
+      const key = `${area}.${name}`;
+      if (typeof catalogs.ko[area][name] !== 'function') return t(key);
+      return (...args) => t(key, ...(adapt[name] ? adapt[name](...args) : args));
+    },
+    has: (_, name) => typeof name === 'string' && Object.hasOwn(catalogs.ko[area], name),
+    ownKeys: () => names(),
+    getOwnPropertyDescriptor: (_, name) => (typeof name === 'string' && Object.hasOwn(catalogs.ko[area], name)
+      ? { enumerable: true, configurable: true, writable: false, value: undefined } : undefined),
+    set: () => false,
+    defineProperty: () => false,
+    deleteProperty: () => false,
+  });
+}

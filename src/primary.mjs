@@ -2,6 +2,7 @@
 // forwarding of a tools/call (timeout, expiry, hint, result line). The relay runs two instances: the main
 // connection and the read-only secondary connection. Login-failure accounting is shared by both (same account).
 import { dataPath } from './paths.mjs';
+import { t } from './i18n/index.mjs';
 import { writeJsonAtomic } from './store.mjs';
 import { findSystem, listSystems, SYSTEMS_UNREADABLE, currentNameOf, isConfirmed } from './systems.mjs';
 import { prepareConnection, startConnection, callTimeoutSec } from './connection.mjs';
@@ -258,7 +259,7 @@ export function createConnectionManager(deps) {
     });
     if (!conn.alive) {
       await conn.stop();
-      const err = new Error(`vsp가 종료되었습니다.\n${conn.stderrTail()}`);
+      const err = new Error(`${t('relay.vspExited')}\n${conn.stderrTail()}`);
       err.stderrTail = conn.stderrTail();
       err.code = 'exit';
       throw err;
@@ -381,16 +382,16 @@ export function createConnectionManager(deps) {
     if (deps.beforeConnect) await deps.beforeConnect(system);
     const r = await switchTo(system);
     if (r.text !== undefined) return r.kept ? keep(r.text) : toolResult(r.text, true);
-    let msg = `${system.name} 연결됨 · ${sidClient(system)} · ${r.conn.readOnly ? '읽기 전용' : '쓰기 가능'}`;
+    let msg = t('relay.connected', system.name, sidClient(system), t(r.conn.readOnly ? 'relay.readOnly' : 'relay.writable'));
     if (!isConfirmed(system)) msg += MSG.unconfirmedTail;
-    if (log.verbose) msg += '\n자세한 로그가 켜져 있습니다.';
+    if (log.verbose) msg += `\n${t('relay.verboseOn')}`;
     return toolResult(msg);
   }
 
   async function disconnect() {
     await stopCurrent('user', { wait: true });
     notifyIfChanged();
-    return toolResult('연결을 끊었습니다');
+    return toolResult(t('relay.disconnected'));
   }
 
   /**

@@ -9,52 +9,54 @@ import { clearAuthFailures } from './authguard.mjs';
 import { isAuthRejectedText } from './expiry.mjs';
 import { failureText } from './primary.mjs';
 import { MSG, resultText } from './guards.mjs';
+import { t } from './i18n/index.mjs';
+import { SAP_TEXT } from './i18n/formats.mjs';
 
 export const CTS_TOOL = 'rapia_cts_create';
 
 /** Added to the timeout text: the request may exist although no answer came. */
-export const CTS_TIMEOUT_NOTE = 'CTS가 만들어졌을 수 있습니다. 다시 만들지 말고 사용자에게 ADT에서 확인해 달라고 하세요.';
+export const ctsTimeoutNote = () => t('cts.timeoutNote');
 
 /** The refusal for a creation without a package (vsp requires one). */
-export const CTS_PACKAGE_REQUIRED = '패키지가 필요합니다. 고치려는 오브젝트의 패키지를 SearchObject로 조회해 package로 넘기세요.';
+export const ctsPackageRequired = () => t('cts.packageRequired');
 
 /** The refusal when the SAP user id for the task owner is neither registered nor found. */
-export const CTS_OWNER_UNKNOWN = 'CTS 소유자로 쓸 SAP 사용자 ID를 알 수 없습니다. 사용자에게 SAP 사용자 ID(예: ADT의 Transport Organizer에 보이는 소유자)를 물어 rapia_system_save의 sapUser로 저장한 뒤 다시 시도하세요.';
+export const ctsOwnerUnknown = () => t('cts.ownerUnknown');
 
 /** Added when SAP still refused the task (empty or wrong owner). */
-export const ctsOwnerHint = (id) => `SAP가 CTS 작업(task) 소유자를 받아들이지 않았습니다. 등록된 SAP 사용자 ID(${id})가 맞는지 사용자에게 확인하세요.`;
+export const ctsOwnerHint = (id) => t('cts.ownerHint', id);
 
-/** Whether a creation answer is SAP's refusal of the task part (the owner). */
+/** Whether a creation answer is SAP's refusal of the task part (the owner). SAP's text is Korean on a Korean logon. */
 export function isTaskOwnerRefusal(textValue) {
-  return typeof textValue === 'string' && (textValue.includes('조건 점검 실패') || textValue.includes('tm:task'));
+  return typeof textValue === 'string' && (textValue.includes(SAP_TEXT.conditionCheckFailed) || textValue.includes('tm:task'));
 }
 
 /** The refusal when the transport target is neither given, registered nor found. */
-export const CTS_TARGET_UNKNOWN = 'CTS 대상을 알 수 없습니다. 사용자에게 CTS 대상(ADT의 Transport Organizer에서 요청이 놓이는 폴더 이름, 예: /XXX_ATO/)을 물어 rapia_system_save의 transportTarget으로 저장한 뒤 다시 시도하세요. 로컬 요청으로 만들려면 사용자가 그렇게 말한 경우에만 local: true를 넘기세요.';
+export const ctsTargetUnknown = () => t('cts.targetUnknown');
 
-/** Added to CTS_TARGET_UNKNOWN when the user's requests showed more than one target. */
-export const ctsSeveralTargets = (list) => `사용자의 기존 CTS에 여러 대상이 보입니다: ${list.join(', ')}`;
+/** Added to the target refusal when the user's requests showed more than one target. */
+export const ctsSeveralTargets = (list) => t('cts.severalTargets', list.join(', '));
 
-/** Added to CTS_OWNER_UNKNOWN when the user's requests showed more than one owner (nothing is guessed). */
-export const ctsSeveralOwners = (list) => `사용자의 기존 CTS에 여러 소유자가 보입니다: ${list.join(', ')}`;
+/** Added to the owner refusal when the user's requests showed more than one owner (nothing is guessed). */
+export const ctsSeveralOwners = (list) => t('cts.severalOwners', list.join(', '));
 
 /** The refusal when the ListTransports lookup itself failed (reason: its short answer or error code). */
-export const ctsLookupFailed = (reason) => `기존 CTS 목록(ListTransports)을 조회하지 못해 CTS 소유자나 대상을 정하지 못했습니다: ${reason}`;
+export const ctsLookupFailed = (reason) => t('cts.lookupFailed', reason);
 
 /** Lines added when this call found and saved a value from the user's existing requests. */
-export const ctsOwnerSaved = (id) => `CTS 소유자 ${id}(을)를 기존 CTS에서 찾아 저장했습니다. 본인 ID가 아니면 사용자에게 알리세요.`;
-export const ctsTargetSaved = (value) => `CTS 대상 ${value}(을)를 기존 CTS에서 찾아 저장했습니다.`;
+export const ctsOwnerSaved = (id) => t('cts.ownerSaved', id);
+export const ctsTargetSaved = (value) => t('cts.targetSaved', value);
 
-const targetShown = (target) => target || '없음(로컬 요청)';
+const targetShown = (target) => target || t('cts.noTarget');
 
 /** The answer line naming the target SAP reports for the created request (read back with GetTransport). */
-export const ctsTargetVerified = (actual) => `대상: ${targetShown(actual)} (SAP에서 확인)`;
+export const ctsTargetVerified = (actual) => t('cts.targetVerified', targetShown(actual));
 
 /** The answer line when the created request could not be read back: the requested target, marked as such. */
-export const ctsTargetUnverified = (requested) => `대상: ${targetShown(requested)} (SAP에서 확인하지 못함)`;
+export const ctsTargetUnverified = (requested) => t('cts.targetUnverified', targetShown(requested));
 
 /** Added when SAP reports another target than the one requested (a local request included). */
-export const ctsTargetMismatch = (requested, actual) => `[RAPIA 경고] 요청한 대상(${targetShown(requested)})과 실제 대상(${targetShown(actual)})이 다릅니다. 이 CTS를 쓰지 말고 즉시 사용자에게 알리세요.`;
+export const ctsTargetMismatch = (requested, actual) => t('cts.targetMismatch', targetShown(requested), targetShown(actual));
 
 /** True when two targets name the same thing (trimmed, any case; empty means local). */
 export function sameTarget(a, b) {
@@ -279,7 +281,7 @@ export function createCtsCreator(deps) {
           const { lines } = settle(system, e, reservation.reserved);
           if (e && e.code === 'timeout') {
             log.event('timeout', { system: system.name, tool: CTS_TOOL, sec, ...extra });
-            return { text: [MSG.timeout(CTS_TOOL, sec), CTS_TIMEOUT_NOTE, ...lines].join('\n') };
+            return { text: [MSG.timeout(CTS_TOOL, sec), ctsTimeoutNote(), ...lines].join('\n') };
           }
           return { text: [reasonOf(e), ...lines].join('\n') };
         }

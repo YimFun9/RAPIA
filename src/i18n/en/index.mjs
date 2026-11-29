@@ -5,5 +5,11 @@ import setup from './setup.mjs';
 import vsp from './vsp.mjs';
 import log from './log.mjs';
 import doctor from './doctor.mjs';
+import relay from './relay.mjs';
+import tools from './tools.mjs';
+import guards from './guards.mjs';
+import work from './work.mjs';
+import cts from './cts.mjs';
+import hooks from './hooks.mjs';
 
-export default { i18n, cli, systems, setup, vsp, log, doctor };
+export default { i18n, cli, systems, setup, vsp, log, doctor, relay, tools, guards, work, cts, hooks };
