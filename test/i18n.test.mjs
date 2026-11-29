@@ -163,11 +163,59 @@ test('a corrupt settings.json is read a bounded number of times and the error st
   }
 });
 
-/** Source text with comments removed. A comment starts at a line start or after whitespace or ; { } , so `//` inside a URL string stays. */
+/** Source text with comments blanked. Walks the source once so that `//` and `/*` inside strings, templates and regex literals are not taken for comments. */
 function stripComments(src) {
-  return src
-    .replace(/\/\*[\s\S]*?\*\//g, '')
-    .replace(/(^|[\s;{},])\/\/.*$/gm, '$1');
+  let i = 0;
+  let out = '';
+  const REGEX_AFTER = /(?:^|[(,=:[!&|?{};+\-*%<>~^])$|(?:^|[^\w$])(?:return|typeof|case|in|of|delete|void|throw|new|else|do)$/;
+  const copyQuoted = (q) => {
+    out += src[i++];
+    while (i < src.length && src[i] !== '\n') {
+      const c = src[i];
+      if (c === '\\') { out += c + (src[i + 1] ?? ''); i += 2; continue; }
+      out += c; i += 1;
+      if (c === q) return;
+    }
+  };
+  const copyRegex = () => {
+    let cls = false;
+    out += src[i++];
+    while (i < src.length && src[i] !== '\n') {
+      const c = src[i];
+      if (c === '\\') { out += c + (src[i + 1] ?? ''); i += 2; continue; }
+      out += c; i += 1;
+      if (c === '[') cls = true; else if (c === ']') cls = false; else if (c === '/' && !cls) break;
+    }
+    while (i < src.length && /[a-z]/i.test(src[i])) out += src[i++];
+  };
+  const template = () => {
+    out += src[i++];
+    while (i < src.length) {
+      const c = src[i];
+      if (c === '\\') { out += c + (src[i + 1] ?? ''); i += 2; continue; }
+      if (c === '`') { out += c; i += 1; return; }
+      if (c === '$' && src[i + 1] === '{') { out += '${'; i += 2; code(true); out += '}'; i += 1; continue; }
+      out += c; i += 1;
+    }
+  };
+  function code(inTpl) {
+    let depth = 0;
+    while (i < src.length) {
+      const c = src[i];
+      if (c === '/' && src[i + 1] === '/') { while (i < src.length && src[i] !== '\n') i += 1; continue; }
+      if (c === '/' && src[i + 1] === '*') { const e = src.indexOf('*/', i + 2); i = e < 0 ? src.length : e + 2; out += ' '; continue; }
+      if (c === "'" || c === '"') { copyQuoted(c); continue; }
+      if (c === '`') { template(); continue; }
+      if (c === '/' && REGEX_AFTER.test(out.trimEnd())) { copyRegex(); continue; }
+      if (inTpl) {
+        if (c === '{') depth += 1;
+        else if (c === '}') { if (depth === 0) return; depth -= 1; }
+      }
+      out += c; i += 1;
+    }
+  }
+  code(false);
+  return out;
 }
 
 function srcFiles(dir, out = []) {
@@ -221,4 +269,23 @@ test('README language section in both languages', () => {
   const en = rd('README.en.md');
   assert.ok(en.includes('rapia setup language en'));
   assert.equal(en.includes("RAPIA's messages, prompts and skills are in Korean"), false);
+});
+
+test('the no-Hangul check reads strings, templates and regexes before comments', () => {
+  const has = (s) => /[가-힣]/u.test(stripComments(s));
+  for (const bad of [
+    "const s = 'x // 한글';",
+    'const s = `a\n// 한글\nb`;',
+    String.raw`const r = /\/\*/; const k = '한글'; /* c */`,
+    "const g = '**/*.mjs'; const k = '한글'; /* c */",
+    'const s = `${a} // 한글`;',
+    'const s = `${ "한글" }`;',
+  ]) assert.equal(has(bad), true, bad);
+  for (const ok of [
+    '// 한글\nconst a = 1;',
+    'const a = 1; // 한글',
+    '/* 한글 */ const a = 1;',
+    '/**\n * 한글 설명\n * @param x\n */\nconst a = 1;',
+    "const u = 'https://x'; // 한글",
+  ]) assert.equal(has(ok), false, ok);
 });
