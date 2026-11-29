@@ -107,10 +107,10 @@ test('cts create: the cts doc and the cts skill describe the separate short logi
   assert.equal(guide.includes('`rapia_cts_create`로 CTS를 만드는 동작과'), false);
 });
 
-test('review 5 final round: plugin.json and package.json carry the same version 0.7.2', () => {
+test('plugin.json and package.json carry the same version 0.8.0', () => {
   const pkg = JSON.parse(read('package.json'));
   const plugin = JSON.parse(read('.claude-plugin/plugin.json'));
-  assert.equal(pkg.version, '0.7.2'); assert.equal(plugin.version, pkg.version);
+  assert.equal(pkg.version, '0.8.0'); assert.equal(plugin.version, pkg.version);
 });
 
 test('cts target: the cts doc and the skills say the target is found from existing requests, asked otherwise, local only on request', () => {
@@ -221,7 +221,8 @@ test('README planned updates: a section after the limits and before the docs, ma
   const start = t.indexOf('## 앞으로 추가할 것');
   assert.ok(start > t.indexOf('## 꼭 알아야 할 한계') && start < t.indexOf('## 문서'));
   const sec = t.slice(start, t.indexOf('## 문서'));
-  for (const s of ['아직 들어 있지 않습니다', 'openwiki', '네이밍 규칙', '템플릿']) assert.ok(sec.includes(s), s);
+  for (const s of ['아직 들어 있지 않습니다', '네이밍 규칙', '템플릿']) assert.ok(sec.includes(s), s);
+  assert.equal(sec.toLowerCase().includes('openwiki'), false);
   assert.equal(sec.includes('앱 폴더'), false);
 });
 
@@ -317,4 +318,18 @@ test('0.7.0 fix round 1: the docs state the type-aware name check, CloneObject, 
   const ws = docs['docs/workspace.md'];
   for (const s of ['`.xlsx .xls .xlsm .csv .tsv`', '`~/.vsp`', '`RAPIA_HOME`', '원래 파일을 지우지 못했습니다']) assert.ok(ws.includes(s), s);
   assert.equal(guide.includes('.tsv .txt'), false);
+});
+
+test('openwiki: README, workspace doc and commands doc describe the wiki folder and order', () => {
+  const t = docs['README.md'];
+  const start = t.indexOf('## OpenWiki 문서 참조');
+  assert.ok(start > t.indexOf('## 작업 폴더') && start < t.indexOf('## 앞으로 추가할 것'), 'section order');
+  const sec = t.slice(start, t.indexOf('\n## ', start + 1));
+  for (const s of ['### 좋은 점', '### 동작', '### 설정', 'https://github.com/langchain-ai/openwiki', 'npm install -g openwiki',
+    'Dev/Openwiki/', 'abapGit', '데이터', 'SAP에서 소스를 다시 읽']) assert.ok(sec.includes(s), s);
+  const intro = t.slice(0, t.indexOf('## 요구 사항'));
+  assert.ok(intro.includes('OpenWiki') && intro.includes('(#openwiki-문서-참조)'), 'intro mentions it');
+  const ws = read('docs/workspace.md');
+  for (const s of ['`rapia_wiki_find { root, customer, query }`', 'Dev/Openwiki/<고객사>/openwiki']) assert.ok(ws.includes(s), s);
+  assert.ok(read('docs/commands.md').includes('`rapia_wiki_find`'));
 });

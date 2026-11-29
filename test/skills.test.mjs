@@ -209,6 +209,15 @@ test('workspace skill: find first, ask before creating, file by-products, record
   assert.ok(t.indexOf('`rapia_app_find`를') < t.indexOf('`rapia_app_create`를') && t.indexOf('`rapia_app_create`를') < t.indexOf('`rapia_app_history`를'));
 });
 
+test('workspace skill: OpenWiki pages are read and answered from before SAP; data and writes go to SAP', () => {
+  const d = desc('workspace');
+  assert.ok(d.includes('OpenWiki'));
+  has('workspace', '## OpenWiki 문서 참조', '`rapia_wiki_find`', 'Dev/Openwiki/<고객사>/openwiki', '직접 답', '페이지 목록',
+    '<고객사> 위키 <날짜> 기준', '데이터', 'SAP에서 소스를 다시 읽', '오래됐을 수 있', '`openwiki_search`', '사용자가 직접');
+  const t = read('workspace');
+  assert.ok(t.indexOf('## 2. 앱 폴더 찾기') < t.indexOf('## OpenWiki 문서 참조') && t.indexOf('## OpenWiki 문서 참조') < t.indexOf('## 5. 끝나면 기록'));
+});
+
 test('review 5 W1, W2, W8: the workspace skill treats only the header as a link, lets the user choose, and handles a missing ID', () => {
   const t = read('workspace');
   has('workspace', '`- 프로그램 ID:` 줄뿐입니다', '`README에 이 ID가 나오는 폴더 (연결 미확인)`', '`프로그램을 알 수 없는 폴더`', '사용자에게 보여주고 고르게 합니다',
