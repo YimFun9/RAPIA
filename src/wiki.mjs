@@ -4,22 +4,14 @@
 // The answer is for the agent: it reads the pages and answers the user, it never hands them the list.
 import fs from 'node:fs';
 import path from 'node:path';
-import { realRoot, devDir, realInside, checkSegment, guarded, fail, fold, samePath, OUTSIDE, WorkspaceError } from './workspace.mjs';
+import { t, tl } from './i18n/index.mjs';
+import { realRoot, devDir, realInside, checkSegment, guarded, fail, fold, samePath, WorkspaceError } from './workspace.mjs';
 
 export const WIKI_DIR = 'Openwiki';
 const INNER_DIR = 'openwiki';
-export const NO_CUSTOMER = '고객사를 알 수 없습니다. 연결된 시스템에 고객사가 없으면 사용자에게 고객사를 물어 customer로 넘기세요.';
-export const noWiki = (customer, rel) => `${customer} 고객사의 위키가 없습니다(${rel}). SAP에서 조회하세요.`;
-const existingCustomers = (names) => `있는 고객사 폴더: ${names}. 등록된 고객사 이름과 폴더 이름이 다르면 사용자에게 알리세요.`;
-const NO_DOCS = '고객사 폴더는 있지만 OpenWiki 문서(openwiki 폴더)가 아직 없습니다. 사용자가 OpenWiki로 문서를 만들어야 합니다.';
-const linkedOut = (rel) => `위키 폴더(${rel})가 Dev 밖을 가리키는 링크라서 읽지 않았습니다. abapGit 저장소를 Dev/Openwiki/<고객사>에 직접 두세요.`;
-const linkedElsewhere = (rel) => `위키 폴더(${rel})가 다른 위치를 가리키는 링크라서 읽지 않았습니다. abapGit 저장소를 Dev/Openwiki/<고객사>에 직접 두세요.`;
-const brokenCustomer = (rel) => `고객사 폴더(${rel})가 폴더가 아니거나 끊어진 링크입니다. 사용자에게 알리세요.`;
-const BASIS = '답 끝에 "<고객사> 위키 <날짜> 기준"처럼 근거를 한 줄 붙이세요. 위키에 없거나 부족하면 SAP에서 조회하세요.';
-const ANSWER_NOTE = `이 페이지들을 읽고 사용자 질문에 직접 답하세요. 페이지 목록이나 경로를 사용자에게 넘기지 마세요. ${BASIS}`;
-const START_NOTE = `시작 페이지부터 읽고 사용자 질문에 직접 답하세요. ${BASIS}`;
-const NO_START_NOTE = `시작 페이지가 없습니다. 위키 폴더의 페이지를 둘러보고 사용자 질문에 직접 답하세요. ${BASIS}`;
-const FAILED = '위키 읽기';
+// NO_CUSTOMER is the Korean text (kept for tests); the code itself shows the current language.
+export const NO_CUSTOMER = tl('ko', 'wiki.noCustomer');
+export const noWiki = (customer, rel) => t('wiki.noWiki', customer, rel);
 
 // entries: files and folders looked at in the walk; pageBytes: the largest page searched; totalBytes: all pages searched.
 const LIMITS = { entries: 2000, pageBytes: 1024 * 1024, totalBytes: 64 * 1024 * 1024 };
@@ -33,7 +25,7 @@ const pad = (n) => String(n).padStart(2, '0');
 const dateOf = (ms) => { const d = new Date(ms); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
 const optionalString = (value, label) => {
   if (value === undefined || value === null) return '';
-  if (typeof value !== 'string') fail(`${label}는 문자열이어야 합니다.`);
+  if (typeof value !== 'string') fail(t('wiki.mustBeString', label));
   return value.trim();
 };
 
@@ -64,13 +56,13 @@ function childDir(parentReal, name, devReal, relParent) {
   try {
     real = realInside(path.join(parentReal, hit.name), devReal);
   } catch (e) {
-    if (e instanceof WorkspaceError && e.message === OUTSIDE) fail(linkedOut(rel));
+    if (e instanceof WorkspaceError && e.code === 'OUTSIDE') fail(t('wiki.linkedOut', rel));
     throw e;
   }
   let isDir = false;
   try { isDir = Boolean(real) && fs.statSync(real).isDirectory(); } catch { isDir = false; }
   if (!isDir) return { broken: true, name: hit.name };
-  if (!samePath(real, path.join(parentReal, hit.name))) fail(linkedElsewhere(rel));
+  if (!samePath(real, path.join(parentReal, hit.name))) fail(t('wiki.linkedElsewhere', rel));
   return { real, name: hit.name };
 }
 
@@ -137,7 +129,7 @@ function mtimeOf(dir, names) {
   return null;
 }
 
-const listed = (items) => (items.length > MAX_LISTED ? `${items.slice(0, MAX_LISTED).join(', ')} 외 ${items.length - MAX_LISTED}개` : items.join(', '));
+const listed = (items) => (items.length > MAX_LISTED ? `${items.slice(0, MAX_LISTED).join(', ')} ${t('wiki.moreItems', items.length - MAX_LISTED)}` : items.join(', '));
 
 /**
  * rapia_wiki_find. customer: given, else the connected system's. query: matched ignoring case against every line.
@@ -151,9 +143,9 @@ export function findWiki({ root, customer, query } = {}, { connectedCustomer = n
     const given = optionalString(customer, 'customer');
     const q = optionalString(query, 'query');
     const cust = given || (typeof connectedCustomer === 'string' ? connectedCustomer.trim() : '');
-    if (!cust) return { text: NO_CUSTOMER, isError: true };
+    if (!cust) return { text: t('wiki.noCustomer'), isError: true };
     const why = checkSegment(cust);
-    if (why) fail(`customer에 쓸 수 없는 값입니다: ${JSON.stringify(cust)} (${why})`);
+    if (why) fail(t('wiki.badCustomer', JSON.stringify(cust), why));
     const missing = (extra) => ({ text: [noWiki(cust, `Dev/${WIKI_DIR}/${cust}/${INNER_DIR}`), ...(extra ? [extra] : [])].join('\n'), found: 0 });
     const devReal = devDir(rootReal);
     if (!devReal) return missing();
@@ -161,16 +153,16 @@ export function findWiki({ root, customer, query } = {}, { connectedCustomer = n
     if (!top || top.broken) return missing();
     const topRel = `Dev/${top.name}`;
     const custDir = childDir(top.real, cust, devReal, topRel);
-    if (custDir && custDir.broken) return missing(brokenCustomer(`${topRel}/${custDir.name}`));
+    if (custDir && custDir.broken) return missing(t('wiki.brokenCustomer', `${topRel}/${custDir.name}`));
     if (!custDir) {
       const others = folderNames(top.real);
       if (!others.length) return missing();
-      const shown = others.length > MAX_CUSTOMERS ? `${others.slice(0, MAX_CUSTOMERS).join(', ')} 외 ${others.length - MAX_CUSTOMERS}개` : others.join(', ');
-      return missing(existingCustomers(shown));
+      const shown = others.length > MAX_CUSTOMERS ? `${others.slice(0, MAX_CUSTOMERS).join(', ')} ${t('wiki.moreItems', others.length - MAX_CUSTOMERS)}` : others.join(', ');
+      return missing(t('wiki.existingCustomers', shown));
     }
     const custRel = `${topRel}/${custDir.name}`;
     const wiki = childDir(custDir.real, INNER_DIR, devReal, custRel);
-    if (!wiki || wiki.broken) return missing(NO_DOCS);
+    if (!wiki || wiki.broken) return missing(t('wiki.noDocs'));
     const rel = `${custRel}/${wiki.name}`;
     const dir = wiki.real;
 
@@ -178,9 +170,9 @@ export function findWiki({ root, customer, query } = {}, { connectedCustomer = n
     const start = startPage(dir);
     const updated = mtimeOf(dir, ['.last-update.json', 'log.md'])
       ?? (list.length ? Math.max(...list.map((p) => p.mtime)) : null);
-    const lines = [`위키: ${rel}`, `시작 페이지: ${start ? `${rel}/${start}` : '없음'}`, `마지막 갱신: ${updated === null ? '알 수 없음' : dateOf(updated)}`];
+    const lines = [t('wiki.wikiLine', rel), t('wiki.startLine', start ? `${rel}/${start}` : t('wiki.none')), t('wiki.updatedLine', updated === null ? t('wiki.unknown') : dateOf(updated))];
     const notes = [];
-    if (cut) notes.push(`참고: 파일이 많아 앞 ${lim.entries}개 항목만 봤습니다.`);
+    if (cut) notes.push(t('wiki.noteCut', lim.entries));
     let found = 0;
     if (q) {
       const Q = fold(q);
@@ -199,22 +191,22 @@ export function findWiki({ root, customer, query } = {}, { connectedCustomer = n
       }
       hits.sort((a, b) => b.count - a.count || a.rel.localeCompare(b.rel));
       found = hits.length;
-      if (big.length) notes.push(`참고: 1 MiB를 넘어 검색하지 않은 페이지 ${big.length}개: ${listed(big)}`);
-      if (overBudget) notes.push(`참고: 읽은 양이 많아 페이지 ${overBudget}개는 검색하지 않았습니다.`);
+      if (big.length) notes.push(t('wiki.noteBig', big.length, listed(big)));
+      if (overBudget) notes.push(t('wiki.noteOverBudget', overBudget));
       if (!hits.length) {
-        lines.push(`"${q}"이(가) 나오는 페이지가 없습니다. 시작 페이지를 읽어 보고, 없으면 SAP에서 조회하세요.`, ...notes);
+        lines.push(t('wiki.noHit', q), ...notes);
       } else {
-        lines.push(`"${q}"이(가) 나오는 페이지 ${hits.length}개 (많이 나오는 순):`);
+        lines.push(t('wiki.hitsHead', q, hits.length));
         hits.slice(0, MAX_PAGES).forEach((h, i) => {
           const first = h.first.length > LINE_MAX ? `${h.first.slice(0, LINE_MAX)}…` : h.first;
-          lines.push(`${i + 1}. ${rel}/${h.rel} (${h.count}줄) — ${first}`);
+          lines.push(t('wiki.hitLine', i + 1, `${rel}/${h.rel}`, h.count, first));
         });
-        if (hits.length > MAX_PAGES) lines.push(`외 ${hits.length - MAX_PAGES}개`);
-        lines.push(...notes, ANSWER_NOTE);
+        if (hits.length > MAX_PAGES) lines.push(t('wiki.moreItems', hits.length - MAX_PAGES));
+        lines.push(...notes, t('wiki.answerNote'));
       }
     } else {
-      lines.push(...notes, start ? START_NOTE : NO_START_NOTE);
+      lines.push(...notes, t(start ? 'wiki.startNote' : 'wiki.noStartNote'));
     }
     return { text: lines.join('\n'), found };
-  }, FAILED);
+  }, t('wiki.failedWhat'));
 }

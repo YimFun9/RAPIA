@@ -11,5 +11,7 @@ import guards from './guards.mjs';
 import work from './work.mjs';
 import cts from './cts.mjs';
 import hooks from './hooks.mjs';
+import workspace from './workspace.mjs';
+import wiki from './wiki.mjs';
 
-export default { i18n, cli, systems, setup, vsp, log, doctor, relay, tools, guards, work, cts, hooks };
+export default { i18n, cli, systems, setup, vsp, log, doctor, relay, tools, guards, work, cts, hooks, workspace, wiki };

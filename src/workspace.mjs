@@ -4,27 +4,21 @@
 // files this module creates are made with an exclusive create, so nothing that exists is ever replaced.
 import fs from 'node:fs';
 import path from 'node:path';
+import { t, tl, lang } from './i18n/index.mjs';
+import { README_LABELS, README_SECTIONS, HISTORY, historyLangOf } from './i18n/formats.mjs';
 
-export const NO_APPS = '앱 폴더가 아직 없습니다.';
-export const ROOT_INVALID = 'root는 작업 폴더의 절대 경로여야 하고, 그 폴더가 있어야 합니다.';
-const DEV_LINK = 'Dev 폴더가 다른 위치를 가리키는 링크이거나 폴더가 아니라서 쓰지 않습니다.';
-export const UNC_ROOT = '네트워크 공유 폴더는 작업 폴더로 쓸 수 없습니다.';
-export const OUTSIDE = 'Dev 폴더 밖을 가리키는 경로라서 거절했습니다.';
-export const OPENWIKI_NOT_APP = 'Dev/Openwiki는 OpenWiki 문서 자리라서 앱 폴더로 쓸 수 없습니다.';
-const FOLDER_FORM = 'folder는 rapia_app_find가 돌려준 경로(예: Dev/ACME-매출정산)여야 합니다.';
-const UNKNOWN_SECTION = '프로그램을 알 수 없는 폴더';
-const CANDIDATE_FOR_ID = 'README에 이 ID가 나오는 폴더 (연결 미확인)';
-const CANDIDATE_ANY = 'README에 프로그램 ID가 나오는 폴더 (연결 미확인)';
-const SAME_CUSTOMER_LINKED = '같은 고객사의 폴더가 이미 이 프로그램에 연결돼 있습니다: ';
-const OTHERS_NOTE = '참고: 이 ID가 나오는 다른 폴더';
+// The exported messages below are the Korean texts (kept for tests); the code itself shows t() of the current language.
+export const NO_APPS = tl('ko', 'workspace.noApps');
+export const ROOT_INVALID = tl('ko', 'workspace.rootInvalid');
+export const UNC_ROOT = tl('ko', 'workspace.uncRoot');
+export const OUTSIDE = tl('ko', 'workspace.outside');
+export const OPENWIKI_NOT_APP = tl('ko', 'workspace.openwikiNotApp');
 const UNKNOWN_NAMES_MAX = 30;
-const hardLinked = (rel) => `이력 파일이 다른 위치와 하드 링크로 이어져 있어 쓰지 않았습니다: ${rel}`;
-const notUtf8 = (rel) => `이력 파일이 UTF-8이 아니어서 추가하지 않았습니다: ${rel}. UTF-8로 저장한 뒤 다시 시도하세요.`;
 
-export const README_HEADER_SECTIONS = ['## 목적', '## 오브젝트 구조', '## 주요 필터와 필드', '## 사용 방법'];
+export const README_HEADER_SECTIONS = README_SECTIONS.ko;
 const HISTORY_NAMES = ['HISTORY.md', '변경이력.md', 'CHANGELOG.md'];
 const NEW_HISTORY = 'HISTORY.md';
-const HISTORY_HEAD = ['# 변경 이력', '', '기록 형식: `## 날짜 한 줄 제목` 아래에 무엇을, 왜, CTS, 오브젝트를 적습니다. 새 기록은 맨 아래에 추가합니다.', ''];
+const historyHead = (l) => [HISTORY[l].title, '', HISTORY[l].guide, ''];
 const README_LINES = 40;
 const README_BYTES = 64 * 1024;
 
@@ -42,8 +36,11 @@ const FORBIDDEN_RE = /[<>:"/\\|?*\p{Cc}\p{Cf}]/u;
 // Device names Windows reserves, also with an extension (CON.txt) and with superscript digits (COM1 written small).
 const RESERVED_RE = /^(CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[0-9¹²³]|LPT[0-9¹²³])(\..*)?$/i;
 
-export class WorkspaceError extends Error {}
-export const fail = (text) => { throw new WorkspaceError(text); };
+// code: a stable name of the refusal (OUTSIDE), for callers that must tell it apart whatever the language.
+export class WorkspaceError extends Error {
+  constructor(message, code) { super(message); this.code = code; }
+}
+export const fail = (text, code) => { throw new WorkspaceError(text, code); };
 
 export const isWin = process.platform === 'win32';
 export const fold = (s) => String(s).normalize('NFC').toLowerCase();
@@ -51,18 +48,18 @@ export const samePath = (a, b) => (isWin ? fold(a) === fold(b) : a === b);
 
 /** Why name cannot be one file or folder name, or null when it can. */
 export function checkSegment(name) {
-  if (typeof name !== 'string' || name.length === 0 || name.trim().length === 0) return '비어 있음';
-  if (name === '.' || name === '..') return '. 이나 ..';
-  if (FORBIDDEN_RE.test(name)) return '윈도우가 파일 이름에 금지한 문자';
-  if (/[. ]$/.test(name)) return '끝에 점이나 공백';
-  if (RESERVED_RE.test(name)) return '윈도우 예약 이름';
-  if (name.length > 255) return '너무 긺';
+  if (typeof name !== 'string' || name.length === 0 || name.trim().length === 0) return t('workspace.segEmpty');
+  if (name === '.' || name === '..') return t('workspace.segDots');
+  if (FORBIDDEN_RE.test(name)) return t('workspace.segForbidden');
+  if (/[. ]$/.test(name)) return t('workspace.segTrailing');
+  if (RESERVED_RE.test(name)) return t('workspace.segReserved');
+  if (name.length > 255) return t('workspace.segTooLong');
   return null;
 }
 
 function segmentOrFail(label, value) {
   const why = checkSegment(value);
-  if (why) fail(`${label}에 쓸 수 없는 값입니다: ${JSON.stringify(String(value ?? ''))} (${why})`);
+  if (why) fail(t('workspace.badValue', label, JSON.stringify(String(value ?? '')), why));
   return value;
 }
 
@@ -75,17 +72,17 @@ function inside(child, parent) {
 /** The real path of an existing working folder, or ROOT_INVALID. */
 export function realRoot(root) {
   // A network share is refused before any file call, so no connection to another host is ever opened.
-  if (typeof root === 'string' && /^[\\/]{2}/.test(root)) fail(UNC_ROOT);
-  if (typeof root !== 'string' || root === '' || !path.isAbsolute(root)) fail(ROOT_INVALID);
-  if (isWin && !/^[a-z]:[\\/]/i.test(root)) fail(ROOT_INVALID); // rooted without a drive
+  if (typeof root === 'string' && /^[\\/]{2}/.test(root)) fail(t('workspace.uncRoot'));
+  if (typeof root !== 'string' || root === '' || !path.isAbsolute(root)) fail(t('workspace.rootInvalid'));
+  if (isWin && !/^[a-z]:[\\/]/i.test(root)) fail(t('workspace.rootInvalid')); // rooted without a drive
   let real;
   try {
     real = fs.realpathSync.native(root);
-    if (/^[\\/]{2}/.test(real)) fail(UNC_ROOT); // a drive letter mapped to a share
-    if (!fs.statSync(real).isDirectory()) fail(ROOT_INVALID);
+    if (/^[\\/]{2}/.test(real)) fail(t('workspace.uncRoot')); // a drive letter mapped to a share
+    if (!fs.statSync(real).isDirectory()) fail(t('workspace.rootInvalid'));
   } catch (e) {
     if (e instanceof WorkspaceError) throw e;
-    fail(ROOT_INVALID);
+    fail(t('workspace.rootInvalid'));
   }
   return real;
 }
@@ -105,9 +102,9 @@ export function devDir(rootReal, { create = false } = {}) {
     fs.mkdirSync(dev);
     st = fs.lstatSync(dev);
   }
-  if (st.isSymbolicLink() || !st.isDirectory()) fail(DEV_LINK);
+  if (st.isSymbolicLink() || !st.isDirectory()) fail(t('workspace.devLink'));
   const real = fs.realpathSync.native(dev);
-  if (!samePath(real, dev)) fail(DEV_LINK);
+  if (!samePath(real, dev)) fail(t('workspace.devLink'));
   return real;
 }
 
@@ -118,7 +115,7 @@ export function realInside(p, devReal) {
     if (e.code === 'ENOENT') return null;
     throw e;
   }
-  if (!inside(real, devReal)) fail(OUTSIDE);
+  if (!inside(real, devReal)) fail(t('workspace.outside'), 'OUTSIDE');
   return real;
 }
 
@@ -150,19 +147,19 @@ const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /**
  * What a README says about its folder.
- * linked: the IDs of the header line `- 프로그램 ID: ...` (the only thing that links a folder to a program).
- * customer: the header line `- 고객사: ...`, or null.
+ * linked: the IDs of the header line `- 프로그램 ID: ...` or `- Program ID: ...` (the only thing that links a folder to a
+ * program). customer: the header line `- 고객사: ...` or `- Customer: ...`, or null.
  * shapes: the ID-shaped words of every other line; mentions: shapes plus the exact IDs looked for (wantedIds) that
  * appear there as a whole word, without the linked IDs. A mention makes the folder a candidate, never a link.
  */
 export function readmeInfo(lines, wantedIds) {
-  const fieldAt = (label) => {
-    const re = new RegExp(`^-\\s*${escapeRe(label)}:\\s*(.*)$`);
+  const fieldAt = (labels) => {
+    const re = new RegExp(`^-\\s*(?:${labels.map(escapeRe).join('|')}):\\s*(.*)$`);
     for (let i = 0; i < lines.length; i++) { const m = re.exec(lines[i].trim()); if (m) return { i, value: m[1].trim() }; }
     return null;
   };
-  const idLine = fieldAt('프로그램 ID');
-  const cust = fieldAt('고객사');
+  const idLine = fieldAt(README_LABELS.programIds);
+  const cust = fieldAt(README_LABELS.customer);
   const linked = idLine ? [...new Set(idLine.value.split(',').map((x) => x.trim().toUpperCase()).filter(Boolean))] : [];
   const text = lines.filter((_, i) => !idLine || i !== idLine.i).join('\n');
   const shapes = new Set((text.match(ID_SHAPE_RE) || []).map((x) => x.toUpperCase()));
@@ -225,16 +222,17 @@ const relOf = (devReal, name) => `${path.basename(devReal)}/${name}`;
 /** One numbered block per folder; the linked IDs and the mentioned IDs each only when there are some. */
 function describe(devReal, list, { mentions = false, dataFiles = false } = {}) {
   return list.map((a, i) => {
-    const lines = [`${i + 1}. ${relOf(devReal, a.name)}`, `   고객사: ${a.customer || '알 수 없음'}`];
-    if (a.linked.length) lines.push(`   프로그램 ID: ${a.linked.join(', ')}`);
-    if (mentions && a.mentions.length) lines.push(`   README에 나오는 ID: ${a.mentions.join(', ')}`);
-    lines.push(`   이력 파일: ${a.history || '없음'}`, `   README: ${a.readme ? '있음' : '없음'}`,
-      `   하위 폴더: ${a.subfolders.length ? a.subfolders.join(', ') : '없음'}`);
+    const none = t('workspace.none');
+    const lines = [`${i + 1}. ${relOf(devReal, a.name)}`, t('workspace.descCustomer', a.customer || t('workspace.unknown'))];
+    if (a.linked.length) lines.push(t('workspace.descIds', a.linked.join(', ')));
+    if (mentions && a.mentions.length) lines.push(t('workspace.descMentions', a.mentions.join(', ')));
+    lines.push(t('workspace.descHistory', a.history || none), t('workspace.descReadme', a.readme ? t('workspace.yes') : none),
+      t('workspace.descSubfolders', a.subfolders.length ? a.subfolders.join(', ') : none));
     if (dataFiles) {
       const odd = unnamedDataFiles(devReal, a.name);
       if (odd.length) {
-        lines.push(`   ${DATA_ODD_HEAD}`, ...odd.slice(0, DATA_ODD_MAX).map((n) => `   - ${n}`));
-        if (odd.length > DATA_ODD_MAX) lines.push(`   외 ${odd.length - DATA_ODD_MAX}개`);
+        lines.push(`   ${t('workspace.dataOddHead')}`, ...odd.slice(0, DATA_ODD_MAX).map((n) => `   - ${n}`));
+        if (odd.length > DATA_ODD_MAX) lines.push(`   ${t('workspace.moreItems', odd.length - DATA_ODD_MAX)}`);
       }
     }
     return lines.join('\n');
@@ -244,7 +242,6 @@ function describe(devReal, list, { mentions = false, dataFiles = false } = {}) {
 // Verification data files: the extensions rapia_app_file takes and the name they get.
 export const DATA_EXTS = ['.xlsx', '.xls', '.xlsm', '.csv', '.tsv'];
 export const DATA_NAME_RE = /^\[[^\]]+\]-(DEV|QA|PRD)-.+-\d{4}-\d{2}-\d{2}( \(\d+\))?\.[A-Za-z0-9]+$/;
-const DATA_ODD_HEAD = '이름 형식이 아닌 검증 데이터 파일:';
 const DATA_ODD_MAX = 20;
 export const isDataExt = (name) => DATA_EXTS.includes(path.extname(name).toLowerCase());
 
@@ -277,12 +274,12 @@ function unnamedDataFiles(devReal, name) {
 }
 
 /** Run fn and turn a WorkspaceError (or any other failure) into an error answer; what names the work that failed. */
-export function guarded(fn, what = '앱 폴더 작업') {
+export function guarded(fn, what = t('workspace.failedDefault')) {
   try {
     return fn();
   } catch (e) {
     if (e instanceof WorkspaceError) return { text: e.message, isError: true };
-    return { text: `${what}에 실패했습니다(${(e && e.code) || '오류'}).`, isError: true };
+    return { text: t('workspace.failedWith', what, (e && e.code) || t('workspace.errorWord')), isError: true };
   }
 }
 
@@ -295,10 +292,10 @@ export function findApps({ root, query }) {
     const rootReal = realRoot(root);
     const q = typeof query === 'string' ? query.trim() : '';
     const devReal = devDir(rootReal);
-    if (!devReal) return { text: NO_APPS, found: 0 };
+    if (!devReal) return { text: t('workspace.noApps'), found: 0 };
     const idSearch = Boolean(q) && LOOKS_LIKE_ID_RE.test(q);
     const all = scan(devReal, idSearch ? [q] : []);
-    if (all.length === 0) return { text: NO_APPS, found: 0 };
+    if (all.length === 0) return { text: t('workspace.noApps'), found: 0 };
     const Q = q.toUpperCase();
     const byName = (a) => Boolean(q) && fold(a.name).includes(fold(q));
     let linked;
@@ -319,17 +316,17 @@ export function findApps({ root, query }) {
       candidates = all.filter((a) => !a.linked.length && a.mentions.length && byName(a));
       unknown = all.filter((a) => a.unknown && byName(a));
     }
-    if (!linked.length && !candidates.length && !unknown.length) return { text: `"${q}"에 맞는 앱 폴더가 없습니다.`, found: 0 };
+    if (!linked.length && !candidates.length && !unknown.length) return { text: t('workspace.noMatch', q), found: 0 };
     const parts = [];
-    if (linked.length) parts.push(`앱 폴더 ${linked.length}개`, ...describe(devReal, linked, { dataFiles: true }));
+    if (linked.length) parts.push(t('workspace.appFoldersCount', linked.length), ...describe(devReal, linked, { dataFiles: true }));
     if (candidates.length) {
-      parts.push(`${idSearch ? CANDIDATE_FOR_ID : CANDIDATE_ANY} ${candidates.length}개`, ...describe(devReal, candidates, { mentions: !idSearch }));
+      parts.push(t(idSearch ? 'workspace.candidateForId' : 'workspace.candidateAny', candidates.length), ...describe(devReal, candidates, { mentions: !idSearch }));
     }
     if (unknown.length && idSearch) {
-      parts.push(`${UNKNOWN_SECTION} ${unknown.length}개`, ...unknown.slice(0, UNKNOWN_NAMES_MAX).map((a) => `- ${relOf(devReal, a.name)}`));
-      if (unknown.length > UNKNOWN_NAMES_MAX) parts.push(`외 ${unknown.length - UNKNOWN_NAMES_MAX}개`);
+      parts.push(t('workspace.unknownSection', unknown.length), ...unknown.slice(0, UNKNOWN_NAMES_MAX).map((a) => `- ${relOf(devReal, a.name)}`));
+      if (unknown.length > UNKNOWN_NAMES_MAX) parts.push(t('workspace.moreItems', unknown.length - UNKNOWN_NAMES_MAX));
     } else if (unknown.length) {
-      parts.push(`${UNKNOWN_SECTION} ${unknown.length}개`, ...describe(devReal, unknown));
+      parts.push(t('workspace.unknownSection', unknown.length), ...describe(devReal, unknown));
     }
     return { text: parts.join('\n'), found: linked.length + candidates.length + unknown.length };
   });
@@ -363,22 +360,22 @@ export function createApp({ root, customer, name, programIds, package: pkg }) {
     // Taken as given (not trimmed): a value with a space or dot at the end is refused, never silently changed.
     const c = typeof customer === 'string' ? customer : '';
     const n = typeof name === 'string' ? name : '';
-    segmentOrFail('고객사(customer)', c);
-    segmentOrFail('앱 한글명(name)', n);
-    if (/^\s/.test(c) || /^\s/.test(n)) fail('고객사와 앱 한글명은 공백으로 시작할 수 없습니다.');
-    const folderName = segmentOrFail('폴더 이름', `${c}-${n}`);
+    segmentOrFail(t('workspace.labelCustomer'), c);
+    segmentOrFail(t('workspace.labelName'), n);
+    if (/^\s/.test(c) || /^\s/.test(n)) fail(t('workspace.noLeadingSpace'));
+    const folderName = segmentOrFail(t('workspace.labelFolderName'), `${c}-${n}`);
     // An empty list is a new development without a program ID yet: the header line stays empty.
     const list = programIds === undefined || programIds === null ? [] : programIds;
-    if (!Array.isArray(list)) fail('programIds는 프로그램 ID의 목록이어야 합니다. 아직 없으면 빈 목록을 넘기세요.');
+    if (!Array.isArray(list)) fail(t('workspace.idsNotList'));
     const ids = [];
     for (const raw of list) {
       const v = typeof raw === 'string' ? raw.trim() : '';
-      if (!PROGRAM_ID_RE.test(v)) fail(`프로그램 ID로 쓸 수 없는 값입니다: ${JSON.stringify(String(raw ?? ''))}`);
+      if (!PROGRAM_ID_RE.test(v)) fail(t('workspace.badProgramId', JSON.stringify(String(raw ?? ''))));
       if (!ids.includes(v.toUpperCase())) ids.push(v.toUpperCase());
     }
     const p = typeof pkg === 'string' ? pkg.trim() : '';
-    if (pkg !== undefined && pkg !== null && typeof pkg !== 'string') fail('패키지(package)는 문자열이어야 합니다.');
-    if (p && !PACKAGE_RE.test(p)) fail(`패키지로 쓸 수 없는 값입니다: ${JSON.stringify(p)}`);
+    if (pkg !== undefined && pkg !== null && typeof pkg !== 'string') fail(t('workspace.packageNotString'));
+    if (p && !PACKAGE_RE.test(p)) fail(t('workspace.badPackage', JSON.stringify(p)));
 
     const existing = devDir(rootReal);
     const others = []; // folders of another customer linked to an ID, and folders whose README mentions one
@@ -386,24 +383,26 @@ export function createApp({ root, customer, name, programIds, package: pkg }) {
       const all = scan(existing, ids);
       const same = all.find((a) => fold(a.name) === fold(folderName))
         || fs.readdirSync(existing).find((x) => fold(x) === fold(folderName));
-      if (same) fail(`같은 이름의 앱 폴더가 이미 있습니다: ${relOf(existing, typeof same === 'string' ? same : same.name)}`);
+      if (same) fail(t('workspace.sameNameExists', relOf(existing, typeof same === 'string' ? same : same.name)));
       const sameCustomer = (a) => a.headerCustomer !== null && fold(a.headerCustomer.trim()) === fold(c.trim());
       for (const a of all) {
         const linkedHere = ids.some((id) => a.linked.includes(id));
-        if (linkedHere && sameCustomer(a)) fail(`${SAME_CUSTOMER_LINKED}${relOf(existing, a.name)}`);
-        if (linkedHere) others.push(`- ${relOf(existing, a.name)} (고객사 ${a.customer || '알 수 없음'}, 연결됨)`);
-        else if (ids.some((id) => a.mentions.includes(id))) others.push(`- ${relOf(existing, a.name)} (고객사 ${a.customer || '알 수 없음'}, README에 나옴)`);
+        if (linkedHere && sameCustomer(a)) fail(t('workspace.sameCustomerLinked', relOf(existing, a.name)));
+        if (linkedHere) others.push(t('workspace.otherLinked', relOf(existing, a.name), a.customer || t('workspace.unknown')));
+        else if (ids.some((id) => a.mentions.includes(id))) others.push(t('workspace.otherMentioned', relOf(existing, a.name), a.customer || t('workspace.unknown')));
       }
     }
     const devReal = existing || devDir(rootReal, { create: true });
     const dir = path.join(devReal, folderName);
     fs.mkdirSync(dir); // fails when something appeared meanwhile
-    if (!inside(fs.realpathSync.native(dir), devReal)) fail(OUTSIDE);
-    const readme = [`# ${n}`, '', `- 고객사: ${c}`, ids.length ? `- 프로그램 ID: ${ids.join(', ')}` : '- 프로그램 ID:',
-      p ? `- 패키지: ${p.toUpperCase()}` : '- 패키지:', `- 이력 파일: ${NEW_HISTORY}`, '', ...README_HEADER_SECTIONS.flatMap((s) => [s, ''])].join('\n');
+    if (!inside(fs.realpathSync.native(dir), devReal)) fail(t('workspace.outside'), 'OUTSIDE');
+    const l = lang();
+    const lab = (key) => README_LABELS[key][l === 'en' ? 1 : 0];
+    const readme = [`# ${n}`, '', `- ${lab('customer')}: ${c}`, ids.length ? `- ${lab('programIds')}: ${ids.join(', ')}` : `- ${lab('programIds')}:`,
+      p ? `- ${lab('package')}: ${p.toUpperCase()}` : `- ${lab('package')}:`, `- ${lab('history')}: ${NEW_HISTORY}`, '', ...README_SECTIONS[l].flatMap((s) => [s, ''])].join('\n');
     const made = [];
     try {
-      for (const [file, content] of [['README.md', readme], [NEW_HISTORY, HISTORY_HEAD.join('\n')]]) {
+      for (const [file, content] of [['README.md', readme], [NEW_HISTORY, historyHead(l).join('\n')]]) {
         createNewFile(path.join(dir, file), content);
         made.push(path.join(dir, file));
       }
@@ -414,8 +413,8 @@ export function createApp({ root, customer, name, programIds, package: pkg }) {
       throw e;
     }
     const rel = relOf(devReal, folderName);
-    const lines = [`앱 폴더를 만들었습니다: ${rel}`, `만든 파일: README.md, ${NEW_HISTORY}`];
-    if (others.length) lines.push(OTHERS_NOTE, ...others);
+    const lines = [t('workspace.created', rel), t('workspace.createdFiles', NEW_HISTORY)];
+    if (others.length) lines.push(t('workspace.othersNote'), ...others);
     return { text: lines.join('\n'), folder: rel };
   });
 }
@@ -431,10 +430,10 @@ export function validDate(s) {
 
 /** The app folder name of a folder argument of the form Dev/<name> (either slash), or FOLDER_FORM. */
 function folderNameOf(folder) {
-  if (typeof folder !== 'string') fail(FOLDER_FORM);
+  if (typeof folder !== 'string') fail(t('workspace.folderForm'));
   const parts = folder.trim().split(/[\\/]/);
-  if (parts.length !== 2 || fold(parts[0]) !== 'dev') fail(FOLDER_FORM);
-  if (fold(parts[1]) === 'openwiki') fail(OPENWIKI_NOT_APP);
+  if (parts.length !== 2 || fold(parts[0]) !== 'dev') fail(t('workspace.folderForm'));
+  if (fold(parts[1]) === 'openwiki') fail(t('workspace.openwikiNotApp'));
   return segmentOrFail('folder', parts[1]);
 }
 
@@ -453,6 +452,7 @@ function historyShape(file) {
     eol: content.includes('\r\n') ? '\r\n' : '\n',
     empty: content.length === 0,
     endsWithBreak: content.endsWith('\n'),
+    content,
   };
 }
 
@@ -463,15 +463,15 @@ function historyShape(file) {
  */
 export function appendHistory(args, { now = () => new Date() } = {}) {
   return guarded(() => {
-    const { root, folder, date, title, what, why, transport, objects } = args || {};
+    const { root, folder, date, what, why, transport, objects } = args || {};
     const rootReal = realRoot(root);
     const name = folderNameOf(folder);
-    const t = oneLine(title);
+    const title = oneLine(args.title);
     const w = oneLine(what);
     const y = oneLine(why);
-    if (!t) fail('title(한 줄 제목)이 비어 있습니다.');
-    if (!w) fail('what(무엇을)이 비어 있습니다.');
-    if (!y) fail('why(왜)가 비어 있습니다.');
+    if (!title) fail(t('workspace.titleEmpty'));
+    if (!w) fail(t('workspace.whatEmpty'));
+    if (!y) fail(t('workspace.whyEmpty'));
     let day;
     if (date === undefined || date === null || date === '') {
       const d = now();
@@ -479,33 +479,39 @@ export function appendHistory(args, { now = () => new Date() } = {}) {
     } else if (typeof date === 'string' && validDate(date.trim())) {
       day = date.trim();
     } else {
-      fail('date는 YYYY-MM-DD 형식의 날짜여야 합니다.');
+      fail(t('workspace.dateForm'));
     }
-    const cts = oneLine(transport) || '없음';
+    const ctsText = oneLine(transport);
     const objList = (Array.isArray(objects) ? objects : objects === undefined || objects === null ? [] : [objects])
       .map(oneLine).filter(Boolean);
 
     const devReal = devDir(rootReal);
     const rel = devReal ? relOf(devReal, name) : `Dev/${name}`;
     const dir = devReal ? realInside(path.join(devReal, name), devReal) : null;
-    if (!dir || !fs.statSync(dir).isDirectory()) fail(`앱 폴더가 없습니다: ${rel}`);
-    if (!samePath(path.dirname(dir), devReal)) fail(OUTSIDE);
-    if (fold(path.basename(dir)) === 'openwiki') fail(OPENWIKI_NOT_APP); // also when reached through a link
-    const body = [`## ${day} ${t}`, '', `- 무엇을: ${w}`, `- 왜: ${y}`, `- CTS: ${cts}`, `- 오브젝트: ${objList.length ? objList.join(', ') : '없음'}`];
+    if (!dir || !fs.statSync(dir).isDirectory()) fail(t('workspace.noAppFolder', rel));
+    if (!samePath(path.dirname(dir), devReal)) fail(t('workspace.outside'), 'OUTSIDE');
+    if (fold(path.basename(dir)) === 'openwiki') fail(t('workspace.openwikiNotApp')); // also when reached through a link
+    // An entry is written in the language of the file it joins; a new file in the current language.
+    const entry = (hl) => {
+      const h = HISTORY[hl];
+      return [`## ${day} ${title}`, '', `- ${h.what}: ${w}`, `- ${h.why}: ${y}`, `- ${h.cts}: ${ctsText || h.none}`, `- ${h.objects}: ${objList.length ? objList.join(', ') : h.none}`];
+    };
 
     const existingName = fileNamed(dir, HISTORY_NAMES);
     if (!existingName) {
-      createNewFile(path.join(dir, NEW_HISTORY), [...HISTORY_HEAD, ...body, ''].join('\n'));
-      return { text: `${rel}/${NEW_HISTORY}에 기록을 추가했습니다: ${day} ${t}\n(이력 파일이 없어 ${NEW_HISTORY}를 새로 만들었습니다.)`, folder: rel, file: NEW_HISTORY };
+      const hl = lang();
+      createNewFile(path.join(dir, NEW_HISTORY), [...historyHead(hl), ...entry(hl), ''].join('\n'));
+      return { text: `${t('workspace.historyAdded', rel, NEW_HISTORY, day, title)}\n${t('workspace.historyCreatedNote', NEW_HISTORY)}`, folder: rel, file: NEW_HISTORY };
     }
     const file = realInside(path.join(dir, existingName), devReal);
-    if (!file || !fs.statSync(file).isFile()) fail(OUTSIDE);
+    if (!file || !fs.statSync(file).isFile()) fail(t('workspace.outside'), 'OUTSIDE');
     const shown = `${rel}/${existingName}`;
     // A hard link passes the path check but may be the same file as one outside Dev.
-    if (fs.statSync(file).nlink > 1) fail(hardLinked(shown));
+    if (fs.statSync(file).nlink > 1) fail(t('workspace.hardLinked', shown));
     const shape = historyShape(file);
-    if (!shape) fail(notUtf8(shown));
-    const { eol, empty, endsWithBreak } = shape;
+    if (!shape) fail(t('workspace.notUtf8', shown));
+    const { eol, empty, endsWithBreak, content } = shape;
+    const body = entry(historyLangOf(content) ?? lang());
     const lead = empty ? '' : endsWithBreak ? eol : eol + eol;
     const fd = fs.openSync(file, 'a'); // append only: existing bytes are never touched
     try {
@@ -513,7 +519,7 @@ export function appendHistory(args, { now = () => new Date() } = {}) {
     } finally {
       fs.closeSync(fd);
     }
-    return { text: `${rel}/${existingName}에 기록을 추가했습니다: ${day} ${t}`, folder: rel, file: existingName };
+    return { text: t('workspace.historyAdded', rel, existingName, day, title), folder: rel, file: existingName };
   });
 }
 
@@ -524,9 +530,9 @@ export function appDirOf(root, folder) {
   const devReal = devDir(rootReal);
   const rel = devReal ? relOf(devReal, name) : `Dev/${name}`;
   const dir = devReal ? realInside(path.join(devReal, name), devReal) : null;
-  if (!dir || !fs.statSync(dir).isDirectory()) fail(`앱 폴더가 없습니다: ${rel}`);
-  if (!samePath(path.dirname(dir), devReal)) fail(OUTSIDE);
-  if (fold(path.basename(dir)) === 'openwiki') fail(OPENWIKI_NOT_APP); // also when reached through a link
+  if (!dir || !fs.statSync(dir).isDirectory()) fail(t('workspace.noAppFolder', rel));
+  if (!samePath(path.dirname(dir), devReal)) fail(t('workspace.outside'), 'OUTSIDE');
+  if (fold(path.basename(dir)) === 'openwiki') fail(t('workspace.openwikiNotApp')); // also when reached through a link
   return { rootReal, devReal, dir, rel, name };
 }
 
