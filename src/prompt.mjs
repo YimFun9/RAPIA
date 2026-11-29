@@ -52,7 +52,6 @@ function drainTty(input, raw, ms = DRAIN_MS) {
       input.removeListener('data', onData);
       resolve();
     }, ms);
-    if (typeof timer.unref === 'function') timer.unref();
   });
 }
 
