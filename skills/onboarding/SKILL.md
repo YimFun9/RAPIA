@@ -117,7 +117,7 @@ vsp가 `설치 안 됨`일 때만 묻습니다: `1단계. vsp를 설치할까요
 | PATH 등록 명령: | PATH registration command: | 응답 |
 | 비밀번호 없음 | no password | 응답 |
 | 쿠키 없음 | no cookie | 응답 |
-| 3단계. 이제 직접 연결해 보겠습니다. 먼저 /rapia:list 를 실행해 보세요. | Step 3. Now let us connect. First run /rapia:list. | 말 |
+| 3단계. 이제 직접 연결해 보겠습니다. 먼저 /rapia:list 를 실행해 보세요. | Step 3. Now try connecting yourself. First run /rapia:list. | 말 |
 | 목록에서 번호를 확인하셨으면 /rapia:connect <번호> 를 실행해 보세요. | Once you have the number from the list, run /rapia:connect <number>. | 말 |
 | 터미널에서 확인하기 전이라 읽기 전용 | read-only until confirmed in a terminal | 응답 |
 | 연결을 확인해 보겠습니다. | Let me check the connection. | 말 |
@@ -126,3 +126,6 @@ vsp가 `설치 안 됨`일 때만 묻습니다: `1단계. vsp를 설치할까요
 | 다른 시스템을 등록하려면 /rapia:onboarding 을 다시 실행하세요. | To register another system, run /rapia:onboarding again. | 말 |
 | 비밀번호나 쿠키는 터미널에서 | Passwords and cookies go in the terminal | 말 |
 | 응답별 처리 | Handling by response | 말 |
+| 등록된 시스템과 번호 보기 | See the registered systems and their numbers | 말 |
+| 연결하거나 다른 시스템으로 바꾸기 | Connect or switch to another system | 말 |
+| SAP에 쓰기 전에는 에이전트가 먼저 사용할 CTS를 묻습니다. | Before writing to SAP, the agent first asks which CTS to use. | 말 |

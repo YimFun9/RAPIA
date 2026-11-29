@@ -55,3 +55,4 @@ description: 사용자가 SAP 시스템에 연결하거나 다른 시스템으�
 | 등록 정보가 올바르지 않아 | The registration is not valid | 응답 |
 | 읽기 전용으로 등록돼 있습니다 | This system is registered as read-only | 응답 |
 | QA에서 ○○를 조회해도 될까요? | May I look up ○○ on QA? | 말 |
+| 사용자가 요청한 QA 이관 확인 | QA transport check requested by the user | 말 |

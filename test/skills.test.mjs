@@ -281,7 +281,7 @@ const HANGUL = /[가-힣]/;
 const NOT_A_PHRASE = [
   /^(rapia |& |\$env|set "|--|\/rapia|;|PATH=)/, /^Dev\/[^ ]*$/, /^Dev\/고객사-앱 한글명\/$/, /^<[^>]*>$/,
   /^(해|했어|진행해|반영해|확인해봐|봐줘|~하고 싶어|~해야 하는데|다시 연결해|2번에 연결해|QA에서 확인해봐|출고 금액에 고정자산 항목 추가|ZCL_X의 메서드 M에서 상수 10을 20으로 바꿔)$/,
-  /^와 제어 문자/, /^스펙 3\.2절 /, /^ZACME_R_ORDER_ITEM /, /^사용자가 요청한 QA 이관 확인$/,
+  /^와 제어 문자/, /^QA 검증데이터$/, // an existing folder name to recognize, not text to say
 ];
 const splitSkill = (n) => {
   const t = read(n);
@@ -308,7 +308,8 @@ test('every skill has the language rule and an English phrases table', () => {
     assert.ok(t.includes(LANG_RULE), `${n}: language rule`);
     assert.ok(t.includes(`\n${PHRASES_HEAD}\n`), `${n}: heading`);
     assert.ok(splitSkill(n).table.includes(TABLE_HEADER), `${n}: table header`);
-    assert.ok(t.indexOf(LANG_RULE) < t.indexOf('\n## ') || n === 'systems' || t.indexOf(LANG_RULE) < t.indexOf(PHRASES_HEAD), `${n}: rule placement`);
+    const afterTitle = t.slice(t.search(/^# /m)).replace(/^[^\n]*\n/, '');
+    assert.ok(afterTitle.startsWith(`\n${LANG_RULE}\n`), `${n}: the rule paragraph must follow the title line`);
     for (const r of rowsOf(splitSkill(n).table)) assert.ok(r.en && ['말', '응답'].includes(r.kind), `${n}: bad row ${r.ko}`);
   }
 });
@@ -332,9 +333,9 @@ test('quoted responses match the English catalog', async () => {
   walk(catalogs.en);
   for (const n of names) {
     for (const r of rowsOf(splitSkill(n).table).filter((x) => x.kind === '응답')) {
-      const piece = r.en.split(/<[^>]*>|\.\.\./).map((s) => s.trim()).sort((a, b) => b.length - a.length)[0];
-      assert.ok(piece.length >= 3, `${n}: too short ${r.en}`);
-      assert.ok(texts.some((t) => t.includes(piece)), `${n}: not in the en catalog: ${piece}`);
+      const pieces = r.en.split(/<[^>]*>|\.\.\./).map((s) => s.trim()).filter((s) => s.length >= 3);
+      assert.ok(pieces.length > 0, `${n}: too short ${r.en}`);
+      for (const piece of pieces) assert.ok(texts.some((t) => t.includes(piece)), `${n}: not in the en catalog: ${piece}`);
     }
   }
 });

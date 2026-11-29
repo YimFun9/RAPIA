@@ -82,3 +82,5 @@ SAP에 쓰기 전에 무엇을 어떻게 바꿀지 사용자에게 보여주고,
 | 이미 있는 오브젝트인지 확인하지 못해 | Could not check whether | 응답 |
 | 계획에 적는 것 | What goes in the plan | 말 |
 | 새 오브젝트 이름 | New object names | 말 |
+| 스펙 3.2절 "출고 금액에 고정자산 항목 추가" | Spec section 3.2 "Add a fixed-asset item to the shipment amount" | 말 |
+| ZACME_R_ORDER_ITEM (CDS 뷰, 패키지 ZACME0010, 기존 ZACME_R_ORDER_HEAD와 같은 규칙) | ZACME_R_ORDER_ITEM (CDS view, package ZACME0010, same pattern as existing ZACME_R_ORDER_HEAD) | 말 |

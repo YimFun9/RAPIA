@@ -139,6 +139,8 @@ SAP에서 무엇을 바꾼 작업이나 남겨 둘 결과가 나온 작업이 �
 The README header for an existing README is written by hand in the language that README is already written in (Korean labels for a Korean README). New folders are created by `rapia_app_create` in the current language. English template:
 
 ```
+# <app name>
+
 - Customer: <customer>
 - Program ID: <IDs, comma-separated>
 - Package: <package, empty if unknown>
@@ -159,7 +161,6 @@ The README header for an existing README is written by hand in the language that
 | [RAPIA] 작업이 끝나면 rapia_app_history로 이력을 기록하세요 | [RAPIA] When the work is done, record the history with rapia_app_history | 응답 |
 | <고객사> 위키 <날짜> 기준 | <customer> wiki as of <date> | 말 |
 | 마지막 갱신 | Last updated | 응답 |
-| QA 검증데이터 | QA verification data | 말 |
 | 이름 형식이 아닌 검증 데이터 파일: | Verification data files not following the name format: | 응답 |
 | 원래 이름 -> 새 이름 | original name -> new name | 말 |
 | 원래 이름 -> 새 경로 | original name -> new path | 말 |
