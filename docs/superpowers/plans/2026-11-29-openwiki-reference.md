@@ -156,12 +156,17 @@ git commit -m "feat: rapia_wiki_find tool and instructions: program questions re
 **정해진 값:**
 - 스킬 description 끝에 추가: `프로그램 구조나 로직을 묻는 질문에 답하기 전에 그 고객사의 OpenWiki 문서를 찾을 때도 사용`
 - 스킬 새 절 `## OpenWiki 문서 참조`(앱 폴더를 읽은 뒤, 기록 절 앞)에 담을 규칙: 폴더 위치; `rapia_wiki_find`를 `{ root, query }`로 부르고 customer는 연결이 없거나 사용자가 다른 고객사를 말했을 때만 넘김; 돌려받은 페이지를 읽고 **사용자 질문에 직접 답하며 페이지 목록을 넘기지 않음**; 답 끝에 `<고객사> 위키 <날짜> 기준` 한 줄; 위키에 없거나 부족하면 SAP 조회; 데이터 질문은 위키를 쓰지 않음; SAP에 쓰기 전에는 SAP 소스를 다시 읽음; 위키와 SAP 소스가 다르면 위키가 오래됐을 수 있다고 알림; OpenWiki 도구(`openwiki_search`, `openwiki_read`)가 있으면 추가로 써도 됨; 위키 생성과 갱신은 사용자가 함.
-- README `## 작업 폴더` 끝 문단: 고객사 소스를 abapGit으로 `Dev/Openwiki/<고객사>/`에 받아 OpenWiki로 문서화해 두면, 프로그램 질문에 에이전트가 SAP보다 먼저 그 문서를 읽고 답한다; 데이터는 SAP에서 확인하고, 쓰기 전에는 SAP 소스를 다시 읽는다; 위키 생성과 갱신은 사용자가 한다.
+- README 새 절 `## OpenWiki 문서 참조` (`## 작업 폴더` 바로 다음). 세 소절:
+  - `### 좋은 점`: 이미 만든 프로그램의 구조, 로직, 오브젝트 관계를 물으면 SAP에 연결해 소스를 하나씩 읽는 대신 정리된 문서를 읽고 바로 답한다(빠르고, 연결 없이도 답할 수 있고, SAP 호출이 줄어든다). 문서 내용은 소스 줄 근거를 갖고 있다.
+  - `### 동작`: 질문 종류별 순서를 목록으로 — 프로그램 질문은 앱 폴더 → 그 고객사의 OpenWiki → (없거나 부족하거나 지금 상태가 필요할 때만) SAP; 답 끝에 `ACME 위키 2026-11-20 기준` 같은 근거 한 줄; 사용자에게 문서 목록이 아니라 답을 준다; 데이터 확인은 SAP; SAP에 쓰기 전에는 SAP에서 소스를 다시 읽는다; 위키와 SAP 소스가 다르면 위키가 오래됐을 수 있다고 알려준다; 고객사는 연결된 시스템의 고객사로 정해지고, 다른 고객사의 위키는 사용자가 말할 때만 읽는다.
+  - `### 설정`: (1) OpenWiki 설치 `npm install -g openwiki` (선택 도구, `rapia doctor`가 설치와 새 버전을 확인), 저장소 링크 <https://github.com/langchain-ai/openwiki>; (2) 폴더 구조를 코드 블록 트리로 — `<작업 폴더>/Dev/` 아래 앱 폴더들과 `Openwiki/<고객사>/`(abapGit 저장소, 그 안에 OpenWiki가 만든 `openwiki/`); (3) Eclipse ADT의 abapGit으로 고객사 소스를 `Dev/Openwiki/<고객사>/`에 받는다(고객사마다 저장소 하나); (4) 그 폴더에서 OpenWiki로 문서를 만들고, 소스가 바뀌면 갱신한다(명령은 OpenWiki README 참고); (5) 고객사 폴더 이름은 `rapia system` 등록의 고객사와 같게(대소문자 무관). RAPIA는 위키를 만들거나 갱신하지 않는다.
+- README `## 작업 폴더`의 폴더 설명에 `Dev/Openwiki`는 앱 폴더가 아니라 위키 자리라는 한 줄.
+- README 첫 소개 문단 다음 목록이나 문장에 OpenWiki 참조를 한 줄 언급하고 새 절로 링크.
 
 - [ ] **Step 1: 테스트 수정과 추가**
   - `test/docs.test.mjs` `README planned updates`: `'openwiki'`를 기대 목록에서 빼고 `assert.equal(sec.includes('openwiki'), false)` 추가.
   - 버전 테스트: 제목과 값 `0.8.0`.
-  - 새 테스트 `openwiki: README, workspace doc and commands doc describe the wiki folder and order`: `README.md`의 `## 작업 폴더` 절에 `Dev/Openwiki/`, `SAP보다 먼저`; `docs/workspace.md`에 `rapia_wiki_find { root, customer, query }`, `Dev/Openwiki/<고객사>/openwiki`; `docs/commands.md`에 `rapia_wiki_find`.
+  - 새 테스트 `openwiki: README, workspace doc and commands doc describe the wiki folder and order`: `README.md`에 `## OpenWiki 문서 참조`가 `## 작업 폴더` 다음, `## 앞으로 추가할 것` 앞에 있고 그 절에 `### 좋은 점`, `### 동작`, `### 설정`, `https://github.com/langchain-ai/openwiki`, `npm install -g openwiki`, `Dev/Openwiki/`, `abapGit`, `데이터`, `SAP에서 소스를 다시 읽`; `docs/workspace.md`에 `rapia_wiki_find { root, customer, query }`, `Dev/Openwiki/<고객사>/openwiki`; `docs/commands.md`에 `rapia_wiki_find`.
   - `test/skills.test.mjs`에 `has('workspace', '`rapia_wiki_find`', 'Dev/Openwiki/', '직접 답', '위키 <날짜> 기준', '데이터', 'SAP에서 소스를 다시 읽')` 형태의 검사 추가(기존 `has` 헬퍼 사용).
 
 - [ ] **Step 2: 실패 확인**
