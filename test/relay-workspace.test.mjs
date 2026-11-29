@@ -109,3 +109,14 @@ test('wiki tool: uses the connected system\'s customer; a customer other than th
   const other = await call(h, 'rapia_wiki_find', { root, customer: 'BETA', query: 'ZSD0100' });
   assert.ok(text(other).startsWith('주의: 연결된 시스템의 고객사(ACME)와 다른 고객사(BETA)의 위키입니다. 사용자가 이 고객사를 말한 경우에만 쓰세요.\n위키: Dev/Openwiki/BETA/openwiki'), text(other));
 });
+
+test('wiki tool: the same Korean customer in another Unicode form gets no warning', async () => {
+  const h = await harness({ FAKE_VSP_TOOLS: 'SearchObject,GetSource' }); await h.init();
+  h.addSystem({ name: 'd', customer: '한국상사'.normalize('NFC') }, 'pw');
+  assert.match(text(await call(h, 'rapia_connect', { system: 'd' })), /연결됨/);
+  const root = tempDir('rapia-wiki-root-');
+  wikiPage(root, '한국상사'.normalize('NFC'), 'index.md', 'ZSD0100\n');
+  const r = await call(h, 'rapia_wiki_find', { root, customer: '한국상사'.normalize('NFD'), query: 'ZSD0100' });
+  assert.equal(r.result.isError, undefined, text(r));
+  assert.equal(text(r).startsWith('주의:'), false, text(r));
+});

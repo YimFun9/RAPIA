@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { findWiki, NO_CUSTOMER, noWiki } from '../src/wiki.mjs';
+import { guarded } from '../src/workspace.mjs';
 
 const dirs = [];
 afterEach(() => {
@@ -64,7 +65,7 @@ test('a missing wiki says so and points to SAP', () => {
   put(path.join(wikiOf(root, 'ACME'), 'index.md'), 'x\n');
   const r = findWiki({ root, customer: 'BETA', query: 'ZSD0100' });
   assert.equal(r.isError, undefined); assert.equal(r.found, 0);
-  assert.equal(r.text, noWiki('BETA', 'Dev/Openwiki/BETA/openwiki'));
+  assert.ok(r.text.startsWith(noWiki('BETA', 'Dev/Openwiki/BETA/openwiki')), r.text);
   assert.equal(noWiki('BETA', 'Dev/Openwiki/BETA/openwiki'), 'BETA 고객사의 위키가 없습니다(Dev/Openwiki/BETA/openwiki). SAP에서 조회하세요.');
   const noDev = fs.mkdtempSync(path.join(os.tmpdir(), 'rapia-wiki-'));
   dirs.push(noDev);
@@ -83,7 +84,7 @@ test('no match says so; empty query only gives the location', () => {
   assert.equal(lines.length, 4, loc.text);
   assert.equal(lines[0], '위키: Dev/Openwiki/ACME/openwiki');
   assert.ok(lines[2].startsWith('마지막 갱신: '));
-  assert.ok(lines[3].startsWith('이 페이지들을 읽고'));
+  assert.ok(lines[3].startsWith('시작 페이지부터 읽고'));
 });
 
 test('start page falls back to index.md, last update from .last-update.json then log.md', () => {
@@ -123,7 +124,7 @@ test('big files are skipped', () => {
   put(path.join(w, 'big.md'), Buffer.alloc(1024 * 1024 + 1, 'ZSD0100\n'));
   put(path.join(w, 'small.md'), 'ZSD0100\n');
   const r = findWiki({ root, customer: 'ACME', query: 'ZSD0100' });
-  assert.equal(r.found, 1); assert.equal(r.text.includes('big.md'), false);
+  assert.equal(r.found, 1); assert.equal(/^\d+\. .*big\.md/m.test(r.text), false, r.text);
 });
 
 test('a customer that is not one folder name is refused', () => {
@@ -184,4 +185,100 @@ test('a junction from one customer\'s wiki to another customer\'s wiki is not fo
   const r = findWiki({ root, customer: 'ACME', query: 'ZSD0100' });
   assert.equal(r.isError, undefined, r.text); assert.equal(r.found, 1, r.text);
   assert.equal(r.text.includes('secret'), false, r.text);
+});
+
+// ---------- review minors ----------
+
+test('a missing customer folder lists the customer folders that exist', () => {
+  const root = work();
+  put(path.join(wikiOf(root, 'ACME Korea'), 'index.md'), 'x\n');
+  fs.mkdirSync(path.join(root, 'Dev', 'Openwiki', 'BETA'), { recursive: true });
+  const r = findWiki({ root, customer: 'ACME', query: 'x' });
+  assert.equal(r.isError, undefined); assert.equal(r.found, 0);
+  assert.equal(r.text, `${noWiki('ACME', 'Dev/Openwiki/ACME/openwiki')}\n있는 고객사 폴더: ACME Korea, BETA. 등록된 고객사 이름과 폴더 이름이 다르면 사용자에게 알리세요.`);
+});
+
+test('a customer folder without an openwiki folder says the documents are not made yet', () => {
+  const root = work();
+  put(path.join(root, 'Dev', 'Openwiki', 'ACME', 'src', 'zsd0100.prog.abap'), 'x\n');
+  const r = findWiki({ root, customer: 'ACME', query: 'x' });
+  assert.equal(r.isError, undefined); assert.equal(r.found, 0);
+  assert.equal(r.text, `${noWiki('ACME', 'Dev/Openwiki/ACME/openwiki')}\n고객사 폴더는 있지만 OpenWiki 문서(openwiki 폴더)가 아직 없습니다. 사용자가 OpenWiki로 문서를 만들어야 합니다.`);
+});
+
+test('a wiki folder that is a link to a place outside Dev is refused with its own message', () => {
+  const root = work();
+  const outside = path.join(root, 'clone');
+  put(path.join(outside, 'openwiki', 'index.md'), 'ZSD0100\n');
+  fs.mkdirSync(path.join(root, 'Dev', 'Openwiki'), { recursive: true });
+  fs.symlinkSync(outside, path.join(root, 'Dev', 'Openwiki', 'ACME'), 'junction');
+  const r = findWiki({ root, customer: 'ACME', query: 'ZSD0100' });
+  assert.equal(r.isError, true);
+  assert.equal(r.text, '위키 폴더(Dev/Openwiki/ACME)가 Dev 밖을 가리키는 링크라서 읽지 않았습니다. abapGit 저장소를 Dev/Openwiki/<고객사>에 직접 두세요.');
+});
+
+test('guarded names the work that failed; the wiki says 위키 읽기', () => {
+  const boom = () => { throw Object.assign(new Error('x'), { code: 'EBOOM' }); };
+  assert.equal(guarded(boom).text, '앱 폴더 작업에 실패했습니다(EBOOM).');
+  assert.equal(guarded(boom, '위키 읽기').text, '위키 읽기에 실패했습니다(EBOOM).');
+  assert.equal(guarded(boom, '위키 읽기').isError, true);
+});
+
+test('skipped big pages and a hit file cap are reported', () => {
+  const root = work();
+  const w = wikiOf(root);
+  put(path.join(w, 'big.md'), Buffer.alloc(1024 * 1024 + 1, 'ZSD0100\n'));
+  put(path.join(w, 'small.md'), 'ZSD0100\n');
+  let r = findWiki({ root, customer: 'ACME', query: 'ZSD0100' });
+  assert.ok(r.text.includes('참고: 1 MiB를 넘어 검색하지 않은 페이지 1개: Dev/Openwiki/ACME/openwiki/big.md'), r.text);
+  for (let i = 0; i < 5; i++) put(path.join(w, `p${i}.md`), 'ZSD0100\n');
+  r = findWiki({ root, customer: 'ACME', query: 'ZSD0100' }, { limits: { entries: 3 } });
+  assert.ok(r.text.includes('참고: 파일이 많아 앞 3개 항목만 봤습니다.'), r.text);
+});
+
+test('the walk is bounded by entries, not only by .md pages', () => {
+  const root = work();
+  const w = wikiOf(root);
+  for (let i = 0; i < 6; i++) put(path.join(w, `a${i}.txt`), 'x\n');
+  put(path.join(w, 'z.md'), 'ZSD0100\n');
+  const r = findWiki({ root, customer: 'ACME', query: 'ZSD0100' }, { limits: { entries: 3 } });
+  assert.equal(r.found, 0, r.text);
+  assert.ok(r.text.includes('참고: 파일이 많아 앞 3개 항목만 봤습니다.'), r.text);
+});
+
+test('the total amount read is bounded and reported', () => {
+  const root = work();
+  const w = wikiOf(root);
+  put(path.join(w, 'a.md'), 'ZSD0100 aaaa\n');
+  put(path.join(w, 'b.md'), 'ZSD0100 bbbb\n');
+  const r = findWiki({ root, customer: 'ACME', query: 'ZSD0100' }, { limits: { totalBytes: 15 } });
+  assert.equal(r.found, 1, r.text);
+  assert.ok(r.text.includes('참고: 읽은 양이 많아 페이지 1개는 검색하지 않았습니다.'), r.text);
+});
+
+test('the answer note follows only a page list; the location-only answer points to the start page', () => {
+  const root = work();
+  put(path.join(wikiOf(root), 'quickstart.md'), '# Start\n');
+  const none = findWiki({ root, customer: 'ACME', query: 'ZMM9999' });
+  assert.equal(none.text.includes('이 페이지들을 읽고'), false, none.text);
+  const loc = findWiki({ root, customer: 'ACME', query: '' });
+  assert.equal(loc.text.includes('이 페이지들을 읽고'), false, loc.text);
+  assert.ok(loc.text.endsWith('시작 페이지부터 읽고 사용자 질문에 직접 답하세요. 답 끝에 "<고객사> 위키 <날짜> 기준"처럼 근거를 한 줄 붙이세요. 위키에 없거나 부족하면 SAP에서 조회하세요.'), loc.text);
+});
+
+test('a query or customer that is not a string is refused', () => {
+  const root = work();
+  put(path.join(wikiOf(root), 'index.md'), '100\n');
+  const q = findWiki({ root, customer: 'ACME', query: 100 });
+  assert.equal(q.isError, true); assert.equal(q.text, 'query는 문자열이어야 합니다.');
+  const c = findWiki({ root, customer: 7, query: 'x' }, { connectedCustomer: 'ACME' });
+  assert.equal(c.isError, true); assert.equal(c.text, 'customer는 문자열이어야 합니다.');
+  assert.equal(findWiki({ root, customer: null, query: undefined }, { connectedCustomer: 'ACME' }).isError, undefined);
+});
+
+test('a Korean customer name in another Unicode form finds the same folder', () => {
+  const root = work();
+  put(path.join(wikiOf(root, '한국상사'.normalize('NFC')), 'index.md'), 'ZSD0100\n');
+  const r = findWiki({ root, customer: '한국상사'.normalize('NFD'), query: 'ZSD0100' });
+  assert.equal(r.isError, undefined, r.text); assert.equal(r.found, 1);
 });

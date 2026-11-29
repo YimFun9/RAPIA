@@ -28,7 +28,7 @@ import {
   ensureShim, shimDir, terminalCommandPath, pathHasDir, pathValueOf, registryHasShimDir, pasteCommand, realPathSetup,
 } from './shim.mjs';
 import { vspFunctions, createVspTool, VSP_CHECK_MS } from './vsp-tool.mjs';
-import { findApps, createApp, appendHistory, checkAppFolder, sameAppFolder } from './workspace.mjs';
+import { findApps, createApp, appendHistory, checkAppFolder, sameAppFolder, fold } from './workspace.mjs';
 import { findWiki } from './wiki.mjs';
 import { moveDataFile } from './app-file.mjs';
 import {
@@ -602,7 +602,6 @@ export function createRelay(deps) {
     return toolResult(r.text, Boolean(r.isError));
   }
 
-  /** rapia_work_app: the app folder of this conversation, or none. */
   /**
    * rapia_wiki_find: the customer's OpenWiki pages (src/wiki.mjs). Never touches SAP. The customer defaults to the
    * connected system's; another customer gets a warning line. One wiki event per call, never the query or a page.
@@ -613,7 +612,7 @@ export function createRelay(deps) {
     const r = findWiki(a, { connectedCustomer: connected || null });
     const given = typeof a.customer === 'string' ? a.customer.trim() : '';
     let out = r.text;
-    if (!r.isError && connected && given && given.toLowerCase() !== connected.toLowerCase()) {
+    if (!r.isError && connected && given && fold(given) !== fold(connected)) {
       out = `주의: 연결된 시스템의 고객사(${connected})와 다른 고객사(${given})의 위키입니다. 사용자가 이 고객사를 말한 경우에만 쓰세요.
 ${out}`;
     }
@@ -623,6 +622,7 @@ ${out}`;
     return toolResult(out, Boolean(r.isError));
   }
 
+  /** rapia_work_app: the app folder of this conversation, or none. */
   function workAppTool(args) {
     const hasFolder = args.folder !== undefined || args.root !== undefined;
     let r;
