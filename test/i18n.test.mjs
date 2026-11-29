@@ -232,7 +232,10 @@ test('a corrupt settings.json is read a bounded number of times and the error st
 function stripComments(src) {
   let i = 0;
   let out = '';
-  const REGEX_AFTER = /(?:^|[(,=:[!&|?{};+\-*%<>~^])$|(?:^|[^\w$])(?:return|typeof|case|in|of|delete|void|throw|new|else|do)$/;
+  const REGEX_AFTER = /(?:^|[(,=:[!&|?{};+\-*%<>~^])$|(?:^|[^\w$])(?:return|typeof|case|in|of|delete|void|throw|new|else|do|await|yield)$/;
+  // The slash is a division after anything else, including `)` and `}`: a regex right after them (`if (x) /re/.test(y)`)
+  // is rare, and a division never hides text. A postfix `++` or `--` ends an operand, so a slash after it divides too.
+  const regexAllowed = (before) => !/(?:\+\+|--)$/.test(before) && REGEX_AFTER.test(before);
   const copyQuoted = (q) => {
     out += src[i++];
     while (i < src.length && src[i] !== '\n') {
@@ -268,10 +271,10 @@ function stripComments(src) {
     while (i < src.length) {
       const c = src[i];
       if (c === '/' && src[i + 1] === '/') { while (i < src.length && src[i] !== '\n') i += 1; continue; }
-      if (c === '/' && src[i + 1] === '*') { const e = src.indexOf('*/', i + 2); i = e < 0 ? src.length : e + 2; out += ' '; continue; }
+      if (c === '/' && src[i + 1] === '*') { const e = src.indexOf('*/', i + 2); if (e < 0) { out += src.slice(i); i = src.length; continue; } i = e + 2; out += ' '; continue; } // never closed: keep the rest as code
       if (c === "'" || c === '"') { copyQuoted(c); continue; }
       if (c === '`') { template(); continue; }
-      if (c === '/' && REGEX_AFTER.test(out.trimEnd())) { copyRegex(); continue; }
+      if (c === '/' && regexAllowed(out.trimEnd())) { copyRegex(); continue; }
       if (inTpl) {
         if (c === '{') depth += 1;
         else if (c === '}') { if (depth === 0) return; depth -= 1; }
@@ -345,6 +348,14 @@ test('the no-Hangul check reads strings, templates and regexes before comments',
     "const g = '**/*.mjs'; const k = '한글'; /* c */",
     'const s = `${a} // 한글`;',
     'const s = `${ "한글" }`;',
+    // a regex after await or yield is a regex: its // is not a comment
+    String.raw`await /\/\//; const k = '한글';`,
+    String.raw`yield /\/\//; const k = '한글';`,
+    // an unterminated block comment never drops the text after it
+    "/* never closed\nconst k = '한글';",
+    // escaped quotes stay inside their string, and the strings after them are still read
+    String.raw`const a = 'a\'; const k = '한글';`,
+    String.raw`const a = "it's"; const k = '한글';`,
   ]) assert.equal(has(bad), true, bad);
   for (const ok of [
     '// 한글\nconst a = 1;',
@@ -352,5 +363,10 @@ test('the no-Hangul check reads strings, templates and regexes before comments',
     '/* 한글 */ const a = 1;',
     '/**\n * 한글 설명\n * @param x\n */\nconst a = 1;',
     "const u = 'https://x'; // 한글",
+    // postfix ++ and -- before a slash is a division, so the // that follows is a comment
+    'i++ / 2 // 한글',
+    'i-- / 2 // 한글',
+    // a slash after ) or } is a division, so the // that follows is a comment
+    '(a) / b / c // 한글',
   ]) assert.equal(has(ok), false, ok);
 });

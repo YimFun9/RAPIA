@@ -71,7 +71,14 @@ test('history appended in the file\'s language', () => {
   fs.rmSync(path.join(root, 'Dev', 'ACME-KoApp', 'HISTORY.md'));
   appendHistory({ root, folder: 'Dev/ACME-KoApp', title: 'T', what: 'w', why: 'y', date: '2026-11-29' });
   assert.match(read(root, 'ACME-KoApp', 'CHANGELOG.md'), /- 무엇을: w/);
+  lang('en');
+  put(path.join(root, 'Dev', 'ACME-KoApp', 'CHANGELOG.md'), '');
+  appendHistory({ root, folder: 'Dev/ACME-KoApp', title: 'T2', what: 'w2', why: 'y', date: '2026-11-29' });
+  assert.match(read(root, 'ACME-KoApp', 'CHANGELOG.md'), /- What: w2/);
   assert.equal(historyLangOf('nothing here'), null);
+  // A byte order mark and CRLF line ends do not hide the title.
+  assert.equal(historyLangOf('﻿# Change history\r\n'), 'en');
+  assert.equal(historyLangOf('﻿# 변경 이력\r\n'), 'ko');
 });
 
 test('folders of either language are found and linked by their header', () => {
@@ -87,9 +94,11 @@ test('folders of either language are found and linked by their header', () => {
     assert.match(r.text, l === 'ko' ? /^앱 폴더 2개/ : /^2 app folder\(s\)/);
     assert.ok(r.text.includes('ACME-KoApp'), r.text);
     assert.ok(r.text.includes('BETA-EnApp'), r.text);
-    // Linked by the header in both languages: the same customer in the other language is refused.
-    const dup = createApp({ root, customer: 'ACME', name: `Dup${l}`, programIds: ['ZSD0100'] });
-    assert.equal(dup.isError, true, dup.text);
+    // Linked by the header in both languages: the same customer is refused, whether the existing header is Korean (ACME) or English (BETA).
+    for (const customer of ['ACME', 'BETA']) {
+      const dup = createApp({ root, customer, name: `Dup${l}`, programIds: ['ZSD0100'] });
+      assert.equal(dup.isError, true, `${customer}: ${dup.text}`);
+    }
   }
 });
 
@@ -125,5 +134,5 @@ test('en: wiki and workspace answers have no Hangul', () => {
   answers.push(findApps({ root, query: 'ZSD0100' }).text, findApps({ root, query: '' }).text);
   for (const a of answers) assert.doesNotMatch(a, HANGUL, a);
   assert.match(answers[3], /^There is no wiki for customer ACME/);
-  assert.match(answers[8], /\(2 lines\)|\(1 lines\)/);
+  assert.match(answers[8], /\(1 lines\)/); // the one page has one line with the word
 });
