@@ -8,7 +8,7 @@ import { dataPath } from './paths.mjs';
 import { readJson, getSetting } from './store.mjs';
 import {
   listSystems, upsertSystem, describeSystem, PROTECTED_FIELDS, SYSTEMS_UNREADABLE, SAP_USER_ID_RE, TRANSPORT_TARGET_RE,
-  TRANSPORT_TARGET_MESSAGE, SOFTWARE_COMPONENT_RE, nameInCommand, nameNote, removeSystemById, envShown,
+  transportTargetMessage, SOFTWARE_COMPONENT_RE, nameInCommand, nameNote, removeSystemById, envShown,
   findSystemByName, findSimilarSystem, isConfirmed,
 } from './systems.mjs';
 import { managedVspPath } from './vsp-manager.mjs';
@@ -538,7 +538,7 @@ export function createRelay(deps) {
     const sap = universalToolName(conn.tools);
     if (!sap) return no(MSG.ctsUnsupported, 'no_cts_tool');
     const explicitTarget = typeof args.target === 'string' ? args.target.trim() : '';
-    if (explicitTarget && !TRANSPORT_TARGET_RE.test(explicitTarget)) return no(TRANSPORT_TARGET_MESSAGE, 'bad_target');
+    if (explicitTarget && !TRANSPORT_TARGET_RE.test(explicitTarget)) return no(transportTargetMessage(), 'bad_target');
     const local = args.local === true;
     const { owner, target, targets, owners, failed, saved } = await ctsLookup(conn, { explicitTarget, local });
     const withSaved = (textValue) => [textValue, ...saved].join('\n');

@@ -5,6 +5,7 @@ import { execFile } from 'node:child_process';
 import { dataPath } from './paths.mjs';
 import { readJson } from './store.mjs';
 import { vspEnv } from './vsp-launch.mjs';
+import { t } from './i18n/index.mjs';
 
 export const MIN_VSP = '2.40.0';
 export const REPO = 'oisee/vibing-steampunk';
@@ -23,7 +24,7 @@ const ASSETS = {
 
 export function assetName(platform = process.platform, arch = process.arch) {
   const name = ASSETS[`${platform}/${arch}`];
-  if (!name) throw new Error(`지원하지 않는 플랫폼입니다: ${platform}/${arch}`);
+  if (!name) throw new Error(t('vsp.unsupportedPlatform', platform, arch));
   return name;
 }
 
@@ -192,8 +193,8 @@ function fileSha256(file, F) {
   return hex;
 }
 
-const MSG_TAMPERED = 'vsp 파일이 설치된 것과 다릅니다. rapia vsp install로 다시 설치하세요.';
-const MSG_STATE_UNREADABLE = 'vsp 설치 기록을 읽지 못했습니다. rapia vsp install로 다시 설치하세요.';
+const msgTampered = () => t('vsp.tampered');
+const msgStateUnreadable = () => t('vsp.stateUnreadable');
 
 /** vsp/state.json through F: {} when absent; throws when it cannot be read, is not JSON or is not an object. */
 function readStateFrom(F) {
@@ -217,35 +218,35 @@ export async function resolveVsp(deps) {
   let recorded = null; // sha256 recorded for the managed copy, or null when none was recorded yet
   let state = {}; // vsp/state.json of the managed copy
   if (custom) {
-    if (!path.isAbsolute(custom)) return { error: 'RAPIA_VSP_PATH는 절대 경로여야 합니다.' };
-    if (!d.fs.existsSync(custom)) return { error: `RAPIA_VSP_PATH가 가리키는 파일이 없습니다: ${custom}` };
+    if (!path.isAbsolute(custom)) return { error: t('vsp.customPathAbsolute') };
+    if (!d.fs.existsSync(custom)) return { error: t('vsp.customPathMissing', custom) };
     file = custom;
     managed = false;
   } else {
     file = managedVspPath();
     if (!d.fs.existsSync(file)) {
-      return { error: 'vsp가 설치돼 있지 않습니다. rapia_vsp 도구의 install로 설치할 수 있습니다.' };
+      return { error: t('vsp.notInstalled') };
     }
     managed = true;
     // The managed copy must be the file RAPIA installed: its hash is checked before it is run at all. A state file
     // that exists but cannot be read or parsed refuses (the check is never skipped); an absent one is "no record".
-    try { state = readStateFrom(d.fs); } catch { return { error: MSG_STATE_UNREADABLE }; }
+    try { state = readStateFrom(d.fs); } catch { return { error: msgStateUnreadable() }; }
     recorded = typeof state.sha256 === 'string' && state.sha256 ? state.sha256 : null;
     if (recorded) {
       let actual;
-      try { actual = fileSha256(file, d.fs); } catch { return { error: MSG_TAMPERED }; }
-      if (actual !== recorded) return { error: MSG_TAMPERED };
+      try { actual = fileSha256(file, d.fs); } catch { return { error: msgTampered() }; }
+      if (actual !== recorded) return { error: msgTampered() };
     }
   }
   const version = await readVersionOf(file, d);
-  if (!version) return { error: `vsp 버전을 확인할 수 없습니다: ${file}` };
+  if (!version) return { error: t('vsp.versionUnknown', file) };
   if (compareVersions(version, MIN_VSP) < 0) {
-    return { error: `vsp v${MIN_VSP} 이상이 필요합니다(현재 v${version}).` };
+    return { error: t('vsp.versionTooOld', MIN_VSP, version) };
   }
   if (managed && !recorded) {
     // Installed before hashes were recorded: accepted once, and its hash recorded from now on. If the record cannot
     // be written the copy is refused, so it never runs unchecked more than this once.
-    try { writeState(d.fs, { ...state, sha256: fileSha256(file, d.fs) }); } catch { return { error: MSG_STATE_UNREADABLE }; }
+    try { writeState(d.fs, { ...state, sha256: fileSha256(file, d.fs) }); } catch { return { error: msgStateUnreadable() }; }
   }
   return { path: file, version, managed };
 }
@@ -255,13 +256,13 @@ async function getLatestTag(d) {
   try {
     res = await abortable(d.fetch(`https://api.github.com/repos/${REPO}/releases/latest`, { headers: HEADERS, signal: d.signal }), d.signal);
   } catch (e) {
-    throw new Error(`내려받기 실패(최신 버전 조회): ${e.message}`);
+    throw new Error(t('vsp.latestLookupFailed', e.message));
   }
-  if (!res.ok) throw new Error(`내려받기 실패(최신 버전 조회): HTTP ${res.status}`);
+  if (!res.ok) throw new Error(t('vsp.latestLookupFailed', `HTTP ${res.status}`));
   const body = await abortable(res.json(), d.signal);
   const tag = body?.tag_name;
   if (typeof tag !== 'string' || !/^v?\d+\.\d+\.\d+$/.test(tag)) {
-    throw new Error('내려받기 실패(최신 버전 조회): 응답의 버전 형식이 올바르지 않습니다.');
+    throw new Error(t('vsp.latestBadVersion'));
   }
   return tag;
 }
@@ -271,9 +272,9 @@ async function httpGet(d, url) {
   try {
     res = await abortable(d.fetch(url, { headers: HEADERS, signal: d.signal }), d.signal);
   } catch (e) {
-    throw new Error(`내려받기 실패: ${e.message}`);
+    throw new Error(t('vsp.downloadFailed', e.message));
   }
-  if (!res.ok) throw new Error(`내려받기 실패: HTTP ${res.status}`);
+  if (!res.ok) throw new Error(t('vsp.downloadFailed', `HTTP ${res.status}`));
   return res;
 }
 
@@ -283,8 +284,8 @@ function expectedChecksum(sums, asset) {
     const m = /^([0-9a-fA-F]+)\s+\*?(.+?)\s*$/.exec(line.trim());
     if (m && m[2] === asset) found.add(m[1].toLowerCase());
   }
-  if (found.size === 0) throw new Error(`체크섬 목록에 ${asset} 항목이 없습니다.`);
-  if (found.size > 1) throw new Error(`체크섬 목록에 ${asset} 항목이 서로 다른 값으로 여러 번 있습니다.`);
+  if (found.size === 0) throw new Error(t('vsp.checksumMissing', asset));
+  if (found.size > 1) throw new Error(t('vsp.checksumAmbiguous', asset));
   return [...found][0];
 }
 
@@ -297,7 +298,7 @@ async function downloadVerified(d, tag) {
   const expected = expectedChecksum(sums, asset);
   const buf = Buffer.from(await abortable((await httpGet(d, `${base}/${asset}`)).arrayBuffer(), d.signal));
   const actual = crypto.createHash('sha256').update(buf).digest('hex');
-  if (actual !== expected) throw new Error('체크섬이 일치하지 않아 내려받은 파일을 버렸습니다.');
+  if (actual !== expected) throw new Error(t('vsp.checksumMismatch'));
   F.mkdirSync(vspDir(), { recursive: true });
   const tmp = path.join(vspDir(), `download.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`);
   try {
@@ -329,14 +330,14 @@ export async function installVsp(deps) {
     F.renameSync(tmp, target);
     undos.push(() => F.rmSync(target, { force: true }));
     const version = await readVersionOf(target, d);
-    if (!version) throw new Error('설치한 vsp의 버전을 확인할 수 없습니다.');
+    if (!version) throw new Error(t('vsp.installedVersionUnknown'));
     writeState(F, { ...state, version, sha256: fileSha256(target, F) });
     quietRm(F, aside);
     return { version };
   } catch (e) {
     undoAll(undos);
     quietRm(F, tmp);
-    throw wrap('설치하지 못했습니다: ', e);
+    throw wrap(t('vsp.installFailed'), e);
   }
 }
 
@@ -368,12 +369,12 @@ export async function updateVsp(deps) {
   const d = withDefaults(deps);
   const F = d.fs;
   const target = managedVspPath();
-  if (!F.existsSync(target)) throw new Error('관리 중인 vsp가 없습니다. 먼저 install을 실행하세요.');
+  if (!F.existsSync(target)) throw new Error(t('vsp.notManaged'));
   const state = readState();
   const current = state.version || await readVersionOf(target, d);
   const tag = await getLatestTag(d);
   const latest = parseVersion(tag);
-  if (current && compareVersions(current, latest) >= 0) throw new Error(`이미 최신 버전입니다(v${current}).`);
+  if (current && compareVersions(current, latest) >= 0) throw new Error(t('vsp.alreadyLatest', current));
   cleanStale(F);
   const tmp = await downloadVerified(d, tag);
 
@@ -390,14 +391,14 @@ export async function updateVsp(deps) {
     F.renameSync(tmp, target);
     undos.push(() => F.rmSync(target, { force: true }));
     const version = await readVersionOf(target, d);
-    if (!version) throw new Error('새 vsp의 버전을 확인할 수 없습니다.');
+    if (!version) throw new Error(t('vsp.newVersionUnknown'));
     writeState(F, { ...state, version, prevVersion: current ?? null, sha256: fileSha256(target, F), prevSha256: state.sha256 ?? null });
     quietRm(F, aside);
     return { from: current ?? null, to: version };
   } catch (e) {
     undoAll(undos);
     quietRm(F, tmp);
-    throw wrap('업데이트하지 못했습니다: ', e);
+    throw wrap(t('vsp.updateFailed'), e);
   }
 }
 
@@ -407,7 +408,7 @@ export function rollbackVsp(deps) {
   const target = managedVspPath();
   const prev = prevVspPath();
   const swap = swapPath();
-  if (!F.existsSync(prev)) throw new Error('보관된 이전 버전이 없습니다');
+  if (!F.existsSync(prev)) throw new Error(t('vsp.noPrevious'));
   const undos = [];
   try {
     const state = readState();
@@ -429,6 +430,6 @@ export function rollbackVsp(deps) {
     return { from, to };
   } catch (e) {
     undoAll(undos);
-    throw wrap('이전 버전으로 되돌리지 못했습니다: ', e);
+    throw wrap(t('vsp.rollbackFailed'), e);
   }
 }

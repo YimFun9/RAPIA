@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { runPowerShellAsync } from './secrets.mjs';
+import { t } from './i18n/index.mjs';
 
 const HTTP_ONLY_PREFIX = '#HttpOnly_';
 // Names that mean the browser is logged in (the same names vsp treats as proof of a session).
@@ -107,9 +108,9 @@ export function writeCookieFile(file, text) {
 export async function readClipboardWindows(run = runPowerShellAsync) {
   const script = "$ErrorActionPreference='Stop';$t=Get-Clipboard -Raw;if($null -eq $t){$t=''};" +
     "[Console]::Out.Write('OK:'+[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($t)))";
-  const out = await run(script, '', '클립보드를 읽지 못했습니다.');
+  const out = await run(script, '', t('setup.clipboardReadFailed'));
   const m = /^OK:([A-Za-z0-9+/=]*)$/.exec(String(out));
-  if (!m) throw new Error('클립보드를 읽지 못했습니다.');
+  if (!m) throw new Error(t('setup.clipboardReadFailed'));
   return Buffer.from(m[1], 'base64').toString('utf8');
 }
 
@@ -117,8 +118,8 @@ export async function readClipboardWindows(run = runPowerShellAsync) {
 export async function clearClipboardWindows(run = runPowerShellAsync) {
   const script = "$ErrorActionPreference='Stop';Add-Type -AssemblyName System.Windows.Forms;" +
     "[System.Windows.Forms.Clipboard]::Clear();[Console]::Out.Write('OK')";
-  const out = await run(script, '', '클립보드를 비우지 못했습니다.');
-  if (out !== 'OK') throw new Error('클립보드를 비우지 못했습니다.');
+  const out = await run(script, '', t('setup.clipboardClearFailed'));
+  if (out !== 'OK') throw new Error(t('setup.clipboardClearFailed'));
 }
 
 /** The real clipboard access, or null where RAPIA cannot read the clipboard (not Windows). */

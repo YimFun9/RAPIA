@@ -5,6 +5,7 @@ import { dataPath } from './paths.mjs';
 import os from 'node:os';
 import path from 'node:path';
 import { clearAuthFailures, checkId } from './authguard.mjs';
+import { t } from './i18n/index.mjs';
 
 const PS_COMMON = "$ErrorActionPreference='Stop';Add-Type -AssemblyName System.Security;" +
   '$b=[Convert]::FromBase64String([Console]::In.ReadToEnd().Trim());';
@@ -109,19 +110,19 @@ export function decodeSecret(text) {
 }
 
 function protect(plain) {
-  return runPowerShell(PS_PROTECT, Buffer.from(plain, 'utf8').toString('base64'), '비밀번호를 암호화하지 못했습니다.');
+  return runPowerShell(PS_PROTECT, Buffer.from(plain, 'utf8').toString('base64'), t('setup.encryptFailed'));
 }
 
 function protectAsync(plain) {
-  return runPowerShellAsync(PS_PROTECT, Buffer.from(plain, 'utf8').toString('base64'), '비밀번호를 암호화하지 못했습니다.');
+  return runPowerShellAsync(PS_PROTECT, Buffer.from(plain, 'utf8').toString('base64'), t('setup.encryptFailed'));
 }
 
 async function unprotectAsync(stored) {
-  return Buffer.from(await runPowerShellAsync(PS_UNPROTECT, stored.trim(), '저장된 비밀번호를 복호화하지 못했습니다.'), 'base64').toString('utf8');
+  return Buffer.from(await runPowerShellAsync(PS_UNPROTECT, stored.trim(), t('setup.decryptFailed')), 'base64').toString('utf8');
 }
 
 function unprotect(stored) {
-  return Buffer.from(runPowerShell(PS_UNPROTECT, stored.trim(), '저장된 비밀번호를 복호화하지 못했습니다.'), 'base64').toString('utf8');
+  return Buffer.from(runPowerShell(PS_UNPROTECT, stored.trim(), t('setup.decryptFailed')), 'base64').toString('utf8');
 }
 
 function ensureDir() {
@@ -137,7 +138,7 @@ function ensureDir() {
  */
 export function setSecret(id, value, binding = null) {
   checkId(id);
-  if (typeof value !== 'string' || value === '') throw new Error('비밀번호 값이 올바르지 않습니다.');
+  if (typeof value !== 'string' || value === '') throw new Error(t('setup.secretBad'));
   ensureDir();
   const plain = encodeSecret(value, binding);
   writeFileAtomic(secretFile(id), secretBackend() === 'dpapi' ? protect(plain) : plain, 0o600);
@@ -147,7 +148,7 @@ export function setSecret(id, value, binding = null) {
 /** setSecret without blocking the event loop (the terminal command shows progress while PowerShell runs). */
 export async function setSecretAsync(id, value, binding = null) {
   checkId(id);
-  if (typeof value !== 'string' || value === '') throw new Error('비밀번호 값이 올바르지 않습니다.');
+  if (typeof value !== 'string' || value === '') throw new Error(t('setup.secretBad'));
   ensureDir();
   const plain = encodeSecret(value, binding);
   writeFileAtomic(secretFile(id), secretBackend() === 'dpapi' ? await protectAsync(plain) : plain, 0o600);
@@ -187,13 +188,13 @@ export function hasSecret(id) {
 export function secretSelfTest() {
   const value = `rapia-self-test-${crypto.randomBytes(4).toString('hex')}`;
   if (secretBackend() === 'dpapi') {
-    if (unprotect(protect(value)) !== value) throw new Error('꺼낸 값이 다릅니다');
+    if (unprotect(protect(value)) !== value) throw new Error(t('setup.roundTripDiffers'));
     return true;
   }
   const file = path.join(ensureDir(), `self-test.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`);
   try {
     writeFileAtomic(file, value, 0o600);
-    if (fs.readFileSync(file, 'utf8') !== value) throw new Error('꺼낸 값이 다릅니다');
+    if (fs.readFileSync(file, 'utf8') !== value) throw new Error(t('setup.roundTripDiffers'));
   } finally {
     fs.rmSync(file, { force: true });
   }
@@ -204,7 +205,7 @@ export function secretSelfTest() {
 export async function secretSelfTestAsync() {
   if (secretBackend() !== 'dpapi') return secretSelfTest();
   const value = `rapia-self-test-${crypto.randomBytes(4).toString('hex')}`;
-  if ((await unprotectAsync(await protectAsync(value))) !== value) throw new Error('꺼낸 값이 다릅니다');
+  if ((await unprotectAsync(await protectAsync(value))) !== value) throw new Error(t('setup.roundTripDiffers'));
   return true;
 }
 

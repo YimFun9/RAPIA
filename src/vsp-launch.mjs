@@ -1,7 +1,7 @@
 // How the vsp child process is launched for a registered SAP system.
 import fs from 'node:fs';
 import { callTimeoutSec } from './store.mjs';
-import { rejectedExtraArgs, extraArgsMessage, optionName, canonicalExtraArgs, SAP_USER_ID_RE, SAP_USER_ID_MESSAGE, isWritableRecord,
+import { rejectedExtraArgs, extraArgsMessage, optionName, canonicalExtraArgs, SAP_USER_ID_RE, sapUserIdMessage, isWritableRecord,
 } from './systems.mjs';
 
 // Confirmed on the real system: --expect SID.client works with SAML and a wrong pin is refused before logon.
@@ -94,7 +94,7 @@ export function buildLaunch(system, opts) {
   args.push('--call-timeout', String(callTimeoutSec()));
   if (transportsForCreate) args.push('--enable-transports');
   if (transportsForCreate && ownerUser && (system.auth === 'saml' || system.auth === 'cookie')) {
-    if (typeof ownerUser !== 'string' || !SAP_USER_ID_RE.test(ownerUser)) throw new Error(SAP_USER_ID_MESSAGE);
+    if (typeof ownerUser !== 'string' || !SAP_USER_ID_RE.test(ownerUser)) throw new Error(sapUserIdMessage());
     args.push('--user', ownerUser.toUpperCase());
   }
   // Passed in canonical spelling whatever the record says (vsp may not accept --BLOCK_FREE_SQL).
