@@ -65,12 +65,13 @@ const AUTHS = ['saml', 'basic', 'cookie'];
 
 
 /**
- * A typed environment answer as it is stored: the Korean words for development, quality and production become dev,
+ * A typed environment answer as it is stored: the Korean or English words for development, quality and production become dev,
  * qa and prd; anything else is trimmed and lower-cased (DEV, QA, PRD in any case). Other values stay invalid.
  */
 export function normalizeEnv(value) {
   const text = String(value ?? '').trim();
-  return Object.hasOwn(ENV_ALIASES, text) ? ENV_ALIASES[text] : text.toLowerCase();
+  const lower = text.toLowerCase();
+  return Object.hasOwn(ENV_ALIASES, lower) ? ENV_ALIASES[lower] : lower;
 }
 
 export const envMessage = () => t('systems.envMessage');

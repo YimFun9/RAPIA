@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { runCli, USAGE } from '../src/cli.mjs';
 import { setSetting } from '../src/store.mjs';
-import { findSystem, upsertSystem } from '../src/systems.mjs';
+import { findSystem, upsertSystem, normalizeEnv } from '../src/systems.mjs';
 import { createLogger } from '../src/log.mjs';
 import { tl } from '../src/i18n/index.mjs';
 import { fakeIo, ttyIo } from '../test-support/cli-io.mjs';
@@ -128,4 +128,15 @@ test('en: the other commands print no Hangul either', async () => {
     await runCli(argv, io, { clipboard: { read: async () => '', clear: async () => {} } });
     assert.doesNotMatch(io.text(), HANGUL, argv.join(' ') + '\n' + io.text());
   }
+});
+
+test('the English environment words shown in the prompt are accepted', async () => {
+  assert.equal(normalizeEnv('development'), 'dev');
+  assert.equal(normalizeEnv('Quality'), 'qa');
+  assert.equal(normalizeEnv(' PRODUCTION '), 'prd');
+  assert.equal(normalizeEnv('품질'), 'qa');
+  assert.equal(normalizeEnv('DEV'), 'dev');
+  const io = ttyIo(['e1', '', 'development', 'https://e.example.invalid', '100', '', '', 'cookie', '', '', '']);
+  assert.equal(await runCli(['system', 'add'], io), 0);
+  assert.equal(findSystem('e1').env, 'dev');
 });
