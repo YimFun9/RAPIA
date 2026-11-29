@@ -42,7 +42,7 @@ export default {
     '',
     '설정',
     '  rapia setup path [--remove]                     rapia 명령 폴더를 사용자 PATH에 등록(또는 빼기)',
-    '  rapia setup language [kor|en]   화면 언어 보기 또는 정하기',
+    '  rapia setup language [kor|en]                   화면 언어 보기 또는 정하기',
   ].join('\n'),
 
   // Shared questions and notes

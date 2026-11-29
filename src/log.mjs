@@ -162,6 +162,8 @@ function summary(e) {
       if (e.tool) p.push(e.tool);
       if (typeof e.sec === 'number') p.push(t('log.timedOut', e.sec));
       return p.join(' ');
+    case 'settings_changed':
+      return e.key !== undefined ? t('log.settingChanged', e.key, e.value) : '';
     default:
       if (e.tool) p.push(e.tool);
       if (e.reason) p.push(String(e.reason));

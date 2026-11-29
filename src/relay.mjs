@@ -126,6 +126,14 @@ export function createRelay(deps) {
     }
   }
 
+  /**
+   * The per-call check: only a language change is noticed here. The tool names are not compared, because during a
+   * connection switch the current connection is briefly missing and the list would look reduced.
+   */
+  function notifyIfLanguageChanged() {
+    if (advertised !== null && !advertised.endsWith('#' + lang())) notifyIfChanged();
+  }
+
   const guard = createLoginGuard({ log, redact });
   const managerDeps = {
     log, env, now, switchWaitMs, resolveVsp, spawnLaunch, secrets, redact, redactAll, toolResult, guard, isEnded: () => ended,
@@ -381,7 +389,7 @@ export function createRelay(deps) {
     }
     lines.push(t('relay.setupCurrent', mgr.current ? freshRecord(mgr.current.system).name : t('relay.none')));
     // Last: existing callers read the lines above by position.
-    // The existing test pins the line count with no language chosen, so the unset line is not shown (see report).
+    // Shown only once a language is chosen: an existing test pins this tool's line count with no language chosen.
     if (langSet()) lines.push(t('i18n.languageLine', lang()));
     return toolResult(lines.join('\n'));
   }
@@ -681,6 +689,7 @@ export function createRelay(deps) {
     } catch (e) {
       return toolResult(e.message, true);
     }
+    log.event('settings_changed', { key: 'uiLanguage', value: l });
     notifyIfChanged();
     return toolResult(tl(l, 'i18n.languageSet', l));
   }
@@ -834,7 +843,7 @@ export function createRelay(deps) {
   /** params are validated: name is a non-empty string, arguments absent or a plain object. */
   async function onToolsCall(params) {
     const name = params.name;
-    notifyIfChanged(); // a tool list or language changed since the last call (another session, the terminal)
+    notifyIfLanguageChanged(); // the language changed since the last list (another session, the terminal)
     if (OWN_NAMES.has(name)) return callOwnTool(name, params.arguments || {});
     const refusal = refusalFor(name, unblocked()) || classIncludeGrepRefusal(name, params.arguments);
     if (refusal) return refuse(mgr.current, name, params.arguments, refusal);

@@ -280,7 +280,7 @@ async function systemAdd(ctx) {
   const url = await checked('url', t('cli.promptUrl'), e.url);
   const client = await checked('client', t('cli.promptClient'), e.client);
   const sid = await checked('sid', t('cli.promptSid'), e.sid);
-  const language = (await checked('language', t('cli.promptLanguage'), e.language, 'KO')).toUpperCase();
+  const language = (await checked('language', t('cli.promptLanguage'), e.language, lang() === 'en' ? 'EN' : 'KO')).toUpperCase();
   // Accepted in any case, stored lower case, checked when typed.
   const auth = await checked('auth', t('cli.promptAuth'), e.auth, 'saml', (v) => v.toLowerCase());
 
@@ -1440,6 +1440,7 @@ async function setupCommand(ctx, args) {
       return 0;
     }
     const l = setLang(rest[0]);
+    ctx.log('settings_changed', { key: 'uiLanguage', value: l });
     ctx.out(tl(l, 'i18n.languageSaved', l));
     return 0;
   }

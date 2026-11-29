@@ -355,3 +355,18 @@ test('G: cookie values are redacted only when long, or session-like and 8 charac
   const r = await h.call('tools/call', { name: 'rapia_connect', arguments: { system: 'c' } });
   assert.match(text(r), /values sap-client=100 \*\*\* \*\*\* \*\*\* shortval abc1234 \*\*\* end/);
 });
+
+test('a tool call during a switch adds no early list_changed when the language is unchanged', async () => {
+  const h = await harness({ FAKE_VSP_LOG: logFile }); await h.init();
+  h.addSystem({ name: 'a' }, 'pw'); h.addSystem({ name: 'b' }, 'pw');
+  await h.call('tools/call', { name: 'rapia_connect', arguments: { system: 'a' } });
+  const before = h.count('notifications/tools/list_changed');
+  const switching = h.call('tools/call', { name: 'rapia_connect', arguments: { system: 'b' } });
+  let done = false;
+  switching.then(() => { done = true; });
+  while (!done) { // calls spread over the whole switch, so some land while the old connection is gone
+    await h.call('tools/call', { name: 'rapia_status', arguments: {} });
+    await new Promise((r) => setTimeout(r, 5));
+  }
+  assert.equal(h.count('notifications/tools/list_changed'), before);
+});

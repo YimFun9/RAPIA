@@ -140,3 +140,17 @@ test('the English environment words shown in the prompt are accepted', async () 
   assert.equal(await runCli(['system', 'add'], io), 0);
   assert.equal(findSystem('e1').env, 'dev');
 });
+
+test('en: system add defaults the SAP logon language to EN and labels the prompt clearly', async () => {
+  const io = ttyIo(['acme', 'cust', 'qa', 'https://a.example.invalid', '080', 'abc', '', 'basic', 'u@example.invalid', '', '', 'Pw-1!', 'Pw-1!']);
+  assert.equal(await runCli(['system', 'add'], io), 0);
+  assert.match(io.text(), /SAP logon language \[EN\]:/);
+  assert.equal(findSystem('acme').language, 'EN');
+});
+
+test('ko: system add still defaults the SAP logon language to KO', async () => {
+  setSetting('uiLanguage', 'ko');
+  const io = ttyIo(['acme', 'cust', 'qa', 'https://a.example.invalid', '080', 'abc', '', 'basic', 'u@example.invalid', '', '', 'Pw-1!', 'Pw-1!']);
+  assert.equal(await runCli(['system', 'add'], io), 0);
+  assert.equal(findSystem('acme').language, 'KO');
+});

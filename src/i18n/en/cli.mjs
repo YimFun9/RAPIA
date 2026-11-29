@@ -42,7 +42,7 @@ export default {
     '',
     'Settings',
     '  rapia setup path [--remove]                     add the rapia command folder to the user PATH (or remove it)',
-    '  rapia setup language [kor|en]   show or set the display language',
+    '  rapia setup language [kor|en]                   show or set the display language',
   ].join('\n'),
 
   // Shared questions and notes
@@ -111,7 +111,7 @@ export default {
   promptUrl: 'Address (https://...)',
   promptClient: 'Client (3 digits, e.g. 100)',
   promptSid: 'System ID (3 letters or digits, e.g. ABC, may be empty)',
-  promptLanguage: 'Language',
+  promptLanguage: 'SAP logon language',
   promptAuth: 'Auth method (saml/basic/cookie)',
   promptUser: 'Login id',
   promptCookieFile: 'Cookie file location (empty for the default)',
@@ -185,7 +185,7 @@ export default {
   fieldUrl: 'Address',
   fieldClient: 'Client',
   fieldSid: 'System ID',
-  fieldLanguage: 'Language',
+  fieldLanguage: 'SAP logon language',
   fieldUser: 'Login id',
   fieldPassword: 'Password',
   fieldSapUser: 'SAP user ID',

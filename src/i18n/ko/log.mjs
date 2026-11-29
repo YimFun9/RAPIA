@@ -11,5 +11,6 @@ export default {
   reloginFailed: '재로그인 실패',
   noRetry: '재시도 안 함',
   loginFailed: '로그인 실패',
+  settingChanged: (key, value) => `설정 ${key}: ${value}`,
   timedOut: (sec) => `${sec}초 초과`,
 };

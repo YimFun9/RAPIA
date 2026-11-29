@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { dataPath } from './paths.mjs';
-import { t } from './i18n/index.mjs';
+import { t, settingsWritten } from './i18n/index.mjs';
 
 const DEFAULT_SETTINGS = {
   verboseLog: false,
@@ -83,4 +83,5 @@ export function setSetting(key, value) {
   const saved = readSettings();
   saved[key] = value;
   writeJsonAtomic(settingsFile(), saved);
+  settingsWritten();
 }

@@ -9,6 +9,7 @@ import { getSetting, setSetting } from '../src/store.mjs';
 import { runCli } from '../src/cli.mjs';
 import { harness, cleanupHarnesses, text } from '../test-support/harness.mjs';
 import { ttyIo } from '../test-support/cli-io.mjs';
+import { readEvents, formatEvent } from '../src/log.mjs';
 
 let saved;
 let tmp;
@@ -124,16 +125,80 @@ test('a language change outside the session is noticed on the next call', async 
   assert.equal(h.count('notifications/tools/list_changed'), 1);
 });
 
-test('setup status always shows the language; status and doctor only once chosen', async () => {
+test('status, setup status and doctor show no language line until a language is chosen, then show it', async () => {
   const h = await harness(); await h.init();
   const setup = await h.call('tools/call', { name: 'rapia_setup_status', arguments: {} });
-  // Brief: always shown (unset line). An existing test pins the line count with no language, so only once chosen.
+  // An existing test pins the setup-status line count with no language chosen, so the unset line is not shown.
   assert.equal(text(setup).includes('언어:'), false);
   const status = await h.call('tools/call', { name: 'rapia_status', arguments: {} });
   assert.equal(text(status).includes('언어:'), false);
   setSetting('uiLanguage', 'ko');
   const status2 = await h.call('tools/call', { name: 'rapia_status', arguments: {} });
   assert.match(text(status2), /^언어: 한국어 \(ko\)$/m);
+});
+
+test('doctor shows the language line only once a language is chosen', async () => {
+  const deps = { doctor: { resolveVsp: async () => ({ error: 'none' }), runOpenwiki: async () => null } };
+  let io = ttyIo();
+  await runCli(['doctor'], io, deps);
+  assert.equal(io.text().includes('언어:'), false);
+  setSetting('uiLanguage', 'ko');
+  io = ttyIo();
+  await runCli(['doctor'], io, deps);
+  assert.match(io.text(), /\[OK\] 언어: 한국어 \(ko\)/);
+});
+
+test('a settings.json that is briefly missing or unreadable keeps the last language read', () => {
+  setSetting('uiLanguage', 'en');
+  assert.equal(lang(), 'en');
+  const file = path.join(process.env.RAPIA_HOME, 'settings.json');
+  const away = file + '.away';
+  fs.renameSync(file, away);
+  try { assert.equal(lang(), 'en'); assert.equal(t('i18n.badLanguage', 'x'), 'The language must be kor or en: x'); } finally { fs.renameSync(away, file); }
+  const real = fs.readFileSync;
+  fs.readFileSync = (p, ...rest) => { if (String(p) === file) throw Object.assign(new Error('busy'), { code: 'EBUSY' }); return real(p, ...rest); };
+  try { assert.equal(lang(), 'en'); } finally { fs.readFileSync = real; }
+});
+
+test('a change to settings.json is seen on the next call', async () => {
+  setSetting('uiLanguage', 'en');
+  assert.equal(lang(), 'en');
+  setSetting('uiLanguage', 'ko');
+  assert.equal(lang(), 'ko');
+  assert.equal(await runCli(['setup', 'language', 'en'], ttyIo()), 0);
+  assert.equal(lang(), 'en');
+  setLang('kor');
+  assert.equal(lang(), 'ko');
+  const file = path.join(process.env.RAPIA_HOME, 'settings.json');
+  fs.writeFileSync(file, JSON.stringify({ uiLanguage: 'en', pad: 'x' }));
+  assert.equal(lang(), 'en');
+});
+
+test('the settings file is read once while it does not change', () => {
+  setSetting('uiLanguage', 'en');
+  const file = path.join(process.env.RAPIA_HOME, 'settings.json');
+  lang();
+  const real = fs.readFileSync;
+  let reads = 0;
+  fs.readFileSync = (p, ...rest) => { if (String(p) === file) reads += 1; return real(p, ...rest); };
+  try { for (let i = 0; i < 8; i++) lang(); } finally { fs.readFileSync = real; }
+  assert.equal(reads, 0);
+});
+
+test('rapia_ui_language and rapia setup language log a settings_changed event', async () => {
+  const h = await harness(); await h.init();
+  await h.call('tools/call', { name: 'rapia_ui_language', arguments: { language: 'en' } });
+  assert.ok(h.events().some((e) => e.type === 'settings_changed' && e.key === 'uiLanguage' && e.value === 'en'));
+  const bad = h.events().length;
+  await h.call('tools/call', { name: 'rapia_ui_language', arguments: { language: 'xx' } });
+  assert.equal(h.events().filter((e) => e.type === 'settings_changed').length, 1);
+  assert.ok(h.events().length >= bad);
+  assert.equal(await runCli(['setup', 'language', 'kor'], ttyIo()), 0);
+  const events = readEvents({ limit: 0 }).filter((e) => e.type === 'settings_changed');
+  assert.deepEqual(events.map((e) => e.value), ['en', 'ko']);
+  assert.match(formatEvent(events[1]), /settings_changed .*uiLanguage.*ko/);
+  setSetting('uiLanguage', 'en');
+  assert.match(formatEvent(events[1]), /setting uiLanguage: ko/);
 });
 
 test('setup status shows the language line once chosen', async () => {

@@ -1,4 +1,6 @@
 // UI text lookup: t('<area>.<name>', ...args). The language is the uiLanguage setting, read on every call.
+import fs from 'node:fs';
+import { dataPath } from '../paths.mjs';
 import { getSetting, setSetting } from '../store.mjs';
 import ko from './ko/index.mjs';
 import en from './en/index.mjs';
@@ -16,10 +18,43 @@ export function parseLang(value) {
 
 // A failing read builds its error text with t(), which asks for the language again: the guard stops that loop.
 let reading = false;
+// The language last read, with the settings file's signature (mtime, size, inode) it was read at. An unchanged
+// file is not read again; a file that is briefly missing or unreadable keeps the last value read.
+let cache = null;
+const STALE = Symbol('stale');
+
+/** Called after settings.json is written by this process: the next lang() reads the file again. */
+export function settingsWritten() {
+  if (cache) cache.sig = STALE;
+}
+
+function signature(file) {
+  try {
+    const s = fs.statSync(file, { bigint: true });
+    return `${s.mtimeNs}:${s.size}:${s.ino}`;
+  } catch { return null; }
+}
+
 function savedLang() {
   if (reading) return null;
   reading = true;
-  try { return parseLang(getSetting('uiLanguage')); } catch { return null; } finally { reading = false; }
+  try {
+    const file = dataPath('settings.json');
+    const sig = signature(file);
+    const mine = cache && cache.file === file ? cache : null;
+    if (sig === null) return mine ? mine.value : null;
+    if (mine && mine.sig === sig) return mine.value;
+    try {
+      const value = parseLang(getSetting('uiLanguage'));
+      const after = signature(file);
+      if (after === null) return mine ? mine.value : value; // vanished during the read: that read may be empty
+      if (after === sig) cache = { file, sig, value }; // a file that changed meanwhile is read again next time
+      return value;
+    } catch (e) {
+      // A file-system error (busy, denied) is transient: keep the last language. A file with bad content is ko.
+      return e && typeof e.code === 'string' && mine ? mine.value : null;
+    }
+  } finally { reading = false; }
 }
 
 /** The current language; ko when the setting is missing, invalid or unreadable. */
