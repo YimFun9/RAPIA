@@ -31,9 +31,14 @@ function childDir(parentReal, name, devReal) {
   try { return real && fs.statSync(real).isDirectory() ? real : null; } catch { return null; }
 }
 
-/** Every .md file under wikiReal (no dot names, at most MAX_FILES), as { rel, real, size, mtime }. */
-function pages(wikiReal, devReal) {
+/**
+ * Every .md file under wikiReal (no dot names, at most MAX_FILES), as { rel, real, size, mtime }. Only paths that stay
+ * inside wikiReal after links are resolved are taken (another customer's wiki is never reached through a link), and
+ * each real folder is walked once (a link loop ends).
+ */
+function pages(wikiReal) {
   const out = [];
+  const seen = new Set([fold(wikiReal)]);
   const walk = (dir, prefix) => {
     let entries;
     try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
@@ -42,11 +47,15 @@ function pages(wikiReal, devReal) {
       if (out.length >= MAX_FILES) return;
       if (e.name.startsWith('.')) continue;
       let real;
-      try { real = realInside(path.join(dir, e.name), devReal); } catch { continue; }
+      try { real = realInside(path.join(dir, e.name), wikiReal); } catch { continue; }
       if (!real) continue;
       let st;
       try { st = fs.statSync(real); } catch { continue; }
-      if (st.isDirectory()) walk(real, `${prefix}${e.name}/`);
+      if (st.isDirectory()) {
+        if (seen.has(fold(real))) continue;
+        seen.add(fold(real));
+        walk(real, `${prefix}${e.name}/`);
+      }
       else if (st.isFile() && fold(path.extname(e.name)) === '.md') out.push({ rel: `${prefix}${e.name}`, real, size: st.size, mtime: st.mtimeMs });
     }
   };
@@ -55,10 +64,10 @@ function pages(wikiReal, devReal) {
 }
 
 /** The modification date of the first existing file among names directly in dir, or null. */
-function mtimeOf(dir, names, devReal) {
+function mtimeOf(dir, names) {
   for (const n of names) {
     try {
-      const real = realInside(path.join(dir, n), devReal);
+      const real = realInside(path.join(dir, n), dir);
       if (real) return fs.statSync(real).mtimeMs;
     } catch { /* next */ }
   }
@@ -89,9 +98,9 @@ export function findWiki({ root, customer, query } = {}, { connectedCustomer = n
       names.push(path.basename(dir));
     }
     const rel = names.join('/');
-    const list = pages(dir, devReal);
+    const list = pages(dir);
     const start = START_PAGES.map((n) => list.find((p) => fold(p.rel) === n)).find(Boolean);
-    const updated = mtimeOf(dir, ['.last-update.json', 'log.md'], devReal)
+    const updated = mtimeOf(dir, ['.last-update.json', 'log.md'])
       ?? (list.length ? Math.max(...list.map((p) => p.mtime)) : null);
     const lines = [`위키: ${rel}`, `시작 페이지: ${start ? `${rel}/${start.rel}` : '없음'}`, `마지막 갱신: ${updated === null ? '알 수 없음' : dateOf(updated)}`];
     let found = 0;

@@ -160,3 +160,28 @@ test('a wiki folder that is a junction to a place outside Dev is skipped', () =>
   assert.equal(r.isError, undefined, r.text); assert.equal(r.found, 1);
   assert.equal(r.text.includes('secret'), false);
 });
+
+test('a junction loop inside the wiki is walked once', () => {
+  const root = work();
+  const w = wikiOf(root);
+  put(path.join(w, 'index.md'), 'ZSD0100\n');
+  fs.symlinkSync(w, path.join(w, 'loop'), 'junction');
+  const r = findWiki({ root, customer: 'ACME', query: 'ZSD0100' });
+  assert.equal(r.isError, undefined, r.text); assert.equal(r.found, 1, r.text);
+  const empty = work();
+  const e = wikiOf(empty);
+  fs.mkdirSync(e, { recursive: true });
+  fs.symlinkSync(e, path.join(e, 'loop'), 'junction');
+  const r2 = findWiki({ root: empty, customer: 'ACME', query: 'ZSD0100' });
+  assert.equal(r2.isError, undefined, r2.text); assert.equal(r2.found, 0);
+});
+
+test('a junction from one customer\'s wiki to another customer\'s wiki is not followed', () => {
+  const root = work();
+  put(path.join(wikiOf(root, 'ACME'), 'ok.md'), 'ZSD0100\n');
+  put(path.join(wikiOf(root, 'BETA'), 'secret.md'), 'ZSD0100 BETA secret\n');
+  fs.symlinkSync(wikiOf(root, 'BETA'), path.join(wikiOf(root, 'ACME'), 'beta'), 'junction');
+  const r = findWiki({ root, customer: 'ACME', query: 'ZSD0100' });
+  assert.equal(r.isError, undefined, r.text); assert.equal(r.found, 1, r.text);
+  assert.equal(r.text.includes('secret'), false, r.text);
+});
