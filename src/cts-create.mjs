@@ -224,7 +224,7 @@ export function createCtsCreator(deps) {
    * Create one transport request on system (the writable system of the main connection) with params, the creation
    * call. Two calls for one system run one after the other (the login lock is held until the child is stopped).
    * ownerUser: the SAP user id for the task owner, given to saml and cookie launches as --user (see buildLaunch).
-   * @returns {Promise<{ result: object } | { own: true, text: string, blocked?: string }>} text: RAPIA's own failure text (no hint is derived from it; only the child's answer is hint material); result: the child's answer, with
+   * @returns {Promise<{ result: object } | { own: true, text: string, blocked?: string } | { text: string }>} own: the text is RAPIA's own wording (no hint is derived from it); a failure carrying vsp output has no own flag; result: the child's answer, with
    *   the login lines added when it was a rejected login
    */
   function create(system, params, { ownerUser = '' } = {}) {
@@ -255,7 +255,7 @@ export function createCtsCreator(deps) {
           const { counted, lines } = settle(system, e, reservation.reserved);
           const reason = reasonOf(e);
           log.event('connect_failed', { system: system.name, auth: system.auth, reason: reason.slice(0, 500), authFailure: Boolean(counted), ...extra });
-          return { own: true, text: [reason, ...lines].join('\n') };
+          return { text: [reason, ...lines].join('\n') }; // vsp's failure text stays hint material
         }
         active.add(child);
         if (isEnded()) {
@@ -279,7 +279,7 @@ export function createCtsCreator(deps) {
             log.event('timeout', { system: system.name, tool: CTS_TOOL, sec, ...extra });
             return { own: true, text: [MSG.timeout(CTS_TOOL, sec), CTS_MSG.timeoutNote, ...lines].join('\n') };
           }
-          return { own: true, text: [reasonOf(e), ...lines].join('\n') };
+          return { text: [reasonOf(e), ...lines].join('\n') }; // vsp's failure text stays hint material
         }
         if (!result || !result.isError) {
           if (reservation.reserved) cleared(system);

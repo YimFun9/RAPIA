@@ -304,3 +304,38 @@ test('CTS creator: every failure RAPIA makes is its own text, only the child\'s 
     if (saved === undefined) delete process.env.RAPIA_HOME; else process.env.RAPIA_HOME = saved;
   }
 });
+
+test('CTS creator: vsp output in a spawn or request failure keeps its hint', async () => {
+  const { createCtsCreator } = await import('../src/cts-create.mjs');
+  const { createLoginGuard } = await import('../src/primary.mjs');
+  const { decorateResult } = await import('../src/guards.mjs');
+  const { tl } = await import('../src/i18n/index.mjs');
+  const home = tempDir();
+  const saved = process.env.RAPIA_HOME;
+  process.env.RAPIA_HOME = home;
+  try {
+    const cookie = path.join(home, 'c.txt');
+    fs.writeFileSync(cookie, 'x');
+    const { system } = upsertSystem({ name: 'rw', url: 'https://s.example.invalid', client: '100', env: 'dev', auth: 'cookie', cookieFile: cookie, readOnly: false, confirmed: true }, { allowProtected: true });
+    const log = { event() {} };
+    const redact = (s) => s;
+    const spawns = {
+      spawn: async () => { throw new Error('object is locked by USER1'); },
+      request: async () => ({ request: async () => { throw new Error('object is locked by USER1'); }, stop: async () => {}, stderrTail: () => '' }),
+    };
+    for (const l of ['en', 'ko']) {
+      setSetting('uiLanguage', l);
+      for (const [kind, spawnLaunch] of Object.entries(spawns)) {
+        const cts = createCtsCreator({ log, env: {}, resolveVsp: async () => ({ path: process.execPath, version: '2.62.1' }), spawnLaunch, secrets: new Set(), redact, guard: createLoginGuard({ log, redact }), isEnded: () => false });
+        const r = await cts.create(system, { name: 'SAP', arguments: {} }, { ownerUser: 'ABC' });
+        assert.match(r.text, /locked by USER1/, `${l} ${kind}`);
+        assert.notEqual(r.own, true, `${l} ${kind}`);
+        const shown = decorateResult({ content: [{ type: 'text', text: r.text }], isError: true }, { tool: 'rapia_cts_create', system, write: true, hint: !r.own });
+        assert.ok(shown.content.some((c) => c.text.includes(tl(l, 'relay.hintLocked'))), `${l} ${kind}`);
+      }
+    }
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+    if (saved === undefined) delete process.env.RAPIA_HOME; else process.env.RAPIA_HOME = saved;
+  }
+});
