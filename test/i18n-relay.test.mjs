@@ -231,6 +231,7 @@ test('hints come from SAP and vsp text only, never from RAPIA\'s own refusals', 
   const { createCtsCreator } = await import('../src/cts-create.mjs');
   const { createLoginGuard } = await import('../src/primary.mjs');
   const { decorateResult } = await import('../src/guards.mjs');
+  const { tl } = await import('../src/i18n/index.mjs');
   const home = tempDir();
   const saved = process.env.RAPIA_HOME;
   process.env.RAPIA_HOME = home;
@@ -246,7 +247,7 @@ test('hints come from SAP and vsp text only, never from RAPIA\'s own refusals', 
       setSetting('uiLanguage', l);
       // A read-only system: buildLaunch refuses with RAPIA's own text.
       const r = await cts.create(system, { name: 'SAP', arguments: {} }, { ownerUser: 'ABC' });
-      assert.ok(r.text, l);
+      assert.equal(r.text, tl(l, 'relay.launchReadOnlyCts'), l);
       const result = { content: [{ type: 'text', text: r.text }], isError: true };
       const shown = decorateResult(result, { tool: 'rapia_cts_create', system, write: true, hint: !r.own });
       assert.equal(shown.content.filter((c) => c.text.startsWith('[RAPIA] Hint') || c.text.includes(tlHint(l))).length, 0, l);
@@ -263,3 +264,43 @@ test('hints come from SAP and vsp text only, never from RAPIA\'s own refusals', 
 function tlHint(l) {
   return l === 'en' ? 'This system is registered as read-only' : '읽기 전용으로 등록';
 }
+
+test('CTS creator: every failure RAPIA makes is its own text, only the child\'s answer is not', async () => {
+  const { createCtsCreator } = await import('../src/cts-create.mjs');
+  const { createLoginGuard } = await import('../src/primary.mjs');
+  const { decorateResult } = await import('../src/guards.mjs');
+  const { tl } = await import('../src/i18n/index.mjs');
+  const home = tempDir();
+  const saved = process.env.RAPIA_HOME;
+  process.env.RAPIA_HOME = home;
+  try {
+    const cookie = path.join(home, 'c.txt');
+    const sys = (over) => upsertSystem({ name: over.name, url: 'https://s.example.invalid', client: '100', env: 'dev', ...over }, { allowProtected: true }).system;
+    const log = { event() {} };
+    const redact = (s) => s;
+    const mk = (resolveVsp) => createCtsCreator({ log, env: {}, resolveVsp, spawnLaunch: async () => { throw new Error('read-only: spawn failed'); }, secrets: new Set(), redact, guard: createLoginGuard({ log, redact }), isEnded: () => false });
+    const ok = async () => ({ path: process.execPath, version: '2.62.1' });
+    for (const l of ['en', 'ko']) {
+      setSetting('uiLanguage', l);
+      const cases = [];
+      fs.writeFileSync(cookie, 'x');
+      cases.push([mk(ok), sys({ name: `ro${l}`, auth: 'cookie', cookieFile: cookie, readOnly: true }), tl(l, 'relay.launchReadOnlyCts')]);
+      cases.push([mk(ok), sys({ name: `nocookie${l}`, auth: 'cookie', cookieFile: path.join(home, 'none.txt'), readOnly: false, confirmed: true }), null]);
+      cases.push([mk(ok), sys({ name: `nopw${l}`, auth: 'basic', user: 'u@example.invalid', readOnly: false, confirmed: true }), null]);
+      cases.push([mk(async () => ({ error: 'vsp missing, read-only' })), sys({ name: `novsp${l}`, auth: 'cookie', cookieFile: cookie, readOnly: false, confirmed: true }), 'vsp missing, read-only']);
+      for (const [cts, system, exact] of cases) {
+        const r = await cts.create(system, { name: 'SAP', arguments: {} }, { ownerUser: 'ABC' });
+        assert.equal(r.own, true, `${l} ${system.name}: ${r.text}`);
+        if (exact) assert.equal(r.text, exact, `${l} ${system.name}`);
+        const shown = decorateResult({ content: [{ type: 'text', text: r.text + ' read-only' }], isError: true }, { tool: 'rapia_cts_create', system, write: true, hint: !r.own });
+        assert.equal(shown.content.some((c) => c.text.includes(tlHint(l))), false, `${l} ${system.name}`);
+      }
+      // A spawn failure carries vsp's own text; it is RAPIA's failure as well, but a result from the child is not own.
+      const vspResult = decorateResult({ content: [{ type: 'text', text: 'system is read-only' }], isError: true }, { tool: 'rapia_cts_create', system: cases[0][1], write: true });
+      assert.ok(vspResult.content.some((c) => c.text.includes(tlHint(l))), l);
+    }
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+    if (saved === undefined) delete process.env.RAPIA_HOME; else process.env.RAPIA_HOME = saved;
+  }
+});
