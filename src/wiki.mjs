@@ -4,7 +4,7 @@
 // The answer is for the agent: it reads the pages and answers the user, it never hands them the list.
 import fs from 'node:fs';
 import path from 'node:path';
-import { realRoot, devDir, realInside, checkSegment, guarded, fail, fold, OUTSIDE } from './workspace.mjs';
+import { realRoot, devDir, realInside, checkSegment, guarded, fail, fold, samePath, OUTSIDE, WorkspaceError } from './workspace.mjs';
 
 export const WIKI_DIR = 'Openwiki';
 const INNER_DIR = 'openwiki';
@@ -13,9 +13,12 @@ export const noWiki = (customer, rel) => `${customer} 고객사의 위키가 없
 const existingCustomers = (names) => `있는 고객사 폴더: ${names}. 등록된 고객사 이름과 폴더 이름이 다르면 사용자에게 알리세요.`;
 const NO_DOCS = '고객사 폴더는 있지만 OpenWiki 문서(openwiki 폴더)가 아직 없습니다. 사용자가 OpenWiki로 문서를 만들어야 합니다.';
 const linkedOut = (rel) => `위키 폴더(${rel})가 Dev 밖을 가리키는 링크라서 읽지 않았습니다. abapGit 저장소를 Dev/Openwiki/<고객사>에 직접 두세요.`;
+const linkedElsewhere = (rel) => `위키 폴더(${rel})가 다른 위치를 가리키는 링크라서 읽지 않았습니다. abapGit 저장소를 Dev/Openwiki/<고객사>에 직접 두세요.`;
+const brokenCustomer = (rel) => `고객사 폴더(${rel})가 폴더가 아니거나 끊어진 링크입니다. 사용자에게 알리세요.`;
 const BASIS = '답 끝에 "<고객사> 위키 <날짜> 기준"처럼 근거를 한 줄 붙이세요. 위키에 없거나 부족하면 SAP에서 조회하세요.';
 const ANSWER_NOTE = `이 페이지들을 읽고 사용자 질문에 직접 답하세요. 페이지 목록이나 경로를 사용자에게 넘기지 마세요. ${BASIS}`;
 const START_NOTE = `시작 페이지부터 읽고 사용자 질문에 직접 답하세요. ${BASIS}`;
+const NO_START_NOTE = `시작 페이지가 없습니다. 위키 폴더의 페이지를 둘러보고 사용자 질문에 직접 답하세요. ${BASIS}`;
 const FAILED = '위키 읽기';
 
 // entries: files and folders looked at in the walk; pageBytes: the largest page searched; totalBytes: all pages searched.
@@ -34,28 +37,56 @@ const optionalString = (value, label) => {
   return value.trim();
 };
 
-/** The visible folder entries of dir (no dot names), or [] when it cannot be read. */
-function folders(dir) {
+/** The visible entries of dir (no dot names) that may be folders (folders and links), or [] when it cannot be read. */
+function folderEntries(dir) {
   try {
     return fs.readdirSync(dir, { withFileTypes: true }).filter((e) => !e.name.startsWith('.') && (e.isDirectory() || e.isSymbolicLink()));
   } catch { return []; }
 }
 
+/** The names of the entries of dir that are folders once links are followed (a broken link or a link to a file is not). */
+function folderNames(dir) {
+  return folderEntries(dir).filter((e) => { try { return fs.statSync(path.join(dir, e.name)).isDirectory(); } catch { return false; } })
+    .map((e) => e.name).sort((a, b) => a.localeCompare(b));
+}
+
 /**
- * The real path of the folder in parentReal named name (ignoring case); null when missing. A folder that is a link
- * out of devReal is refused with linkedOut(rel of that folder).
+ * The folder in parentReal named name (ignoring case): { real, name }, { broken: true, name } when the entry is a broken
+ * link or not a folder, or null when there is none. The folder must really be in parentReal: a link out of devReal is
+ * refused with linkedOut, a link to any other place (another customer's folder, a repository elsewhere in Dev) with
+ * linkedElsewhere, so the wiki read is always the one at its own path.
  */
 function childDir(parentReal, name, devReal, relParent) {
-  const hit = folders(parentReal).find((e) => fold(e.name) === fold(name));
+  const hit = folderEntries(parentReal).find((e) => fold(e.name) === fold(name));
   if (!hit) return null;
+  const rel = `${relParent}/${hit.name}`;
   let real;
   try {
     real = realInside(path.join(parentReal, hit.name), devReal);
   } catch (e) {
-    if (e && e.message === OUTSIDE) fail(linkedOut(`${relParent}/${hit.name}`));
+    if (e instanceof WorkspaceError && e.message === OUTSIDE) fail(linkedOut(rel));
     throw e;
   }
-  try { return real && fs.statSync(real).isDirectory() ? { real, name: hit.name } : null; } catch { return null; }
+  let isDir = false;
+  try { isDir = Boolean(real) && fs.statSync(real).isDirectory(); } catch { isDir = false; }
+  if (!isDir) return { broken: true, name: hit.name };
+  if (!samePath(real, path.join(parentReal, hit.name))) fail(linkedElsewhere(rel));
+  return { real, name: hit.name };
+}
+
+/** The first start page (quickstart.md, else index.md, ignoring case) directly in wikiReal, or null. */
+function startPage(wikiReal) {
+  let files;
+  try { files = fs.readdirSync(wikiReal, { withFileTypes: true }).filter((e) => e.isFile() || e.isSymbolicLink()).map((e) => e.name); } catch { return null; }
+  for (const want of START_PAGES) {
+    const hit = files.find((n) => fold(n) === want);
+    if (!hit) continue;
+    try {
+      const real = realInside(path.join(wikiReal, hit), wikiReal);
+      if (real && fs.statSync(real).isFile()) return hit;
+    } catch { /* next */ }
+  }
+  return null;
 }
 
 /**
@@ -110,13 +141,12 @@ const listed = (items) => (items.length > MAX_LISTED ? `${items.slice(0, MAX_LIS
 
 /**
  * rapia_wiki_find. customer: given, else the connected system's. query: matched ignoring case against every line.
- * limits (tests): { entries, pageBytes, totalBytes } replacing the defaults; files is taken as entries.
+ * limits (tests): { entries, pageBytes, totalBytes } replacing the defaults.
  * @returns {{ text: string, isError?: true, found?: number }}
  */
 export function findWiki({ root, customer, query } = {}, { connectedCustomer = null, limits = {} } = {}) {
   return guarded(() => {
     const lim = { ...LIMITS, ...limits };
-    if (limits.files !== undefined) lim.entries = limits.files;
     const rootReal = realRoot(root);
     const given = optionalString(customer, 'customer');
     const q = optionalString(query, 'query');
@@ -128,26 +158,27 @@ export function findWiki({ root, customer, query } = {}, { connectedCustomer = n
     const devReal = devDir(rootReal);
     if (!devReal) return missing();
     const top = childDir(devReal, WIKI_DIR, devReal, 'Dev');
-    if (!top) return missing();
+    if (!top || top.broken) return missing();
     const topRel = `Dev/${top.name}`;
     const custDir = childDir(top.real, cust, devReal, topRel);
+    if (custDir && custDir.broken) return missing(brokenCustomer(`${topRel}/${custDir.name}`));
     if (!custDir) {
-      const others = folders(top.real).map((e) => e.name).sort((a, b) => a.localeCompare(b));
+      const others = folderNames(top.real);
       if (!others.length) return missing();
       const shown = others.length > MAX_CUSTOMERS ? `${others.slice(0, MAX_CUSTOMERS).join(', ')} 외 ${others.length - MAX_CUSTOMERS}개` : others.join(', ');
       return missing(existingCustomers(shown));
     }
     const custRel = `${topRel}/${custDir.name}`;
     const wiki = childDir(custDir.real, INNER_DIR, devReal, custRel);
-    if (!wiki) return missing(NO_DOCS);
+    if (!wiki || wiki.broken) return missing(NO_DOCS);
     const rel = `${custRel}/${wiki.name}`;
     const dir = wiki.real;
 
     const { list, cut } = pages(dir, lim.entries);
-    const start = START_PAGES.map((n) => list.find((p) => fold(p.rel) === n)).find(Boolean);
+    const start = startPage(dir);
     const updated = mtimeOf(dir, ['.last-update.json', 'log.md'])
       ?? (list.length ? Math.max(...list.map((p) => p.mtime)) : null);
-    const lines = [`위키: ${rel}`, `시작 페이지: ${start ? `${rel}/${start.rel}` : '없음'}`, `마지막 갱신: ${updated === null ? '알 수 없음' : dateOf(updated)}`];
+    const lines = [`위키: ${rel}`, `시작 페이지: ${start ? `${rel}/${start}` : '없음'}`, `마지막 갱신: ${updated === null ? '알 수 없음' : dateOf(updated)}`];
     const notes = [];
     if (cut) notes.push(`참고: 파일이 많아 앞 ${lim.entries}개 항목만 봤습니다.`);
     let found = 0;
@@ -182,7 +213,7 @@ export function findWiki({ root, customer, query } = {}, { connectedCustomer = n
         lines.push(...notes, ANSWER_NOTE);
       }
     } else {
-      lines.push(...notes, START_NOTE);
+      lines.push(...notes, start ? START_NOTE : NO_START_NOTE);
     }
     return { text: lines.join('\n'), found };
   }, FAILED);

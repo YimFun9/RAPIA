@@ -490,6 +490,7 @@ export function appendHistory(args, { now = () => new Date() } = {}) {
     const dir = devReal ? realInside(path.join(devReal, name), devReal) : null;
     if (!dir || !fs.statSync(dir).isDirectory()) fail(`앱 폴더가 없습니다: ${rel}`);
     if (!samePath(path.dirname(dir), devReal)) fail(OUTSIDE);
+    if (fold(path.basename(dir)) === 'openwiki') fail(OPENWIKI_NOT_APP); // also when reached through a link
     const body = [`## ${day} ${t}`, '', `- 무엇을: ${w}`, `- 왜: ${y}`, `- CTS: ${cts}`, `- 오브젝트: ${objList.length ? objList.join(', ') : '없음'}`];
 
     const existingName = fileNamed(dir, HISTORY_NAMES);
@@ -525,6 +526,7 @@ export function appDirOf(root, folder) {
   const dir = devReal ? realInside(path.join(devReal, name), devReal) : null;
   if (!dir || !fs.statSync(dir).isDirectory()) fail(`앱 폴더가 없습니다: ${rel}`);
   if (!samePath(path.dirname(dir), devReal)) fail(OUTSIDE);
+  if (fold(path.basename(dir)) === 'openwiki') fail(OPENWIKI_NOT_APP); // also when reached through a link
   return { rootReal, devReal, dir, rel, name };
 }
 

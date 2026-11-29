@@ -124,7 +124,7 @@ test('big files are skipped', () => {
   put(path.join(w, 'big.md'), Buffer.alloc(1024 * 1024 + 1, 'ZSD0100\n'));
   put(path.join(w, 'small.md'), 'ZSD0100\n');
   const r = findWiki({ root, customer: 'ACME', query: 'ZSD0100' });
-  assert.equal(r.found, 1); assert.equal(/^d+. .*big.md/m.test(r.text), false, r.text);
+  assert.equal(r.found, 1); assert.equal(/^\d+\. .*big\.md/m.test(r.text), false, r.text);
 });
 
 test('a customer that is not one folder name is refused', () => {
@@ -232,7 +232,7 @@ test('skipped big pages and a hit file cap are reported', () => {
   let r = findWiki({ root, customer: 'ACME', query: 'ZSD0100' });
   assert.ok(r.text.includes('참고: 1 MiB를 넘어 검색하지 않은 페이지 1개: Dev/Openwiki/ACME/openwiki/big.md'), r.text);
   for (let i = 0; i < 5; i++) put(path.join(w, `p${i}.md`), 'ZSD0100\n');
-  r = findWiki({ root, customer: 'ACME', query: 'ZSD0100' }, { limits: { files: 3 } });
+  r = findWiki({ root, customer: 'ACME', query: 'ZSD0100' }, { limits: { entries: 3 } });
   assert.ok(r.text.includes('참고: 파일이 많아 앞 3개 항목만 봤습니다.'), r.text);
 });
 
@@ -241,7 +241,7 @@ test('the walk is bounded by entries, not only by .md pages', () => {
   const w = wikiOf(root);
   for (let i = 0; i < 6; i++) put(path.join(w, `a${i}.txt`), 'x\n');
   put(path.join(w, 'z.md'), 'ZSD0100\n');
-  const r = findWiki({ root, customer: 'ACME', query: 'ZSD0100' }, { limits: { files: 3 } });
+  const r = findWiki({ root, customer: 'ACME', query: 'ZSD0100' }, { limits: { entries: 3 } });
   assert.equal(r.found, 0, r.text);
   assert.ok(r.text.includes('참고: 파일이 많아 앞 3개 항목만 봤습니다.'), r.text);
 });

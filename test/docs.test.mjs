@@ -343,6 +343,9 @@ test('openwiki: the setup says the wiki is a real folder in Dev and names every 
   assert.equal(sec.includes('`rapia system add`로 등록한'), false);
   const ws = read('docs/workspace.md');
   assert.ok(ws.includes('Dev 밖을 가리키는 링크라서 읽지 않았습니다'));
+  assert.ok(ws.includes('다른 위치를 가리키는 링크라서 읽지 않았습니다'));
+  assert.ok(ws.includes('끊어진 링크입니다'));
+  assert.ok(ws.includes('항목 수 한도와 관계없이'));
   assert.ok(ws.includes('위키 폴더 밖을 가리키는 파일과 폴더는 건너뜁니다'));
   for (const s of ['있는 고객사 폴더', '1 MiB를 넘어 검색하지 않은 페이지', '앞 2000개 항목만', '읽은 양이 많아']) assert.ok(ws.includes(s), s);
   assert.ok(ws.includes('Dev/Openwiki는 OpenWiki 문서 자리라서 앱 폴더로 쓸 수 없습니다.'));
