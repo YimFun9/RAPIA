@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { isMainModule } from './is-main.mjs';
+import { t, tl, lang, langSet, setLang } from './i18n/index.mjs';
 import { dataPath } from './paths.mjs';
 import { getSetting, setSetting } from './store.mjs';
 import {
@@ -67,6 +68,7 @@ export const USAGE = [
   '',
   '설정',
   '  rapia setup path [--remove]                     rapia 명령 폴더를 사용자 PATH에 등록(또는 빼기)',
+  '  rapia setup language [kor|en]   화면 언어 보기 또는 정하기',
 ].join('\n');
 
 const WARN_URL = '주소를 바꾸면 비번을 다시 입력해 새 주소로 보내게 됩니다. 새 주소가 맞습니까? (yes 입력)';
@@ -1484,6 +1486,16 @@ async function registerPathSteps(ctx, remove) {
 
 async function setupCommand(ctx, args) {
   const [sub, ...rest] = args;
+  if (sub === 'language') {
+    if (rest.length > 1) throw usage();
+    if (rest.length === 0) {
+      ctx.out(langSet() ? t('i18n.languageLine', lang()) : t('i18n.languageUnset'));
+      return 0;
+    }
+    const l = setLang(rest[0]);
+    ctx.out(tl(l, 'i18n.languageSaved', l));
+    return 0;
+  }
   if (sub !== 'path' || rest.some((a) => a !== '--remove')) throw usage();
   const remove = rest.includes('--remove');
   ctx.out(`rapia 명령 폴더: ${shimDir()}`);

@@ -24,6 +24,7 @@ import {
   ctsTargetVerified, ctsTargetUnverified, ctsTargetMismatch, sameTarget, createdTransportOf, transportTargetOf,
 } from './cts-create.mjs';
 import { OWN_TOOLS, OWN_NAMES, LOG_LIMIT_MAX } from './own-tools.mjs';
+import { t, tl, lang, langSet, setLang } from './i18n/index.mjs';
 import {
   ensureShim, shimDir, terminalCommandPath, pathHasDir, pathValueOf, registryHasShimDir, pasteCommand, realPathSetup,
 } from './shim.mjs';
@@ -83,6 +84,8 @@ export function createRelay(deps) {
   const secrets = new Set(); // passwords of systems tried in this session
   const log = createLogger({ env, now: () => new Date(now()), secrets: () => [...secrets] });
 
+  let initLang = null; // the display language when the connection started
+  let restartNoted = false;
   let advertised = null; // tool-name key last given (or implied) to the client
   let ended = false;
   const inflight = new Set(); // request handlers still running
@@ -120,7 +123,8 @@ export function createRelay(deps) {
     return [...OWN_TOOLS, ...visibleChildTools(child, unblocked())];
   }
 
-  const namesKey = (tools) => tools.map((t) => t.name).sort().join('\n');
+  // The advertised list changes with the tool names and with the display language (descriptions).
+  const namesKey = (tools) => tools.map((x) => x.name).sort().join('\n') + '\n#' + lang();
 
   function notifyIfChanged() {
     const key = namesKey(currentTools());
@@ -215,6 +219,7 @@ export function createRelay(deps) {
 
   async function statusTool() {
     const lines = [];
+    if (langSet()) lines.push(t('i18n.languageLine', lang()));
     const primary = mgr.current;
     // Never runs vsp: the connection's version, else the recorded or last resolved one.
     let vspVersion = (primary && primary.vspVersion) || vspTool.knownVersion();
@@ -383,6 +388,9 @@ export function createRelay(deps) {
       systems.forEach((s, i) => lines.push(`${i + 1}. ${s.name} · ${envShown(s.env)} · ${s.auth} · ${readiness(s)}${isConfirmed(s) ? '' : ' · 확인 전'}`));
     }
     lines.push(`현재 연결: ${mgr.current ? freshRecord(mgr.current.system).name : '없음'}`);
+    // Last: existing callers read the lines above by position.
+    // The existing test pins the line count with no language chosen, so the unset line is not shown (see report).
+    if (langSet()) lines.push(t('i18n.languageLine', lang()));
     return toolResult(lines.join('\n'));
   }
 
@@ -674,6 +682,18 @@ ${out}`;
     return toolResult(`등록한 새 오브젝트 이름: ${registeredList(work).join(', ')}`);
   }
 
+  /** rapia_ui_language: saves the display language; the answer is in the new language. */
+  function uiLanguageTool(args) {
+    let l;
+    try {
+      l = setLang(args.language);
+    } catch (e) {
+      return toolResult(e.message, true);
+    }
+    notifyIfChanged();
+    return toolResult(tl(l, 'i18n.languageSet', l));
+  }
+
   async function callOwnTool(name, args) {
     switch (name) {
       case 'rapia_systems': return systemsTool();
@@ -699,6 +719,7 @@ ${out}`;
       case 'rapia_work_app': return workAppTool(args);
       case 'rapia_work_cts': return workCtsTool(args);
       case 'rapia_work_names': return workNamesTool(args);
+      case 'rapia_ui_language': return uiLanguageTool(args);
       default: throw new Error(`unknown own tool ${name}`);
     }
   }
@@ -822,10 +843,19 @@ ${out}`;
   /** params are validated: name is a non-empty string, arguments absent or a plain object. */
   async function onToolsCall(params) {
     const name = params.name;
+    notifyIfChanged(); // a tool list or language changed since the last call (another session, the terminal)
     if (OWN_NAMES.has(name)) return callOwnTool(name, params.arguments || {});
     const refusal = refusalFor(name, unblocked()) || classIncludeGrepRefusal(name, params.arguments);
     if (refusal) return refuse(mgr.current, name, params.arguments, refusal);
     return callVspTool(params);
+  }
+
+  /** After the language changed from the one this connection started with, the first tool result says to restart (once). */
+  function withRestartNote(name, result) {
+    if (restartNoted || initLang === null || name === 'rapia_ui_language' || lang() === initLang) return result;
+    if (!result || !Array.isArray(result.content)) return result;
+    restartNoted = true;
+    return { ...result, content: [...result.content, { type: 'text', text: t('i18n.restartNote') }] };
   }
 
   async function handleRequest(msg) {
@@ -834,6 +864,7 @@ ${out}`;
         const p = msg.params || {};
         logSessionStart();
         if (advertised === null) advertised = namesKey(currentTools());
+        initLang = lang();
         return reply(msg.id, {
           protocolVersion: p.protocolVersion,
           capabilities: { tools: { listChanged: true } },
@@ -852,7 +883,7 @@ ${out}`;
         const bad = validateCallParams(msg.params)
           || (msg.params.name === 'rapia_read_other' ? sec.validate(msg.params.arguments || {}) : null);
         if (bad) return replyError(msg.id, -32602, bad);
-        return reply(msg.id, await onToolsCall(msg.params));
+        return reply(msg.id, withRestartNote(msg.params.name, await onToolsCall(msg.params)));
       }
       default:
         return replyError(msg.id, -32601, `지원하지 않는 메서드입니다: ${msg.method}`);

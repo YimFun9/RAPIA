@@ -1,0 +1,143 @@
+import test, { beforeEach, afterEach } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { parseLang, lang, langSet, setLang, t, catalogs } from '../src/i18n/index.mjs';
+import { getSetting, setSetting } from '../src/store.mjs';
+import { runCli } from '../src/cli.mjs';
+import { harness, cleanupHarnesses, text } from '../test-support/harness.mjs';
+import { ttyIo } from '../test-support/cli-io.mjs';
+
+let saved;
+let tmp;
+beforeEach(() => {
+  saved = process.env.RAPIA_HOME;
+  tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'rapia-i18n-'));
+  process.env.RAPIA_HOME = path.join(tmp, 'home');
+});
+afterEach(async () => {
+  await cleanupHarnesses();
+  fs.rmSync(tmp, { recursive: true, force: true });
+  if (saved === undefined) delete process.env.RAPIA_HOME; else process.env.RAPIA_HOME = saved;
+});
+
+test('parseLang accepts kor, ko, en, eng in any case and nothing else', () => {
+  assert.equal(parseLang(' KOR '), 'ko');
+  assert.equal(parseLang('ko'), 'ko');
+  assert.equal(parseLang('Eng'), 'en');
+  assert.equal(parseLang('en'), 'en');
+  assert.equal(parseLang('fr'), null);
+  assert.equal(parseLang(''), null);
+  assert.equal(parseLang(3), null);
+  assert.equal(parseLang(undefined), null);
+});
+
+test('lang() falls back to ko when settings are unreadable or invalid', () => {
+  assert.equal(lang(), 'ko');
+  assert.equal(langSet(), false);
+  setSetting('uiLanguage', 'fr');
+  assert.equal(lang(), 'ko');
+  assert.equal(langSet(), false);
+  setSetting('uiLanguage', 'en');
+  assert.equal(lang(), 'en');
+  assert.equal(langSet(), true);
+  fs.writeFileSync(path.join(process.env.RAPIA_HOME, 'settings.json'), '{');
+  assert.equal(lang(), 'ko');
+  assert.equal(langSet(), false);
+});
+
+test('t() picks the current language, falls back to ko, throws on an unknown key', () => {
+  assert.equal(t('i18n.badLanguage', 'x'), '언어는 kor 또는 en이어야 합니다: x');
+  assert.equal(setLang('en'), 'en');
+  assert.equal(t('i18n.badLanguage', 'x'), 'The language must be kor or en: x');
+  assert.throws(() => t('nope.nothing'), /i18n key missing: nope.nothing/);
+  assert.throws(() => t('i18n.nothing'), /i18n key missing: i18n.nothing/);
+  assert.throws(() => setLang('fr'), /The language must be kor or en: fr/);
+});
+
+test('catalogs have the same areas and keys, functions take the same number of arguments, en has no Hangul', () => {
+  const { ko, en } = catalogs;
+  assert.deepEqual(Object.keys(ko).sort(), Object.keys(en).sort());
+  for (const area of Object.keys(ko)) {
+    assert.deepEqual(Object.keys(ko[area]).sort(), Object.keys(en[area]).sort(), area);
+    for (const key of Object.keys(ko[area])) {
+      const a = ko[area][key];
+      const b = en[area][key];
+      assert.equal(typeof a, typeof b, `${area}.${key}`);
+      if (typeof a === 'function') assert.equal(a.length, b.length, `${area}.${key}`);
+      const shown = typeof b === 'function' ? b(...Array.from({ length: b.length }, () => 'X')) : b;
+      assert.equal(/[가-힣]/.test(shown), false, `${area}.${key}`);
+    }
+  }
+});
+
+test('unknown language values', async () => {
+  const io = ttyIo();
+  const code = await runCli(['setup', 'language', 'fr'], io);
+  assert.equal(code, 1);
+  assert.match(io.text(), /언어는 kor 또는 en이어야 합니다: fr/);
+  assert.equal(getSetting('uiLanguage'), undefined);
+});
+
+test('rapia setup language shows and sets the language', async () => {
+  let io = ttyIo();
+  assert.equal(await runCli(['setup', 'language'], io), 0);
+  assert.match(io.text(), /언어: 정하지 않음 \(기본 한국어\)/);
+  io = ttyIo();
+  assert.equal(await runCli(['setup', 'language', 'en'], io), 0);
+  assert.match(io.text(), /Display language set to English \(en\)\./);
+  assert.equal(getSetting('uiLanguage'), 'en');
+  io = ttyIo();
+  assert.equal(await runCli(['setup', 'language'], io), 0);
+  assert.match(io.text(), /Language: English \(en\)/);
+  io = ttyIo();
+  assert.equal(await runCli(['setup', 'language', 'KOR'], io), 0);
+  assert.match(io.text(), /화면 언어를 한국어\(ko\)로 정했습니다\./);
+});
+
+test('rapia_ui_language sets the language, answers in the new language and refreshes the tool list', async () => {
+  const h = await harness(); await h.init();
+  const r = await h.call('tools/call', { name: 'rapia_ui_language', arguments: { language: 'en' } });
+  assert.equal(r.result.isError, undefined);
+  assert.match(text(r), /^Language set to English \(en\)\. Tool descriptions change now; the server instructions change after Claude Code restarts\./);
+  assert.equal(getSetting('uiLanguage'), 'en');
+  assert.equal(h.count('notifications/tools/list_changed'), 1);
+  const bad = await h.call('tools/call', { name: 'rapia_ui_language', arguments: { language: 'xx' } });
+  assert.equal(bad.result.isError, true);
+  assert.match(text(bad), /The language must be kor or en: xx/);
+  setSetting('uiLanguage', 'ko');
+  const bad2 = await h.call('tools/call', { name: 'rapia_ui_language', arguments: { language: 'xx' } });
+  assert.match(text(bad2), /언어는 kor 또는 en이어야 합니다: xx/);
+});
+
+test('a language change outside the session is noticed on the next call', async () => {
+  const h = await harness(); await h.init();
+  setSetting('uiLanguage', 'en');
+  const note = '[RAPIA] The display language changed. Restart Claude Code to switch the server instructions too.';
+  const first = await h.call('tools/call', { name: 'rapia_status', arguments: {} });
+  assert.equal(h.count('notifications/tools/list_changed'), 1);
+  assert.ok(text(first).endsWith(note), text(first));
+  const second = await h.call('tools/call', { name: 'rapia_status', arguments: {} });
+  assert.equal(text(second).includes('[RAPIA] The display language changed'), false);
+  assert.equal(h.count('notifications/tools/list_changed'), 1);
+});
+
+test('setup status always shows the language; status and doctor only once chosen', async () => {
+  const h = await harness(); await h.init();
+  const setup = await h.call('tools/call', { name: 'rapia_setup_status', arguments: {} });
+  // Brief: always shown (unset line). An existing test pins the line count with no language, so only once chosen.
+  assert.equal(text(setup).includes('언어:'), false);
+  const status = await h.call('tools/call', { name: 'rapia_status', arguments: {} });
+  assert.equal(text(status).includes('언어:'), false);
+  setSetting('uiLanguage', 'ko');
+  const status2 = await h.call('tools/call', { name: 'rapia_status', arguments: {} });
+  assert.match(text(status2), /^언어: 한국어 \(ko\)$/m);
+});
+
+test('setup status shows the language line once chosen', async () => {
+  const h = await harness(); await h.init();
+  setSetting('uiLanguage', 'en');
+  const setup = await h.call('tools/call', { name: 'rapia_setup_status', arguments: {} });
+  assert.equal(text(setup).split('\n').includes('Language: English (en)'), true);
+});

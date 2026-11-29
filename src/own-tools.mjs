@@ -105,6 +105,15 @@ export const OWN_TOOLS = [
     },
   },
   {
+    name: 'rapia_ui_language',
+    description: 'RAPIA의 화면 언어를 정합니다(kor 또는 en). 사용자가 언어를 골랐을 때만 부르세요. SAP 연결이 필요 없습니다.',
+    inputSchema: {
+      type: 'object',
+      properties: { language: { type: 'string', description: 'kor 또는 en' } },
+      required: ['language'],
+    },
+  },
+  {
     name: 'rapia_setup_status',
     description: '처음 설정에 필요한 상태(vsp 설치, rapia 명령의 PATH 등록, 등록된 시스템과 각 시스템의 비밀번호나 쿠키 준비 여부, 현재 연결)를 읽기만 해서 보여줍니다. 비번, 쿠키 내용, 로그인 아이디는 보여주지 않습니다.',
     inputSchema: noInput,

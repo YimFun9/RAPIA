@@ -7,6 +7,7 @@ import { listSystems } from './systems.mjs';
 import { hasSecret, secretSelfTestAsync, secretBackend } from './secrets.mjs';
 import { isAuthBlocked } from './authguard.mjs';
 import { resolveVsp, checkUpdate, keptVspVersion } from './vsp-manager.mjs';
+import { t, lang, langSet } from './i18n/index.mjs';
 import { shimDir, pathHasDir, pathValueOf, terminalCommandPath, registryHasShimDir, pasteCommand } from './shim.mjs';
 
 /**
@@ -67,6 +68,10 @@ export async function doctorReport(deps = {}) {
     const major = parseInt(String(version).split('.')[0], 10);
     if (major >= 20) add('OK', `Node v${version}`);
     else { ok = false; add('실패', `Node v${version}: 20 이상이 필요합니다.`); }
+  });
+
+  await check('언어', () => {
+    if (langSet()) add('OK', t('i18n.languageLine', lang()));
   });
 
   await check('vsp', async () => {
