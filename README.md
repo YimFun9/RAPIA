@@ -1,3 +1,5 @@
+**한국어** | [English](README.en.md)
+
 # RAPIA
 
 RAPIA는 SAP 개발자를 위한 Claude Code 플러그인입니다. 등록해 둔 SAP 시스템 가운데 하나를 골라 연결하면, 기존 ABAP MCP 서버인 vsp를 중계해서 Claude Code가 그 시스템을 읽고 고칠 수 있게 합니다. 시스템을 바꿀 때 Claude Code를 다시 불러올 필요가 없고, 비밀번호는 터미널에서만 입력하며, 쓰기에는 CTS를 반드시 지정해야 합니다.
@@ -218,7 +220,7 @@ RAPIA는 OpenWiki를 실행하거나 문서를 만들거나 갱신하지 않습�
 - [docs/cts.md](docs/cts.md): CTS 만들기, 소유자, 대상, `$TMP`, 패키지 생성
 - [docs/safety.md](docs/safety.md): 안전 장치 전체와 막지 못하는 것
 - [docs/limits.md](docs/limits.md): 알려진 한계 전체
-- [docs/workspace.md](docs/workspace.md): 앱 폴더의 위치, README 머리말, 이력 파일, 하위 폴더, 앱 폴더 도구
+- [docs/workspace.md](docs/workspace.md): 앱 폴더의 위치, README 머리말, 이력 파일, 하위 폴더, 앱 폴더 도구, OpenWiki 문서
 
 ## 개발
 
