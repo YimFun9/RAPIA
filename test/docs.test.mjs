@@ -28,7 +28,7 @@ test('every rapia command in the README and the doc files exists in the usage te
 test('the README and the doc files name only tools the relay defines', () => {
   const defined = ['rapia_systems', 'rapia_connect', 'rapia_disconnect', 'rapia_status', 'rapia_system_save',
     'rapia_log', 'rapia_cts_create', 'rapia_read_other', 'rapia_vsp', 'rapia_setup_status', 'rapia_app_find', 'rapia_app_create',
-    'rapia_app_history', 'rapia_app_file', 'rapia_work_app', 'rapia_work_cts', 'rapia_work_names'];
+    'rapia_app_history', 'rapia_app_file', 'rapia_work_app', 'rapia_work_cts', 'rapia_work_names', 'rapia_wiki_find'];
   for (const u of guide.match(/(?<![a-z_])rapia_[a-z_]+/g) ?? []) assert.ok(defined.includes(u), u);
 });
 
