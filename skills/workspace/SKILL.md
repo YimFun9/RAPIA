@@ -168,3 +168,5 @@ The README header for an existing README is written by hand in the language that
 | 주요 필터와 필드 | Key filters and fields | 말 |
 | 사용 방법 | How to use | 말 |
 | 검증 데이터 파일 이름 | Verification data file names | 말 |
+| Dev/ACME-매출정산의 README와 HISTORY.md를 읽었습니다. | I read the README and HISTORY.md of Dev/ACME-SalesSettlement. | 말 |
+| Dev/ACME-매출정산/HISTORY.md에 기록했습니다: 2026-11-23 청구 보류 해제 수정 | Recorded in Dev/ACME-SalesSettlement/HISTORY.md: 2026-11-23 Fix for releasing the billing hold | 말 |

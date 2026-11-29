@@ -279,7 +279,7 @@ const TABLE_HEADER = '| 한국어 | English | 종류 |';
 const HANGUL = /[가-힣]/;
 // Spans that are commands, paths, placeholders or the user's own words, not phrases the agent says or quotes.
 const NOT_A_PHRASE = [
-  /^(rapia |& |\$env|set "|--|\/rapia|;|PATH=)/, /^Dev\//, /^<[^>]*>$/,
+  /^(rapia |& |\$env|set "|--|\/rapia|;|PATH=)/, /^Dev\/[^ ]*$/, /^Dev\/고객사-앱 한글명\/$/, /^<[^>]*>$/,
   /^(해|했어|진행해|반영해|확인해봐|봐줘|~하고 싶어|~해야 하는데|다시 연결해|2번에 연결해|QA에서 확인해봐|출고 금액에 고정자산 항목 추가|ZCL_X의 메서드 M에서 상수 10을 20으로 바꿔)$/,
   /^와 제어 문자/, /^스펙 3\.2절 /, /^ZACME_R_ORDER_ITEM /, /^사용자가 요청한 QA 이관 확인$/,
 ];
