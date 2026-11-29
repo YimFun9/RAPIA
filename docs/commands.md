@@ -246,6 +246,7 @@ RAPIA 자체 도구입니다. vsp의 ABAP 도구는 연결한 뒤 이 목록 뒤
 | `rapia_vsp` | vsp 확인, 설치, 업데이트, 되돌리기 |
 | `rapia_setup_status` | 처음 설정 상태 보기 |
 | `rapia_app_find` | 앱 폴더 찾기 |
+| `rapia_wiki_find` | 고객사의 OpenWiki 문서(`Dev/Openwiki/<고객사>/openwiki`)에서 관련 페이지 찾기 |
 | `rapia_app_create` | 앱 폴더 만들기 |
 | `rapia_app_history` | 이력 파일에 기록 하나 덧붙이기 |
 | `rapia_app_file { root, folder, source, env, content, date?, customer? }` | 검증 데이터 파일 하나를 `data`로 옮기며 `[고객사]-환경-내용-날짜` 이름 붙이기 |

@@ -72,7 +72,7 @@ function inside(child, parent) {
 }
 
 /** The real path of an existing working folder, or ROOT_INVALID. */
-function realRoot(root) {
+export function realRoot(root) {
   // A network share is refused before any file call, so no connection to another host is ever opened.
   if (typeof root === 'string' && /^[\\/]{2}/.test(root)) fail(UNC_ROOT);
   if (typeof root !== 'string' || root === '' || !path.isAbsolute(root)) fail(ROOT_INVALID);
@@ -93,7 +93,7 @@ function realRoot(root) {
  * The real path of <root>/Dev. Missing: null, or created when create is true. A Dev that is a link (a junction on
  * Windows) or not a folder is refused: nothing behind it would be inside <root>/Dev.
  */
-function devDir(rootReal, { create = false } = {}) {
+export function devDir(rootReal, { create = false } = {}) {
   const dev = path.join(rootReal, 'Dev');
   let st;
   try {
@@ -183,7 +183,8 @@ export function readmeInfo(lines, wantedIds) {
 function scan(devReal, wantedIds) {
   const out = [];
   for (const e of fs.readdirSync(devReal, { withFileTypes: true })) {
-    if (e.name.startsWith('.') || checkSegment(e.name)) continue;
+    // Dev/Openwiki holds the customers' OpenWiki repositories (src/wiki.mjs), never an app folder.
+    if (e.name.startsWith('.') || checkSegment(e.name) || fold(e.name) === 'openwiki') continue;
     if (!e.isDirectory() && !e.isSymbolicLink()) continue;
     let dir;
     try {

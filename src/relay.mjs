@@ -29,6 +29,7 @@ import {
 } from './shim.mjs';
 import { vspFunctions, createVspTool, VSP_CHECK_MS } from './vsp-tool.mjs';
 import { findApps, createApp, appendHistory, checkAppFolder, sameAppFolder } from './workspace.mjs';
+import { findWiki } from './wiki.mjs';
 import { moveDataFile } from './app-file.mjs';
 import {
   MSG, refusalFor, classIncludeGrepRefusal, applyTransportRule, validateCallParams, unblockedFrom, visibleChildTools,
@@ -55,6 +56,7 @@ const INSTRUCTIONS = 'RAPIA는 등록해 둔 SAP 시스템 가운데 하나에 �
   + '등록된 시스템이 없으면(rapia_systems가 그렇게 답하면) 사용자에게 /rapia:onboarding 실행을 권하세요. '
   + '다른 시스템에 연결하거나(rapia_connect) 다른 시스템을 보조 조회하는 것(rapia_read_other)은 사용자가 그 시스템을 직접 지시했을 때만 하세요. 필요하다고 판단되면 먼저 사용자에게 물으세요. '
   + '요청이 특정 SAP 프로그램이나 앱에 관한 것이면 먼저 workspace 스킬로 작업 폴더의 Dev/ 아래에 있는 그 앱 폴더를 읽으세요. '
+  + '프로그램에 관한 질문(구조, 로직, 관계, 위치)은 앱 폴더 다음으로 rapia_wiki_find로 그 고객사의 OpenWiki 문서를 찾아 읽고 답하세요. 위키에 없거나 부족하거나 사용자가 지금 SAP 상태를 원할 때만 SAP에서 조회하세요. 데이터 확인은 위키가 아니라 SAP에서 하세요. SAP에 쓰기 전에는 위키가 아니라 SAP에서 소스를 다시 읽으세요. '
   + 'SAP에 쓰기 전에는 change 스킬대로 변경 계획과 새 오브젝트 이름을 사용자에게 보여주고 승인을 받으세요. CTS를 받은 것은 수정 승인이 아닙니다. '
   + '사용자가 준 검증 데이터 파일(엑셀 등)을 앱 폴더의 data로 옮길 때는 원래 이름 그대로 옮기지 말고, workspace 스킬대로 어느 환경의 어떤 데이터인지 물어 [고객사]-환경-내용-날짜 이름을 확인받은 뒤에 옮기세요. '
   + 'SAP에 쓰기 전에는 앱 폴더(rapia_work_app), CTS(rapia_work_cts), 사용자가 확인한 새 오브젝트 이름(rapia_work_names)을 정하고, 검증 데이터 파일은 rapia_app_file로 옮기세요.';
@@ -601,6 +603,26 @@ export function createRelay(deps) {
   }
 
   /** rapia_work_app: the app folder of this conversation, or none. */
+  /**
+   * rapia_wiki_find: the customer's OpenWiki pages (src/wiki.mjs). Never touches SAP. The customer defaults to the
+   * connected system's; another customer gets a warning line. One wiki event per call, never the query or a page.
+   */
+  function wikiTool(args) {
+    const a = args || {};
+    const connected = mgr.current && mgr.current.system ? String(mgr.current.system.customer || '').trim() : '';
+    const r = findWiki(a, { connectedCustomer: connected || null });
+    const given = typeof a.customer === 'string' ? a.customer.trim() : '';
+    let out = r.text;
+    if (!r.isError && connected && given && given.toLowerCase() !== connected.toLowerCase()) {
+      out = `주의: 연결된 시스템의 고객사(${connected})와 다른 고객사(${given})의 위키입니다. 사용자가 이 고객사를 말한 경우에만 쓰세요.
+${out}`;
+    }
+    const fields = { tool: 'rapia_wiki_find', ok: !r.isError };
+    if (typeof r.found === 'number') fields.found = r.found;
+    log.event('wiki', fields);
+    return toolResult(out, Boolean(r.isError));
+  }
+
   function workAppTool(args) {
     const hasFolder = args.folder !== undefined || args.root !== undefined;
     let r;
@@ -673,6 +695,7 @@ export function createRelay(deps) {
       case 'rapia_app_create':
       case 'rapia_app_file':
       case 'rapia_app_history': return appFolderTool(name, args);
+      case 'rapia_wiki_find': return wikiTool(args);
       case 'rapia_work_app': return workAppTool(args);
       case 'rapia_work_cts': return workCtsTool(args);
       case 'rapia_work_names': return workNamesTool(args);

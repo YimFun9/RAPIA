@@ -38,7 +38,7 @@ test('cts skill asks the fixed question and leaves release to the user', () => {
 test('skills reference only tools the relay defines', () => {
   const defined = ['rapia_systems', 'rapia_connect', 'rapia_disconnect', 'rapia_status', 'rapia_system_save',
     'rapia_log', 'rapia_cts_create', 'rapia_read_other', 'rapia_vsp', 'rapia_setup_status', 'rapia_app_find', 'rapia_app_create',
-    'rapia_app_history', 'rapia_app_file', 'rapia_work_app', 'rapia_work_cts', 'rapia_work_names'];
+    'rapia_app_history', 'rapia_app_file', 'rapia_work_app', 'rapia_work_cts', 'rapia_work_names', 'rapia_wiki_find'];
   for (const n of names) for (const u of read(n).match(/rapia_[a-z_]+/g) ?? []) assert.ok(defined.includes(u), `${n}: ${u}`);
 });
 
@@ -207,6 +207,15 @@ test('workspace skill: find first, ask before creating, file by-products, record
     '묻지 않고 작업의 일부로', '사용자가 쓴 섹션은 지우지 않습니다', '무엇을 기록했는지 한 줄로', '읽기만 한 질문에는 이력을 남기지 않습니다',
     '- 고객사: <고객사>', '- 프로그램 ID:', '- 패키지:', '- 이력 파일:', 'list, connect 스킬', 'systems, onboarding 스킬', 'doctor 스킬');
   assert.ok(t.indexOf('`rapia_app_find`를') < t.indexOf('`rapia_app_create`를') && t.indexOf('`rapia_app_create`를') < t.indexOf('`rapia_app_history`를'));
+});
+
+test('workspace skill: OpenWiki pages are read and answered from before SAP; data and writes go to SAP', () => {
+  const d = desc('workspace');
+  assert.ok(d.includes('OpenWiki'));
+  has('workspace', '## OpenWiki 문서 참조', '`rapia_wiki_find`', 'Dev/Openwiki/<고객사>/openwiki', '직접 답', '페이지 목록',
+    '<고객사> 위키 <날짜> 기준', '데이터', 'SAP에서 소스를 다시 읽', '오래됐을 수 있', '`openwiki_search`', '사용자가 직접');
+  const t = read('workspace');
+  assert.ok(t.indexOf('## 2. 앱 폴더 찾기') < t.indexOf('## OpenWiki 문서 참조') && t.indexOf('## OpenWiki 문서 참조') < t.indexOf('## 5. 끝나면 기록'));
 });
 
 test('review 5 W1, W2, W8: the workspace skill treats only the header as a link, lets the user choose, and handles a missing ID', () => {

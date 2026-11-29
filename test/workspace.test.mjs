@@ -323,6 +323,16 @@ test('W2: an ID search lists at most 30 unknown folders by name, with the rest c
   assert.equal(sec.includes('하위 폴더'), false);
 });
 
+test('findApps skips the Openwiki folder', () => {
+  const root = work();
+  put(path.join(root, 'Dev', 'Openwiki', 'ACME', 'openwiki', 'index.md'), 'ZSD0100\n');
+  assert.equal(createApp({ root, ...base }).isError, undefined);
+  const all = findApps({ root, query: '' });
+  assert.equal(all.text.toLowerCase().includes('openwiki'), false, all.text);
+  const byId = findApps({ root, query: 'ZSD9999' });
+  assert.equal(byId.text.toLowerCase().includes('openwiki'), false, byId.text);
+});
+
 test('find: only the first 40 lines of a README are read', () => {
   const root = work();
   const dir = path.join(root, 'Dev', 'ACME-긴문서');

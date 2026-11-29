@@ -122,6 +122,19 @@ export const OWN_TOOLS = [
     },
   },
   {
+    name: 'rapia_wiki_find',
+    description: '작업 폴더의 Dev/Openwiki/<고객사>/openwiki에서 OpenWiki 문서를 찾고, query가 나오는 페이지를 많이 나오는 순으로 알려줍니다. 결과는 에이전트가 페이지를 읽고 답하기 위한 것입니다. customer를 비우면 연결된 시스템의 고객사를 씁니다. SAP 연결 없이 동작하며 파일을 읽기만 합니다.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        root: { type: 'string', description: '작업 폴더(Claude Code를 연 폴더)의 절대 경로' },
+        customer: { type: 'string', description: '고객사. 비우면 연결된 시스템의 고객사. 다른 고객사는 사용자가 말했을 때만' },
+        query: { type: 'string', description: '프로그램 ID, 오브젝트 이름 또는 찾을 말. 비우면 위키 위치만' },
+      },
+      required: ['root'],
+    },
+  },
+  {
     name: 'rapia_app_create',
     description: '작업 폴더의 Dev 아래에 앱 폴더(Dev/<고객사>-<앱 한글명>)를 만들고 README.md와 HISTORY.md 뼈대만 넣습니다. 앱 한글명은 사용자에게 받은 것만 넣고 지어내지 마세요. 같은 이름의 폴더가 있거나 같은 고객사의 폴더가 README 머리말로 이미 그 프로그램 ID에 연결돼 있으면 거절합니다. 다른 고객사의 폴더나 README에 그 ID가 나오는 폴더는 결과에 참고로 보여줍니다. SAP 연결 없이 동작합니다.',
     inputSchema: {
