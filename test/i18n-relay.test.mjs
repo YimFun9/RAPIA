@@ -198,3 +198,141 @@ test('a missing password is recognised by its error code, not by its text', asyn
     if (saved === undefined) delete process.env.RAPIA_HOME; else process.env.RAPIA_HOME = saved;
   }
 });
+
+test('en: the logged vsp abort reason stays the Korean text, the answer is English', async () => {
+  const { createVspTool } = await import('../src/vsp-tool.mjs');
+  const { tl } = await import('../src/i18n/index.mjs');
+  const home = tempDir();
+  const saved = process.env.RAPIA_HOME;
+  process.env.RAPIA_HOME = home;
+  try {
+    for (const l of ['en', 'ko']) {
+      setSetting('uiLanguage', l);
+      const events = [];
+      const tool = createVspTool({
+        fns: { aborted: true, resolve: async () => ({ path: 'x', version: '1.0.0', managed: true }), installVsp: async () => { throw new Error('stopped'); }, updateVsp: async () => { throw new Error('stopped'); }, rollbackVsp: async () => { throw new Error('stopped'); }, dropCache() {} },
+        env: {}, log: { event: (type, fields) => events.push({ type, ...fields }) }, checkMs: 10,
+        primary: { enqueue: (fn) => fn(), current: null, stop: async () => {} }, secondary: { stopForVspChange: async () => false },
+        notifyIfChanged() {}, isEnded: () => false, toolResult: (textValue, isError) => ({ content: [{ type: 'text', text: textValue }], isError }),
+      });
+      const r = await tool.call({ action: 'update' });
+      assert.equal(r.isError, true);
+      assert.equal(r.content[0].text, tl(l, 'relay.vspAborted'));
+      assert.equal(events.length, 1);
+      assert.equal(events[0].reason, '세션이 끝나 내려받기를 멈췄습니다.', l);
+    }
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+    if (saved === undefined) delete process.env.RAPIA_HOME; else process.env.RAPIA_HOME = saved;
+  }
+});
+
+test('hints come from SAP and vsp text only, never from RAPIA\'s own refusals', async () => {
+  const { createCtsCreator } = await import('../src/cts-create.mjs');
+  const { createLoginGuard } = await import('../src/primary.mjs');
+  const { decorateResult } = await import('../src/guards.mjs');
+  const { tl } = await import('../src/i18n/index.mjs');
+  const home = tempDir();
+  const saved = process.env.RAPIA_HOME;
+  process.env.RAPIA_HOME = home;
+  try {
+    const { system } = upsertSystem({ name: 'ro', url: 'https://s.example.invalid', client: '100', env: 'dev', auth: 'cookie', cookieFile: path.join(home, 'c.txt'), readOnly: true }, { allowProtected: true });
+    fs.writeFileSync(path.join(home, 'c.txt'), 'x');
+    const secrets = new Set();
+    const redact = (s) => s;
+    const log = { event() {} };
+    const guard = createLoginGuard({ log, redact });
+    const cts = createCtsCreator({ log, env: {}, resolveVsp: async () => ({ path: process.execPath, version: '2.62.1' }), spawnLaunch: async () => { throw new Error('must not start'); }, secrets, redact, guard, isEnded: () => false });
+    for (const l of ['en', 'ko']) {
+      setSetting('uiLanguage', l);
+      // A read-only system: buildLaunch refuses with RAPIA's own text.
+      const r = await cts.create(system, { name: 'SAP', arguments: {} }, { ownerUser: 'ABC' });
+      assert.equal(r.text, tl(l, 'relay.launchReadOnlyCts'), l);
+      const result = { content: [{ type: 'text', text: r.text }], isError: true };
+      const shown = decorateResult(result, { tool: 'rapia_cts_create', system, write: true, hint: !r.own });
+      assert.equal(shown.content.filter((c) => c.text.startsWith('[RAPIA] Hint') || c.text.includes(tlHint(l))).length, 0, l);
+      // The same words from SAP or vsp still get the hint.
+      const vsp = decorateResult({ content: [{ type: 'text', text: 'system is read-only' }], isError: true }, { tool: 'rapia_cts_create', system, write: true });
+      assert.ok(vsp.content.some((c) => c.text.includes(tlHint(l))), l);
+    }
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+    if (saved === undefined) delete process.env.RAPIA_HOME; else process.env.RAPIA_HOME = saved;
+  }
+});
+
+function tlHint(l) {
+  return l === 'en' ? 'This system is registered as read-only' : '읽기 전용으로 등록';
+}
+
+test('CTS creator: prepareConnection and launch failures are RAPIA text (own) and get no hint', async () => {
+  const { createCtsCreator } = await import('../src/cts-create.mjs');
+  const { createLoginGuard } = await import('../src/primary.mjs');
+  const { decorateResult } = await import('../src/guards.mjs');
+  const { tl } = await import('../src/i18n/index.mjs');
+  const home = tempDir();
+  const saved = process.env.RAPIA_HOME;
+  process.env.RAPIA_HOME = home;
+  try {
+    const cookie = path.join(home, 'c.txt');
+    const sys = (over) => upsertSystem({ name: over.name, url: 'https://s.example.invalid', client: '100', env: 'dev', ...over }, { allowProtected: true }).system;
+    const log = { event() {} };
+    const redact = (s) => s;
+    const mk = (resolveVsp) => createCtsCreator({ log, env: {}, resolveVsp, spawnLaunch: async () => { throw new Error('read-only: spawn failed'); }, secrets: new Set(), redact, guard: createLoginGuard({ log, redact }), isEnded: () => false });
+    const ok = async () => ({ path: process.execPath, version: '2.62.1' });
+    for (const l of ['en', 'ko']) {
+      setSetting('uiLanguage', l);
+      const cases = [];
+      fs.writeFileSync(cookie, 'x');
+      cases.push([mk(ok), sys({ name: `ro${l}`, auth: 'cookie', cookieFile: cookie, readOnly: true }), tl(l, 'relay.launchReadOnlyCts')]);
+      cases.push([mk(ok), sys({ name: `nocookie${l}`, auth: 'cookie', cookieFile: path.join(home, 'none.txt'), readOnly: false, confirmed: true }), null]);
+      cases.push([mk(ok), sys({ name: `nopw${l}`, auth: 'basic', user: 'u@example.invalid', readOnly: false, confirmed: true }), null]);
+      cases.push([mk(async () => ({ error: 'vsp missing, read-only' })), sys({ name: `novsp${l}`, auth: 'cookie', cookieFile: cookie, readOnly: false, confirmed: true }), 'vsp missing, read-only']);
+      for (const [cts, system, exact] of cases) {
+        const r = await cts.create(system, { name: 'SAP', arguments: {} }, { ownerUser: 'ABC' });
+        assert.equal(r.own, true, `${l} ${system.name}: ${r.text}`);
+        if (exact) assert.equal(r.text, exact, `${l} ${system.name}`);
+        const shown = decorateResult({ content: [{ type: 'text', text: r.text + ' read-only' }], isError: true }, { tool: 'rapia_cts_create', system, write: true, hint: !r.own });
+        assert.equal(shown.content.some((c) => c.text.includes(tlHint(l))), false, `${l} ${system.name}`);
+      }
+    }
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+    if (saved === undefined) delete process.env.RAPIA_HOME; else process.env.RAPIA_HOME = saved;
+  }
+});
+
+test('CTS creator: vsp output in a spawn or request failure keeps its hint', async () => {
+  const { createCtsCreator } = await import('../src/cts-create.mjs');
+  const { createLoginGuard } = await import('../src/primary.mjs');
+  const { decorateResult } = await import('../src/guards.mjs');
+  const { tl } = await import('../src/i18n/index.mjs');
+  const home = tempDir();
+  const saved = process.env.RAPIA_HOME;
+  process.env.RAPIA_HOME = home;
+  try {
+    const cookie = path.join(home, 'c.txt');
+    fs.writeFileSync(cookie, 'x');
+    const { system } = upsertSystem({ name: 'rw', url: 'https://s.example.invalid', client: '100', env: 'dev', auth: 'cookie', cookieFile: cookie, readOnly: false, confirmed: true }, { allowProtected: true });
+    const log = { event() {} };
+    const redact = (s) => s;
+    const spawns = {
+      spawn: async () => { throw new Error('object is locked by USER1'); },
+      request: async () => ({ request: async () => { throw new Error('object is locked by USER1'); }, stop: async () => {}, stderrTail: () => '' }),
+    };
+    for (const l of ['en', 'ko']) {
+      setSetting('uiLanguage', l);
+      for (const [kind, spawnLaunch] of Object.entries(spawns)) {
+        const cts = createCtsCreator({ log, env: {}, resolveVsp: async () => ({ path: process.execPath, version: '2.62.1' }), spawnLaunch, secrets: new Set(), redact, guard: createLoginGuard({ log, redact }), isEnded: () => false });
+        const r = await cts.create(system, { name: 'SAP', arguments: {} }, { ownerUser: 'ABC' });
+        assert.match(r.text, /locked by USER1/, `${l} ${kind}`);
+        assert.notEqual(r.own, true, `${l} ${kind}`);
+        const shown = decorateResult({ content: [{ type: 'text', text: r.text }], isError: true }, { tool: 'rapia_cts_create', system, write: true, hint: !r.own });
+        assert.ok(shown.content.some((c) => c.text.includes(tl(l, 'relay.hintLocked'))), `${l} ${kind}`);
+      }
+    }
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+    if (saved === undefined) delete process.env.RAPIA_HOME; else process.env.RAPIA_HOME = saved;
+  }
+});

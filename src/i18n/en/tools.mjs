@@ -52,7 +52,7 @@ export default {
   rapia_app_create_name: 'App name as the user gave it',
   rapia_app_create_programIds: 'List of program IDs (for example ["ZSD0100"]). An empty list [] for new development that has no ID yet',
   rapia_app_create_package: 'Package (leave it out if unknown)',
-  rapia_app_history: 'Adds one entry at the bottom of the history file of an app folder (whichever of HISTORY.md, the Korean-named change history file and CHANGELOG.md exists). HISTORY.md is created only when there is no history file. Existing lines are not changed. It works without an SAP connection.',
+  rapia_app_history: 'Adds one entry at the bottom of the history file of an app folder (whichever of HISTORY.md, CHANGELOG.md and the existing change history file of the folder is there). HISTORY.md is created only when there is no history file. Existing lines are not changed. It works without an SAP connection.',
   rapia_app_history_root: 'Absolute path of the working folder (the folder Claude Code was opened in)',
   rapia_app_history_folder: 'App folder path returned by rapia_app_find or rapia_app_create (for example Dev/ACME-Sales)',
   rapia_app_history_date: 'Date YYYY-MM-DD (default today)',

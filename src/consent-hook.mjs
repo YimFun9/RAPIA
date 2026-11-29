@@ -85,7 +85,7 @@ const ask = (reason) => ({
 });
 
 // The texts live in the catalogs (hooks.*); the language is read on every access.
-export const REASON = view('hooks');
+export const REASON = view('hooks', {}, ['connect', 'readOther', 'failed']);
 
 /**
  * Handles one hook event. Returns the JSON to print, or null for no output (Claude Code's normal flow decides).

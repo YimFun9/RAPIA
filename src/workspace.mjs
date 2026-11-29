@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { t, tl, lang } from './i18n/index.mjs';
-import { README_LABELS, README_SECTIONS, HISTORY, HISTORY_FILE_NAMES, historyLangOf } from './i18n/formats.mjs';
+import { README_LABELS, label, README_SECTIONS, HISTORY, HISTORY_FILE_NAMES, historyLangOf } from './i18n/formats.mjs';
 
 // The exported messages below are the Korean texts (kept for tests); the code itself shows t() of the current language.
 export const NO_APPS = tl('ko', 'workspace.noApps');
@@ -397,7 +397,7 @@ export function createApp({ root, customer, name, programIds, package: pkg }) {
     fs.mkdirSync(dir); // fails when something appeared meanwhile
     if (!inside(fs.realpathSync.native(dir), devReal)) fail(t('workspace.outside'), 'OUTSIDE');
     const l = lang();
-    const lab = (key) => README_LABELS[key][l === 'en' ? 1 : 0];
+    const lab = (key) => label(key, l);
     const readme = [`# ${n}`, '', `- ${lab('customer')}: ${c}`, ids.length ? `- ${lab('programIds')}: ${ids.join(', ')}` : `- ${lab('programIds')}:`,
       p ? `- ${lab('package')}: ${p.toUpperCase()}` : `- ${lab('package')}:`, `- ${lab('history')}: ${NEW_HISTORY}`, '', ...README_SECTIONS[l].flatMap((s) => [s, ''])].join('\n');
     const made = [];
@@ -463,10 +463,10 @@ function historyShape(file) {
  */
 export function appendHistory(args, { now = () => new Date() } = {}) {
   return guarded(() => {
-    const { root, folder, date, what, why, transport, objects } = args || {};
+    const { root, folder, date, title: rawTitle, what, why, transport, objects } = args || {};
     const rootReal = realRoot(root);
     const name = folderNameOf(folder);
-    const title = oneLine(args.title);
+    const title = oneLine(rawTitle);
     const w = oneLine(what);
     const y = oneLine(why);
     if (!title) fail(t('workspace.titleEmpty'));

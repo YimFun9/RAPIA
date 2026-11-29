@@ -11,10 +11,16 @@ export const OBJECT_TYPE_RE = /^[A-Z0-9]{4}$/;
 export const TMP = '$TMP';
 
 // The texts live in the catalogs (work.*); the language is read on every access.
+// Only the refusals and notes listed here are exposed; the area also holds the texts of the answers the relay builds.
+const WORK_KEYS = [
+  'appUndeclared', 'ctsUndeclared', 'ctsMismatch', 'newName', 'lookupFailed', 'pending', 'ctsAutoDeclared',
+  'ctsKept', 'nameUnknown', 'ctsNotConnected', 'ctsReadOnly', 'ctsBad', 'namesEmpty', 'entryBad', 'typeBad',
+  'nameBad', 'appBoth', 'searchMissing', 'searchUnreadable', 'connectionLost',
+];
 export const WORK_MSG = view('work', {
   newName: (name, type, otherTypes = []) => [labelOf(name, type), otherTypes],
   lookupFailed: (name, reason, type) => [labelOf(name, type), reason],
-});
+}, WORK_KEYS);
 
 /** A name with its type when one is known: `ZR_ORDER (BDEF)`. */
 function labelOf(name, type) {

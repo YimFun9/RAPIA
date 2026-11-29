@@ -25,6 +25,9 @@ afterEach(() => {
   if (saved === undefined) delete process.env.RAPIA_HOME; else process.env.RAPIA_HOME = saved;
 });
 
+// `vsp status` runs against this stub, never the binary a developer's RAPIA_VSP_PATH points at.
+const STUB_VSP = { env: { RAPIA_VSP_PATH: process.execPath }, runVersion: async () => '2.62.1' };
+
 const add = (name) => upsertSystem({ name, url: 'https://e.example.invalid', client: '100', env: 'dev', auth: 'cookie', cookieFile: path.join(tmp, 'c.txt'), readOnly: true }, { allowProtected: true });
 
 test('en: system add asks and confirms in English', async () => {
@@ -125,7 +128,7 @@ test('en: the other commands print no Hangul either', async () => {
   ];
   for (const [argv, answers] of runs) {
     const io = ttyIo(answers);
-    await runCli(argv, io, { clipboard: { read: async () => '', clear: async () => {} } });
+    await runCli(argv, io, { clipboard: { read: async () => '', clear: async () => {} }, vsp: STUB_VSP });
     assert.doesNotMatch(io.text(), HANGUL, argv.join(' ') + '\n' + io.text());
   }
 });

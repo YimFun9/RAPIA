@@ -1,8 +1,8 @@
 // Validation and naming texts of the system registry (src/systems.mjs).
 export default {
-  sapUserId: 'SAP user ID must be empty, or 1 to 12 letters, digits or underscores.',
+  sapUserId: 'SAP user ID must be empty, or up to 12 characters: letters, digits or underscores.',
   transportTarget: 'CTS target must be empty, or at most 30 characters with no quotes, angle brackets or control characters.',
-  softwareComponent: 'Software component must be empty, or 1 to 30 letters, digits, underscores or slashes.',
+  softwareComponent: 'Software component must be empty, or up to 30 characters: letters, digits, underscores or slashes.',
   envMessage: 'Environment must be one of development (DEV), quality (QA) or production (PRD).',
   extraArgsAllowed: 'Allowed options: --allowed-packages <package>, --block-free-sql, --disallowed-ops <letters>',
   extraArgsRejected: (bad, allowed) => `These extra options are not allowed: ${bad}. ${allowed}`,

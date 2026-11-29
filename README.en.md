@@ -42,7 +42,7 @@ You can also ask Claude Code to do it. In that case the agent calls `install` of
 
 The terminal command `rapia` and eight skills (onboarding, list, connect, systems, doctor, cts, workspace, change) are installed with the plugin. Until `rapia` is on your PATH, ask Claude Code to call `rapia_status` to get its full path. How to add it to PATH (`rapia setup path`) and how developers install from a local folder are in [docs/commands.md](docs/commands.md).
 
-RAPIA's messages are Korean by default. To use English, choose it at the first question of onboarding, run `rapia setup language kor|en` in a terminal (for English, `rapia setup language en`), or ask Claude Code to call `rapia_ui_language`. After the change, RAPIA's screen text and the README and HISTORY it creates in new app folders come out in that language.
+RAPIA's messages are Korean by default. To use English, choose it at the first question of onboarding, run `rapia setup language kor|en` in a terminal, or ask Claude Code to call `rapia_ui_language`. After the change, RAPIA's screen text and the README and HISTORY it creates in new app folders come out in that language.
 
 ## Registering and connecting systems
 
@@ -140,7 +140,7 @@ If your customers' sources are documented with [OpenWiki](https://github.com/lan
 ### How it works
 
 - Questions about a program (structure, logic, relations, location) are looked up in this order: the app folder's README and history → that customer's OpenWiki documents → SAP (only when the documents lack it, are not enough, or the current SAP state is needed).
-- The agent does not hand you a list of documents or paths; it answers your question directly from what it read. The answer ends with one line naming the wiki and its date, such as `Based on the ACME wiki of 2026-11-20`.
+- The agent does not hand you a list of documents or paths; it answers your question directly from what it read. The answer ends with one line naming the wiki and its date, such as `based on the ACME wiki of 2026-11-20`.
 - Data checks (table values, current state) are done in SAP, not from the documents.
 - Before writing to SAP, the agent reads the source from SAP again, not from the documents: the documents reflect the source as it was when pulled with abapGit and may differ from SAP. If they differ, the agent tells you the wiki may be out of date.
 - The customer is the connected system's customer. Another customer's documents are read only when you name that customer.

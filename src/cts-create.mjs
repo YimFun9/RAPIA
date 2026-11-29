@@ -9,19 +9,18 @@ import { clearAuthFailures } from './authguard.mjs';
 import { isAuthRejectedText } from './expiry.mjs';
 import { failureText } from './primary.mjs';
 import { MSG, resultText } from './guards.mjs';
-import { t } from './i18n/index.mjs';
+import { t, view } from './i18n/index.mjs';
 import { SAP_TEXT } from './i18n/formats.mjs';
 
 export const CTS_TOOL = 'rapia_cts_create';
 
-/** Added to the timeout text: the request may exist although no answer came. */
-export const ctsTimeoutNote = () => t('cts.timeoutNote');
-
-/** The refusal for a creation without a package (vsp requires one). */
-export const ctsPackageRequired = () => t('cts.packageRequired');
-
-/** The refusal when the SAP user id for the task owner is neither registered nor found. */
-export const ctsOwnerUnknown = () => t('cts.ownerUnknown');
+/**
+ * Fixed texts of the creation, read in the current language on every access: timeoutNote is added to the timeout text
+ * (the request may exist although no answer came), packageRequired refuses a creation without a package (vsp requires
+ * one), ownerUnknown refuses when the SAP user id for the task owner is neither registered nor found, targetUnknown
+ * when the transport target is neither given, registered nor found.
+ */
+export const CTS_MSG = view('cts', {}, ['timeoutNote', 'packageRequired', 'ownerUnknown', 'targetUnknown']);
 
 /** Added when SAP still refused the task (empty or wrong owner). */
 export const ctsOwnerHint = (id) => t('cts.ownerHint', id);
@@ -30,9 +29,6 @@ export const ctsOwnerHint = (id) => t('cts.ownerHint', id);
 export function isTaskOwnerRefusal(textValue) {
   return typeof textValue === 'string' && (textValue.includes(SAP_TEXT.conditionCheckFailed) || textValue.includes('tm:task'));
 }
-
-/** The refusal when the transport target is neither given, registered nor found. */
-export const ctsTargetUnknown = () => t('cts.targetUnknown');
 
 /** Added to the target refusal when the user's requests showed more than one target. */
 export const ctsSeveralTargets = (list) => t('cts.severalTargets', list.join(', '));
@@ -228,17 +224,17 @@ export function createCtsCreator(deps) {
    * Create one transport request on system (the writable system of the main connection) with params, the creation
    * call. Two calls for one system run one after the other (the login lock is held until the child is stopped).
    * ownerUser: the SAP user id for the task owner, given to saml and cookie launches as --user (see buildLaunch).
-   * @returns {Promise<{ result: object } | { text: string, blocked?: string }>} result: the child's answer, with
+   * @returns {Promise<{ result: object } | { own: true, text: string, blocked?: string } | { text: string }>} own: the text is RAPIA's own wording (no hint is derived from it); a failure carrying vsp output has no own flag; result: the child's answer, with
    *   the login lines added when it was a rejected login
    */
   function create(system, params, { ownerUser = '' } = {}) {
     return guard.withLogin(system.id, async () => {
-      if (isEnded()) return { text: MSG.childGone };
+      if (isEnded()) return { own: true, text: MSG.childGone };
       try {
         const blocked = guard.blockedText(system, extra);
-        if (blocked) return { text: blocked, blocked: 'auth_blocked' };
+        if (blocked) return { own: true, text: blocked, blocked: 'auth_blocked' };
       } catch {
-        return { text: MSG.authStateUnreadable, blocked: 'state_error' };
+        return { own: true, text: MSG.authStateUnreadable, blocked: 'state_error' };
       }
       let prepared;
       try {
@@ -246,10 +242,10 @@ export function createCtsCreator(deps) {
       } catch (e) {
         const reason = reasonOf(e);
         log.event('connect_failed', { system: system.name, auth: system.auth, reason: reason.slice(0, 500), ...extra });
-        return { text: reason };
+        return { own: true, text: reason };
       }
       const reservation = guard.reserve(system, extra);
-      if (!reservation.ok) return { text: reservation.text, blocked: reservation.kind === 'blocked' ? 'auth_blocked' : 'state_error' };
+      if (!reservation.ok) return { own: true, text: reservation.text, blocked: reservation.kind === 'blocked' ? 'auth_blocked' : 'state_error' };
 
       let child = null;
       try {
@@ -259,13 +255,13 @@ export function createCtsCreator(deps) {
           const { counted, lines } = settle(system, e, reservation.reserved);
           const reason = reasonOf(e);
           log.event('connect_failed', { system: system.name, auth: system.auth, reason: reason.slice(0, 500), authFailure: Boolean(counted), ...extra });
-          return { text: [reason, ...lines].join('\n') };
+          return { text: [reason, ...lines].join('\n') }; // vsp's failure text stays hint material
         }
         active.add(child);
         if (isEnded()) {
           // The session ended while the child started (stopAll has run already): nothing is sent.
           settle(system, { message: 'session ended' }, reservation.reserved);
-          return { text: MSG.childGone };
+          return { own: true, text: MSG.childGone };
         }
         const sec = callTimeoutSec();
         let result;
@@ -275,15 +271,15 @@ export function createCtsCreator(deps) {
           if (isEnded()) {
             // Stopped by stopAll at session end: not a login failure, the attempt is given back.
             settle(system, { message: 'session ended' }, reservation.reserved);
-            return { text: MSG.childGone };
+            return { own: true, text: MSG.childGone };
           }
           if (e && typeof e === 'object' && e.stderrTail === undefined) e.stderrTail = child.stderrTail();
           const { lines } = settle(system, e, reservation.reserved);
           if (e && e.code === 'timeout') {
             log.event('timeout', { system: system.name, tool: CTS_TOOL, sec, ...extra });
-            return { text: [MSG.timeout(CTS_TOOL, sec), ctsTimeoutNote(), ...lines].join('\n') };
+            return { own: true, text: [MSG.timeout(CTS_TOOL, sec), CTS_MSG.timeoutNote, ...lines].join('\n') };
           }
-          return { text: [reasonOf(e), ...lines].join('\n') };
+          return { text: [reasonOf(e), ...lines].join('\n') }; // vsp's failure text stays hint material
         }
         if (!result || !result.isError) {
           if (reservation.reserved) cleared(system);

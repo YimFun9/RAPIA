@@ -97,21 +97,22 @@ export function t(key, ...args) {
 /**
  * A read-only object over one catalog area, for constants other modules import by name (MSG, WORK_MSG): a text entry
  * reads the current language on every access, a function entry is called with its arguments. adapt maps an entry name
- * to a function that turns the caller's arguments into the catalog function's arguments.
+ * to a function that turns the caller's arguments into the catalog function's arguments. keys limits the object to
+ * those entries (the area may hold helper texts that are not part of the constant); by default every entry shows.
  */
-export function view(area, adapt = {}) {
-  const names = () => Object.keys(catalogs.ko[area]);
+export function view(area, adapt = {}, keys = null) {
+  const own = (name) => typeof name === 'string' && Object.hasOwn(catalogs.ko[area], name) && (!keys || keys.includes(name));
+  const read = (name) => {
+    const key = `${area}.${name}`;
+    if (typeof catalogs.ko[area][name] !== 'function') return t(key);
+    return (...args) => t(key, ...(adapt[name] ? adapt[name](...args) : args));
+  };
   return new Proxy(Object.create(null), {
-    get(_, name) {
-      if (typeof name !== 'string' || !Object.hasOwn(catalogs.ko[area], name)) return undefined;
-      const key = `${area}.${name}`;
-      if (typeof catalogs.ko[area][name] !== 'function') return t(key);
-      return (...args) => t(key, ...(adapt[name] ? adapt[name](...args) : args));
-    },
-    has: (_, name) => typeof name === 'string' && Object.hasOwn(catalogs.ko[area], name),
-    ownKeys: () => names(),
-    getOwnPropertyDescriptor: (_, name) => (typeof name === 'string' && Object.hasOwn(catalogs.ko[area], name)
-      ? { enumerable: true, configurable: true, writable: false, value: undefined } : undefined),
+    get: (_, name) => (own(name) ? read(name) : undefined),
+    has: (_, name) => own(name),
+    ownKeys: () => Object.keys(catalogs.ko[area]).filter(own),
+    getOwnPropertyDescriptor: (_, name) => (own(name)
+      ? { enumerable: true, configurable: true, writable: false, value: read(name) } : undefined),
     set: () => false,
     defineProperty: () => false,
     deleteProperty: () => false,

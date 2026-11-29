@@ -2,7 +2,7 @@
 // This module must not import log.mjs (log.mjs may import from here).
 import { hintFor } from './hints.mjs';
 import { nameInCommand as cmd, nameNote as note, currentNameOf } from './systems.mjs';
-import { view } from './i18n/index.mjs';
+import { t as say, view } from './i18n/index.mjs';
 
 const WRITE_PREFIXES = [
   'Edit', 'Write', 'Create', 'Delete', 'Activate', 'Import', 'Deploy', 'Clone', 'Move',
@@ -67,12 +67,21 @@ export const BLOCKED_TOOLS = Object.freeze([
 const UNSUPPORTED_TOOLS = Object.freeze(['CreatePackage']);
 
 // The texts live in the catalogs (guards.*); the language is read on every access.
+// Only the messages listed here are exposed; the catalog area also holds helper texts (hint, target and secondary lines).
+const MSG_KEYS = [
+  'sapRefused', 'unknownRapia', 'deleteRefused', 'blockedTool', 'packageUnsupported', 'noTransport',
+  'timeout', 'childGone', 'cookieExpired', 'cookieMissing', 'reloginFailed', 'authBlocked', 'keepConnection',
+  'ctsNotConnected', 'ctsReadOnly', 'ctsNoDescription', 'ctsUnsupported', 'unknownWrite',
+  'authBlockedSession', 'unknownSystem', 'secondaryWrite', 'sameSystem', 'unknownTool', 'systemsUnreadable',
+  'noSystems', 'unconfirmedTail', 'authStateUnreadable', 'arbitraryExec', 'transportChange', 'readOnlyWrite',
+  'authRejected', 'softwareComponentUnknown', 'softwareComponentFilled', 'classIncludeGrep',
+];
 export const MSG = view('guards', {
   cookieExpired: (name, file) => [cmd(name), file, note(name)],
   cookieMissing: (name) => [cmd(name), note(name)],
   authBlocked: (name) => [cmd(name), note(name)],
   classIncludeGrep: (urls) => [urls.join(', ')],
-});
+}, MSG_KEYS);
 
 // A class include URL: /sap/bc/adt/oo/classes/<name>/includes/<include>[/...] (any case). Program includes
 // (/programs/includes/<name>) are not class includes; their source does live under /source/main.
@@ -153,7 +162,7 @@ export function visibleChildTools(tools, unblocked = []) {
     && !lower(t.name).startsWith('rapia_') && !isUniversalTool(t.name) && !alwaysRefused(t.name)
     && (!isBlockedTool(t.name, unblocked) || isUnsupportedTool(t.name)))
     .map((t) => (isBlockedTool(t.name, unblocked)
-      ? { ...t, description: `${MSG.unsupportedToolDescription(MSG.packageUnsupported)}${typeof t.description === 'string' && t.description ? `
+      ? { ...t, description: `${say('guards.unsupportedToolDescription', MSG.packageUnsupported)}${typeof t.description === 'string' && t.description ? `
 ${t.description}` : ''}` }
       : t));
 }
@@ -161,9 +170,9 @@ ${t.description}` : ''}` }
 /** @returns {string | null} the -32602 message for bad tools/call params */
 export function validateCallParams(params) {
   if (!isPlainObject(params) || typeof params.name !== 'string' || params.name === '' || params.name.trim() !== params.name) {
-    return MSG.toolNameNeeded;
+    return say('guards.toolNameNeeded');
   }
-  if (params.arguments !== undefined && !isPlainObject(params.arguments)) return MSG.argumentsObject;
+  if (params.arguments !== undefined && !isPlainObject(params.arguments)) return say('guards.argumentsObject');
   return null;
 }
 
@@ -261,7 +270,7 @@ export function tmpTransportWarning(result) {
   const t = resultText(result);
   const m = RESULT_TRANSPORT_FIELD_RE.exec(t) || RESULT_TRANSPORT_NO_RE.exec(t);
   const no = m ? (m[1] ?? m[0]).trim() : '';
-  return no ? MSG.tmpWarning(no) : null;
+  return no ? say('guards.tmpWarning', no) : null;
 }
 
 /** Name of the child's universal SAP tool, or null when the child has none. */
@@ -276,11 +285,11 @@ export function sidClient(s) {
 }
 
 export function targetLine(system) {
-  return MSG.targetLine(currentNameOf(system), sidClient(system));
+  return say('guards.targetLine', currentNameOf(system), sidClient(system));
 }
 
 export function secondaryLine(system) {
-  return MSG.secondaryLine(currentNameOf(system), sidClient(system));
+  return say('guards.secondaryLine', currentNameOf(system), sidClient(system));
 }
 
 /** Text of a result: its text items joined with newlines. */
@@ -293,10 +302,10 @@ export function resultText(result) {
  * Adds the hint line (errors only) and then the target system line (write calls only) or, on the secondary
  * connection, the secondary line (always). Returns a new result.
  */
-export function decorateResult(result, { tool, system, write, secondary = false }) {
+export function decorateResult(result, { tool, system, write, secondary = false, hint: wantHint = true }) {
   const extra = [];
-  const hint = result && result.isError ? hintFor(tool, resultText(result)) : null;
-  if (hint) extra.push({ type: 'text', text: MSG.hintLine(hint) });
+  const hint = wantHint && result && result.isError ? hintFor(tool, resultText(result)) : null;
+  if (hint) extra.push({ type: 'text', text: say('guards.hintLine', hint) });
   if (secondary) extra.push({ type: 'text', text: secondaryLine(system) });
   else if (write) extra.push({ type: 'text', text: targetLine(system) });
   if (!extra.length) return result;

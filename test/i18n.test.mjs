@@ -232,7 +232,10 @@ test('a corrupt settings.json is read a bounded number of times and the error st
 function stripComments(src) {
   let i = 0;
   let out = '';
-  const REGEX_AFTER = /(?:^|[(,=:[!&|?{};+\-*%<>~^])$|(?:^|[^\w$])(?:return|typeof|case|in|of|delete|void|throw|new|else|do)$/;
+  const REGEX_AFTER = /(?:^|[(,=:[!&|?{};+\-*%<>~^])$|(?:^|[^\w$])(?:return|typeof|case|in|of|delete|void|throw|new|else|do|await|yield)$/;
+  // The slash is a division after anything else, including `)` and `}`: a regex right after them (`if (x) /re/.test(y)`)
+  // is rare, and a division never hides text. A postfix `++` or `--` ends an operand, so a slash after it divides too.
+  const regexAllowed = (before) => !/(?:\+\+|--)$/.test(before) && REGEX_AFTER.test(before);
   const copyQuoted = (q) => {
     out += src[i++];
     while (i < src.length && src[i] !== '\n') {
@@ -268,10 +271,10 @@ function stripComments(src) {
     while (i < src.length) {
       const c = src[i];
       if (c === '/' && src[i + 1] === '/') { while (i < src.length && src[i] !== '\n') i += 1; continue; }
-      if (c === '/' && src[i + 1] === '*') { const e = src.indexOf('*/', i + 2); i = e < 0 ? src.length : e + 2; out += ' '; continue; }
+      if (c === '/' && src[i + 1] === '*') { const e = src.indexOf('*/', i + 2); if (e < 0) { out += src.slice(i); i = src.length; continue; } i = e + 2; out += ' '; continue; } // never closed: keep the rest as code
       if (c === "'" || c === '"') { copyQuoted(c); continue; }
       if (c === '`') { template(); continue; }
-      if (c === '/' && REGEX_AFTER.test(out.trimEnd())) { copyRegex(); continue; }
+      if (c === '/' && regexAllowed(out.trimEnd())) { copyRegex(); continue; }
       if (inTpl) {
         if (c === '{') depth += 1;
         else if (c === '}') { if (depth === 0) return; depth -= 1; }
@@ -345,6 +348,14 @@ test('the no-Hangul check reads strings, templates and regexes before comments',
     "const g = '**/*.mjs'; const k = '한글'; /* c */",
     'const s = `${a} // 한글`;',
     'const s = `${ "한글" }`;',
+    // a regex after await or yield is a regex: its // is not a comment
+    String.raw`await /\/\//; const k = '한글';`,
+    String.raw`yield /\/\//; const k = '한글';`,
+    // an unterminated block comment never drops the text after it
+    "/* never closed\nconst k = '한글';",
+    // escaped quotes stay inside their string, and the strings after them are still read
+    String.raw`const a = 'a\'; const k = '한글';`,
+    String.raw`const a = "it's"; const k = '한글';`,
   ]) assert.equal(has(bad), true, bad);
   for (const ok of [
     '// 한글\nconst a = 1;',
@@ -352,5 +363,66 @@ test('the no-Hangul check reads strings, templates and regexes before comments',
     '/* 한글 */ const a = 1;',
     '/**\n * 한글 설명\n * @param x\n */\nconst a = 1;',
     "const u = 'https://x'; // 한글",
+    // postfix ++ and -- before a slash is a division, so the // that follows is a comment
+    'i++ / 2 // 한글',
+    'i-- / 2 // 한글',
+    // a slash after ) or } is a division, so the // that follows is a comment
+    '(a) / b / c // 한글',
   ]) assert.equal(has(ok), false, ok);
+});
+
+test('en: the length limits read as maximums, and the history tool names no Korean file', () => {
+  assert.match(catalogs.en.systems.sapUserId, /up to 12 characters/);
+  assert.match(catalogs.en.systems.softwareComponent, /up to 30 characters/);
+  assert.doesNotMatch(catalogs.en.systems.sapUserId + catalogs.en.systems.softwareComponent, /\d+ to \d+/);
+  const d = catalogs.en.tools.rapia_app_history;
+  assert.doesNotMatch(d, /Korean|[가-힣]/);
+  assert.match(d, /HISTORY\.md/);
+  assert.match(d, /CHANGELOG\.md/);
+});
+
+test('view(): property descriptors match what get returns', async () => {
+  const { MSG } = await import('../src/guards.mjs');
+  for (const l of ['ko', 'en']) {
+    setSetting('uiLanguage', l);
+    const text = Object.getOwnPropertyDescriptor(MSG, 'noSystems');
+    assert.equal(text.value, MSG.noSystems);
+    assert.equal(text.value, catalogs[l].guards.noSystems);
+    const fn = Object.getOwnPropertyDescriptor(MSG, 'unknownRapia');
+    assert.equal(typeof fn.value, 'function');
+    assert.equal(fn.value('X'), MSG.unknownRapia('X'));
+    assert.equal(fn.value('X'), catalogs[l].guards.unknownRapia('X'));
+    assert.equal(Object.getOwnPropertyDescriptor(MSG, 'nope'), undefined);
+    assert.equal(Object.getOwnPropertyDescriptor(MSG, 'noSystems').enumerable, true);
+  }
+});
+
+test('view() exports keep the keys they had before the i18n work (helpers are not exposed)', async () => {
+  const { MSG } = await import('../src/guards.mjs');
+  const { WORK_MSG } = await import('../src/work-gate.mjs');
+  const { REASON } = await import('../src/consent-hook.mjs');
+  const keys = (s) => s.split(' ').sort();
+  assert.deepEqual(Object.keys(MSG).sort(), keys('sapRefused unknownRapia deleteRefused blockedTool packageUnsupported noTransport timeout childGone cookieExpired cookieMissing reloginFailed authBlocked keepConnection ctsNotConnected ctsReadOnly ctsNoDescription ctsUnsupported unknownWrite authBlockedSession unknownSystem secondaryWrite sameSystem unknownTool systemsUnreadable noSystems unconfirmedTail authStateUnreadable arbitraryExec transportChange readOnlyWrite authRejected softwareComponentUnknown softwareComponentFilled classIncludeGrep'));
+  assert.deepEqual(Object.keys(WORK_MSG).sort(), keys('appUndeclared ctsUndeclared ctsMismatch newName lookupFailed pending ctsAutoDeclared ctsKept nameUnknown ctsNotConnected ctsReadOnly ctsBad namesEmpty entryBad typeBad nameBad appBoth searchMissing searchUnreadable connectionLost'));
+  assert.deepEqual(Object.keys(REASON).sort(), keys('connect readOther failed'));
+  assert.equal('targetLine' in MSG, false);
+  assert.equal(MSG.targetLine, undefined);
+});
+
+test('CTS_MSG is a view over the cts catalog area', async () => {
+  const { CTS_MSG } = await import('../src/cts-create.mjs');
+  for (const l of ['ko', 'en']) {
+    setSetting('uiLanguage', l);
+    assert.equal(CTS_MSG.timeoutNote, catalogs[l].cts.timeoutNote);
+    assert.equal(CTS_MSG.packageRequired, catalogs[l].cts.packageRequired);
+    assert.equal(CTS_MSG.ownerUnknown, catalogs[l].cts.ownerUnknown);
+    assert.equal(CTS_MSG.targetUnknown, catalogs[l].cts.targetUnknown);
+  }
+});
+
+test('README.en.md says the language command once and quotes the wiki basis as the note does', () => {
+  const en = fs.readFileSync(new URL('../README.en.md', import.meta.url), 'utf8');
+  assert.equal(en.includes('(for English, `rapia setup language en`)'), false);
+  assert.ok(en.includes('such as `based on the ACME wiki of 2026-11-20`'));
+  assert.ok(catalogs.en.wiki.answerNote.includes('"based on the <customer> wiki of <date>"'));
 });

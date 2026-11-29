@@ -1,7 +1,7 @@
 // The relay's side of the managed vsp copy: which vsp functions it uses, the rapia_vsp tool (status, install,
 // update, rollback) and the one-line update notice after a successful rapia_connect.
 import * as manager from './vsp-manager.mjs';
-import { t } from './i18n/index.mjs';
+import { t, tl } from './i18n/index.mjs';
 
 export const VSP_CHECK_MS = 1500;
 const ACTIONS = ['status', 'install', 'update', 'rollback'];
@@ -122,7 +122,9 @@ export function createVspTool(deps) {
         return toolResult(msg + tail);
       } catch (e) {
         const reason = fns.aborted ? t('relay.vspAborted') : e && e.message ? String(e.message) : String(e);
-        log.event(type, { from, to: null, ok: false, reason: reason.slice(0, 300) });
+        // The log keeps the Korean text of the abort whatever the display language is.
+        const logged = fns.aborted ? tl('ko', 'relay.vspAborted') : reason;
+        log.event(type, { from, to: null, ok: false, reason: logged.slice(0, 300) });
         return toolResult(reason + tail, true);
       } finally {
         fns.dropCache(); // the binary may have changed: the next resolve runs it again
