@@ -10,6 +10,7 @@ export const ROOT_INVALID = 'root는 작업 폴더의 절대 경로여야 하고
 const DEV_LINK = 'Dev 폴더가 다른 위치를 가리키는 링크이거나 폴더가 아니라서 쓰지 않습니다.';
 export const UNC_ROOT = '네트워크 공유 폴더는 작업 폴더로 쓸 수 없습니다.';
 export const OUTSIDE = 'Dev 폴더 밖을 가리키는 경로라서 거절했습니다.';
+export const OPENWIKI_NOT_APP = 'Dev/Openwiki는 OpenWiki 문서 자리라서 앱 폴더로 쓸 수 없습니다.';
 const FOLDER_FORM = 'folder는 rapia_app_find가 돌려준 경로(예: Dev/ACME-매출정산)여야 합니다.';
 const UNKNOWN_SECTION = '프로그램을 알 수 없는 폴더';
 const CANDIDATE_FOR_ID = 'README에 이 ID가 나오는 폴더 (연결 미확인)';
@@ -45,7 +46,7 @@ export class WorkspaceError extends Error {}
 export const fail = (text) => { throw new WorkspaceError(text); };
 
 export const isWin = process.platform === 'win32';
-const fold = (s) => String(s).normalize('NFC').toLowerCase();
+export const fold = (s) => String(s).normalize('NFC').toLowerCase();
 export const samePath = (a, b) => (isWin ? fold(a) === fold(b) : a === b);
 
 /** Why name cannot be one file or folder name, or null when it can. */
@@ -275,13 +276,13 @@ function unnamedDataFiles(devReal, name) {
   return out;
 }
 
-/** Run fn and turn a WorkspaceError (or any other failure) into an error answer. */
-export function guarded(fn) {
+/** Run fn and turn a WorkspaceError (or any other failure) into an error answer; what names the work that failed. */
+export function guarded(fn, what = '앱 폴더 작업') {
   try {
     return fn();
   } catch (e) {
     if (e instanceof WorkspaceError) return { text: e.message, isError: true };
-    return { text: `앱 폴더 작업에 실패했습니다(${(e && e.code) || '오류'}).`, isError: true };
+    return { text: `${what}에 실패했습니다(${(e && e.code) || '오류'}).`, isError: true };
   }
 }
 
@@ -433,6 +434,7 @@ function folderNameOf(folder) {
   if (typeof folder !== 'string') fail(FOLDER_FORM);
   const parts = folder.trim().split(/[\\/]/);
   if (parts.length !== 2 || fold(parts[0]) !== 'dev') fail(FOLDER_FORM);
+  if (fold(parts[1]) === 'openwiki') fail(OPENWIKI_NOT_APP);
   return segmentOrFail('folder', parts[1]);
 }
 

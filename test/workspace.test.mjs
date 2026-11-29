@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  findApps, createApp, appendHistory, checkSegment, createNewFile, NO_APPS, ROOT_INVALID, README_HEADER_SECTIONS, OUTSIDE, UNC_ROOT,
+  findApps, createApp, appendHistory, checkSegment, createNewFile, NO_APPS, ROOT_INVALID, README_HEADER_SECTIONS, OUTSIDE, UNC_ROOT, checkAppFolder,
 } from '../src/workspace.mjs';
 
 const dirs = [];
@@ -519,4 +519,17 @@ test('find by ID: a folder without a header is listed even when its README menti
   assert.ok(section.includes('- Dev/ACME-빈폴더'), r.text);
   // Names only: the README content of such a folder is not returned.
   assert.equal(r.text.includes('ZTSD0010'), false);
+});
+
+test('Dev/Openwiki is refused as an app folder by the folder tools', () => {
+  const root = work();
+  fs.mkdirSync(path.join(root, 'Dev', 'Openwiki'), { recursive: true });
+  const msg = 'Dev/Openwiki는 OpenWiki 문서 자리라서 앱 폴더로 쓸 수 없습니다.';
+  for (const folder of ['Dev/Openwiki', 'Dev\\openwiki', 'dev/OPENWIKI']) {
+    const c = checkAppFolder({ root, folder });
+    assert.equal(c.isError, true, folder); assert.equal(c.text, msg, folder);
+    const h = appendHistory({ root, folder, ...entry }, { now: NOW });
+    assert.equal(h.isError, true, folder); assert.equal(h.text, msg, folder);
+  }
+  assert.equal(fs.existsSync(path.join(root, 'Dev', 'Openwiki', 'HISTORY.md')), false);
 });

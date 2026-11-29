@@ -107,10 +107,10 @@ test('cts create: the cts doc and the cts skill describe the separate short logi
   assert.equal(guide.includes('`rapia_cts_create`로 CTS를 만드는 동작과'), false);
 });
 
-test('plugin.json and package.json carry the same version 0.8.0', () => {
+test('plugin.json and package.json carry the same version 0.8.1', () => {
   const pkg = JSON.parse(read('package.json'));
   const plugin = JSON.parse(read('.claude-plugin/plugin.json'));
-  assert.equal(pkg.version, '0.8.0'); assert.equal(plugin.version, pkg.version);
+  assert.equal(pkg.version, '0.8.1'); assert.equal(plugin.version, pkg.version);
 });
 
 test('cts target: the cts doc and the skills say the target is found from existing requests, asked otherwise, local only on request', () => {
@@ -332,4 +332,18 @@ test('openwiki: README, workspace doc and commands doc describe the wiki folder 
   const ws = read('docs/workspace.md');
   for (const s of ['`rapia_wiki_find { root, customer, query }`', 'Dev/Openwiki/<고객사>/openwiki']) assert.ok(ws.includes(s), s);
   assert.ok(read('docs/commands.md').includes('`rapia_wiki_find`'));
+});
+
+test('openwiki: the setup says the wiki is a real folder in Dev and names every way a customer is registered', () => {
+  const t = docs['README.md'];
+  const start = t.indexOf('### 설정', t.indexOf('## OpenWiki 문서 참조'));
+  const sec = t.slice(start, t.indexOf('\n## ', start));
+  assert.ok(sec.includes('링크로 연결하면 읽지 않습니다'), 'link refused');
+  assert.ok(sec.includes('고객사(`customer`)'), 'customer field');
+  assert.equal(sec.includes('`rapia system add`로 등록한'), false);
+  const ws = read('docs/workspace.md');
+  assert.ok(ws.includes('Dev 밖을 가리키는 링크라서 읽지 않았습니다'));
+  assert.ok(ws.includes('위키 폴더 밖을 가리키는 파일과 폴더는 건너뜁니다'));
+  for (const s of ['있는 고객사 폴더', '1 MiB를 넘어 검색하지 않은 페이지', '앞 2000개 항목만', '읽은 양이 많아']) assert.ok(ws.includes(s), s);
+  assert.ok(ws.includes('Dev/Openwiki는 OpenWiki 문서 자리라서 앱 폴더로 쓸 수 없습니다.'));
 });
