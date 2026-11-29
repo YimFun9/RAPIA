@@ -370,3 +370,59 @@ test('the no-Hangul check reads strings, templates and regexes before comments',
     '(a) / b / c // 한글',
   ]) assert.equal(has(ok), false, ok);
 });
+
+test('en: the length limits read as maximums, and the history tool names no Korean file', () => {
+  assert.match(catalogs.en.systems.sapUserId, /up to 12 characters/);
+  assert.match(catalogs.en.systems.softwareComponent, /up to 30 characters/);
+  assert.doesNotMatch(catalogs.en.systems.sapUserId + catalogs.en.systems.softwareComponent, /\d+ to \d+/);
+  const d = catalogs.en.tools.rapia_app_history;
+  assert.doesNotMatch(d, /Korean|[가-힣]/);
+  assert.match(d, /HISTORY\.md/);
+  assert.match(d, /CHANGELOG\.md/);
+});
+
+test('view(): property descriptors match what get returns', async () => {
+  const { MSG } = await import('../src/guards.mjs');
+  for (const l of ['ko', 'en']) {
+    setSetting('uiLanguage', l);
+    const text = Object.getOwnPropertyDescriptor(MSG, 'noSystems');
+    assert.equal(text.value, MSG.noSystems);
+    assert.equal(text.value, catalogs[l].guards.noSystems);
+    const fn = Object.getOwnPropertyDescriptor(MSG, 'unknownRapia');
+    assert.equal(typeof fn.value, 'function');
+    assert.equal(fn.value('X'), MSG.unknownRapia('X'));
+    assert.equal(fn.value('X'), catalogs[l].guards.unknownRapia('X'));
+    assert.equal(Object.getOwnPropertyDescriptor(MSG, 'nope'), undefined);
+    assert.equal(Object.getOwnPropertyDescriptor(MSG, 'noSystems').enumerable, true);
+  }
+});
+
+test('view() exports keep the keys they had before the i18n work (helpers are not exposed)', async () => {
+  const { MSG } = await import('../src/guards.mjs');
+  const { WORK_MSG } = await import('../src/work-gate.mjs');
+  const { REASON } = await import('../src/consent-hook.mjs');
+  const keys = (s) => s.split(' ').sort();
+  assert.deepEqual(Object.keys(MSG).sort(), keys('sapRefused unknownRapia deleteRefused blockedTool packageUnsupported noTransport timeout childGone cookieExpired cookieMissing reloginFailed authBlocked keepConnection ctsNotConnected ctsReadOnly ctsNoDescription ctsUnsupported unknownWrite authBlockedSession unknownSystem secondaryWrite sameSystem unknownTool systemsUnreadable noSystems unconfirmedTail authStateUnreadable arbitraryExec transportChange readOnlyWrite authRejected softwareComponentUnknown softwareComponentFilled classIncludeGrep'));
+  assert.deepEqual(Object.keys(WORK_MSG).sort(), keys('appUndeclared ctsUndeclared ctsMismatch newName lookupFailed pending ctsAutoDeclared ctsKept nameUnknown ctsNotConnected ctsReadOnly ctsBad namesEmpty entryBad typeBad nameBad appBoth searchMissing searchUnreadable connectionLost'));
+  assert.deepEqual(Object.keys(REASON).sort(), keys('connect readOther failed'));
+  assert.equal('targetLine' in MSG, false);
+  assert.equal(MSG.targetLine, undefined);
+});
+
+test('CTS_MSG is a view over the cts catalog area', async () => {
+  const { CTS_MSG } = await import('../src/cts-create.mjs');
+  for (const l of ['ko', 'en']) {
+    setSetting('uiLanguage', l);
+    assert.equal(CTS_MSG.timeoutNote, catalogs[l].cts.timeoutNote);
+    assert.equal(CTS_MSG.packageRequired, catalogs[l].cts.packageRequired);
+    assert.equal(CTS_MSG.ownerUnknown, catalogs[l].cts.ownerUnknown);
+    assert.equal(CTS_MSG.targetUnknown, catalogs[l].cts.targetUnknown);
+  }
+});
+
+test('README.en.md says the language command once and quotes the wiki basis as the note does', () => {
+  const en = fs.readFileSync(new URL('../README.en.md', import.meta.url), 'utf8');
+  assert.equal(en.includes('(for English, `rapia setup language en`)'), false);
+  assert.ok(en.includes('such as `based on the ACME wiki of 2026-11-20`'));
+  assert.ok(catalogs.en.wiki.answerNote.includes('"based on the <customer> wiki of <date>"'));
+});

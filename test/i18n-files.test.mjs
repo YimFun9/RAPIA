@@ -136,3 +136,23 @@ test('en: wiki and workspace answers have no Hangul', () => {
   assert.match(answers[3], /^There is no wiki for customer ACME/);
   assert.match(answers[8], /\(1 lines\)/); // the one page has one line with the word
 });
+
+test('label() picks a README header label by language', async () => {
+  const { label, README_LABELS } = await import('../src/i18n/formats.mjs');
+  for (const key of Object.keys(README_LABELS)) {
+    assert.equal(label(key, 'ko'), README_LABELS[key][0]);
+    assert.equal(label(key, 'en'), README_LABELS[key][1]);
+  }
+  assert.equal(label('customer', 'en'), 'Customer');
+  assert.equal(label('programIds', 'ko'), '프로그램 ID');
+  assert.throws(() => label('nope', 'en'));
+});
+
+test('appendHistory without arguments answers with an error, not an exception', () => {
+  lang('en');
+  for (const args of [undefined, null, {}]) {
+    const r = appendHistory(args);
+    assert.equal(r.isError, true);
+    assert.doesNotMatch(r.text, HANGUL);
+  }
+});
