@@ -1,6 +1,7 @@
 // Review 5, O1: a system registered from the conversation is unconfirmed until the user says yes in a real
 // terminal. set-password, cookie and login show the environment and the writable state, and on an unconfirmed
 // system confirm it only on a typed yes (nothing is stored otherwise).
+import { removeDir } from '../test-support/remove-dir.mjs';
 import test, { beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -19,7 +20,7 @@ beforeEach(() => {
   process.env.RAPIA_HOME = path.join(tmp, 'home');
 });
 afterEach(() => {
-  fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+  removeDir(tmp);
   if (saved === undefined) delete process.env.RAPIA_HOME; else process.env.RAPIA_HOME = saved;
 });
 

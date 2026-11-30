@@ -1,4 +1,5 @@
 // OpenWiki pages under <root>/Dev/Openwiki/<customer>/openwiki: find the folder, rank pages by matching lines.
+import { removeDir } from '../test-support/remove-dir.mjs';
 import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -9,7 +10,7 @@ import { guarded } from '../src/workspace.mjs';
 
 const dirs = [];
 afterEach(() => {
-  for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  for (const d of dirs.splice(0)) removeDir(d);
 });
 
 function work() {

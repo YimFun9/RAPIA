@@ -1,5 +1,6 @@
 // rapia_wiki_find second review: every wiki level must be a real folder in its parent, the start page is found
 // directly, broken customer links are named, and the app folder tools refuse Dev/Openwiki behind a link too.
+import { removeDir } from '../test-support/remove-dir.mjs';
 import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -11,7 +12,7 @@ import { moveDataFile } from '../src/app-file.mjs';
 
 const dirs = [];
 afterEach(() => {
-  for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  for (const d of dirs.splice(0)) removeDir(d);
 });
 
 function work() {

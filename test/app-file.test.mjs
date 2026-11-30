@@ -1,5 +1,6 @@
 // rapia_app_file (src/app-file.mjs): a verification data file moved into <folder>/data under the name
 // [customer]-ENV-content-date, and the find block that lists data files not named that way.
+import { removeDir } from '../test-support/remove-dir.mjs';
 import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -10,7 +11,7 @@ import { moveDataFile } from '../src/app-file.mjs';
 
 const dirs = [];
 afterEach(() => {
-  for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  for (const d of dirs.splice(0)) removeDir(d);
 });
 
 function work() {

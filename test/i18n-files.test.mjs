@@ -1,3 +1,4 @@
+import { removeDir } from '../test-support/remove-dir.mjs';
 import test, { beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -20,7 +21,7 @@ beforeEach(() => {
   process.env.RAPIA_HOME = path.join(tmp, 'home');
 });
 afterEach(() => {
-  fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  removeDir(tmp);
   if (saved === undefined) delete process.env.RAPIA_HOME; else process.env.RAPIA_HOME = saved;
 });
 
