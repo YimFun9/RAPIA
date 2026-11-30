@@ -1,4 +1,5 @@
 // rapia system login: a browser sign-in run by vsp, stored as the cookie file of a cookie-auth system.
+import { removeDir } from '../test-support/remove-dir.mjs';
 import test, { beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -24,7 +25,7 @@ beforeEach(() => {
 afterEach(() => {
   // Windows releases a folder a moment after the last process using it has ended (the tests that hold the run
   // folder with a real process end it first): retry for a few seconds.
-  fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 60, retryDelay: 250 });
+  removeDir(tmp);
   if (saved === undefined) delete process.env.RAPIA_HOME; else process.env.RAPIA_HOME = saved;
 });
 

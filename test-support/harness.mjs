@@ -1,4 +1,5 @@
 // Shared test harness for the relay: runs createRelay over in-memory streams with the fake vsp as child.
+import { removeDir } from './remove-dir.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -186,7 +187,7 @@ export async function harness(childEnv = {}, opts = {}) {
 /** Close every open harness, remove temp folders, restore RAPIA_HOME. Use in afterEach. */
 export async function cleanupHarnesses() {
   for (const h of [...open]) await h.close();
-  for (const dir of tempDirs) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  for (const dir of tempDirs) removeDir(dir);
   tempDirs.clear();
   if (ORIGINAL_HOME === undefined) delete process.env.RAPIA_HOME;
   else process.env.RAPIA_HOME = ORIGINAL_HOME;

@@ -1,4 +1,5 @@
 // C: the relay writes the shim at session start; rapia_status names it and says whether its folder is on PATH.
+import { removeDir } from '../test-support/remove-dir.mjs';
 import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -25,7 +26,7 @@ test('C: rapia_status says PATH registered when the shim folder is on the relay 
   await h.init();
   const t = text(await h.call('tools/call', { name: 'rapia_status', arguments: {} }));
   assert.ok(t.includes('PATH 등록: 됨'), t);
-  fs.rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  removeDir(home);
 });
 
 test('C: without a shim rapia_status falls back to the plugin command', async () => {

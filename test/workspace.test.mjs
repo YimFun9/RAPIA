@@ -1,4 +1,5 @@
 // App folders under <root>/Dev: path safety first, then find, create and history.
+import { removeDir } from '../test-support/remove-dir.mjs';
 import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -10,7 +11,7 @@ import {
 
 const dirs = [];
 afterEach(() => {
-  for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  for (const d of dirs.splice(0)) removeDir(d);
 });
 
 /** A new working folder (temp) with an optional Dev folder. */
