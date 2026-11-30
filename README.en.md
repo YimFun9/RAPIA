@@ -30,6 +30,16 @@ claude plugin marketplace update rapia
 claude plugin update rapia@rapia
 ```
 
+Where GitHub cannot be reached and only npm is available, install from the npm package `@rapia/rapia`. npm only downloads the files, so a second command registers the downloaded folder with Claude Code (shown for PowerShell; on macOS and Linux write `/` instead of `\` in the path).
+
+```
+npm install -g @rapia/rapia
+claude plugin marketplace add "$(npm root -g)\@rapia\rapia"
+claude plugin install rapia@rapia
+```
+
+Installed this way, the plugin reads the files in the npm folder directly. To update, get the new version with `npm install -g @rapia/rapia@latest`, then run the two update commands above and restart.
+
 Finally, install vsp. Run from a terminal, it asks for a yes before downloading.
 
 ```

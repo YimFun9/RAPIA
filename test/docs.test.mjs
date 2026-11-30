@@ -63,6 +63,12 @@ test('doc split: the README is short, links to the five doc files, and each exis
 
 test('README install: from the public GitHub repository, with the update commands, and a license section', () => {
   const t = docs['README.md'];
+  // The npm route: both READMEs install the published package by its package.json name, then register its folder.
+  const pkgName = JSON.parse(read('package.json')).name;
+  assert.equal(pkgName, '@rapia/rapia');
+  for (const r of [t, docs['README.en.md']]) {
+    for (const s of [`npm install -g ${pkgName}`, 'claude plugin marketplace add "$(npm root -g)\\@rapia\\rapia"', `npm install -g ${pkgName}@latest`]) assert.ok(r.includes(s), s);
+  }
   // The repository is public: no README may tell installers they need access to it.
   assert.equal(/비공개|접근 권한이 있어야/.test(t), false, 'README.md: private-repository note');
   assert.equal(/repository is private|needs access to/i.test(docs['README.en.md']), false, 'README.en.md: private-repository note');
