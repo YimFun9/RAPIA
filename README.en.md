@@ -6,7 +6,7 @@ RAPIA is a Claude Code plugin for SAP developers. You pick one of the SAP system
 
 If your customers' sources are documented with OpenWiki, questions about existing programs are answered from those documents before SAP is queried ([OpenWiki reference](#openwiki-reference)).
 
-> RAPIA's messages are Korean by default. To get English, choose it in onboarding or run `rapia setup language en`. Where this guide quotes something RAPIA prints, the English text is shown. The skills and the detailed documents under `docs/` are in Korean.
+> RAPIA's messages are Korean by default. To get English, choose it in onboarding or run `rapia setup language en`. Where this guide quotes something RAPIA prints, the English text is shown. The skills are in Korean; the detailed documents under `docs/` have English versions (`*.en.md`).
 
 ## Requirements
 
@@ -40,7 +40,7 @@ rapia vsp install
 
 You can also ask Claude Code to do it. In that case the agent calls `install` of `rapia_vsp`, which downloads right away.
 
-The terminal command `rapia` and eight skills (onboarding, list, connect, systems, doctor, cts, workspace, change) are installed with the plugin. Until `rapia` is on your PATH, ask Claude Code to call `rapia_status` to get its full path. How to add it to PATH (`rapia setup path`) and how developers install from a local folder are in [docs/commands.md](docs/commands.md).
+The terminal command `rapia` and eight skills (onboarding, list, connect, systems, doctor, cts, workspace, change) are installed with the plugin. Until `rapia` is on your PATH, ask Claude Code to call `rapia_status` to get its full path. How to add it to PATH (`rapia setup path`) and how developers install from a local folder are in [docs/commands.en.md](docs/commands.en.md).
 
 RAPIA's messages are Korean by default. To use English, choose it at the first question of onboarding, run `rapia setup language kor|en` in a terminal, or ask Claude Code to call `rapia_ui_language`. After the change, RAPIA's screen text and the README and HISTORY it creates in new app folders come out in that language.
 
@@ -92,7 +92,7 @@ A new session starts without a connection. To switch to another system, connect 
 | `rapia doctor` | Terminal | Check the setup |
 | `rapia log` | Terminal | Last 50 log lines |
 
-All commands and their details are in [docs/commands.md](docs/commands.md).
+All commands and their details are in [docs/commands.en.md](docs/commands.en.md).
 
 ## Writes and CTS
 
@@ -103,13 +103,13 @@ All commands and their details are in [docs/commands.md](docs/commands.md).
 - You release CTSs yourself.
 - Creating packages is blocked: vsp always sends an empty transport layer for a package, which SAP refuses. Create packages in ADT.
 
-Owner (`sapUser`), target (`transportTarget`) and `$TMP` are covered in [docs/cts.md](docs/cts.md).
+Owner (`sapUser`), target (`transportTarget`) and `$TMP` are covered in [docs/cts.en.md](docs/cts.en.md).
 
 ## Change plan before writing
 
 Before writing to SAP, the agent shows a change plan and gets your approval (the change skill). The plan includes the basis in the spec or request, what changes in each object and how, and the names of new objects together with the existing objects their names are based on. Giving a CTS is not approval to change anything, and if an object outside the plan has to be touched, the agent stops and asks again. The approval of the plan itself is a skill instruction; the server cannot check it.
 
-The server enforces a work gate. Before writing, this conversation's app folder (`rapia_work_app`; no folder only when you say so) and CTS (`rapia_work_cts`; a CTS made with `rapia_cts_create` is set automatically) must be set. Writing with a different CTS than the one set is refused, and an object that does not exist in SAP yet can be created only after its name and type, confirmed by you, are registered with `rapia_work_names` (the same name with another type is registered separately). Once the app folder is set, write results carry a reminder line so the history is not forgotten. Details and limits are in [docs/safety.md](docs/safety.md).
+The server enforces a work gate. Before writing, this conversation's app folder (`rapia_work_app`; no folder only when you say so) and CTS (`rapia_work_cts`; a CTS made with `rapia_cts_create` is set automatically) must be set. Writing with a different CTS than the one set is refused, and an object that does not exist in SAP yet can be created only after its name and type, confirmed by you, are registered with `rapia_work_names` (the same name with another type is registered separately). Once the app folder is set, write results carry a reminder line so the history is not forgotten. Details and limits are in [docs/safety.en.md](docs/safety.en.md).
 
 ## Working folder
 
@@ -126,7 +126,7 @@ Example: `Dev/ACME-SalesSettlement/README.md`, `Dev/ACME-SalesSettlement/HISTORY
 
 Verification data files (spreadsheets exported from screens, query results) go into `data` named `[customer]-environment-content-date.extension` (for example `[ACME]-QA-Plant 1000 material A100-2026-11-23.xlsx`). For a file you put there, the agent asks which environment and what data it is, and only after you confirm the new name does it move and rename the file with `rapia_app_file` (the content is never changed and nothing is overwritten). `rapia_app_find` lists verification data files that do not follow this format.
 
-The agent does this without being asked each time, following the workspace skill, and never moves or renames existing folders. The three app folder tools never change or shorten existing content (they only create new files and append to the history). The agent updates an app folder's README with its normal file tools; it may correct what is written but does not delete sections you wrote. Details are in [docs/workspace.md](docs/workspace.md).
+The agent does this without being asked each time, following the workspace skill, and never moves or renames existing folders. The three app folder tools never change or shorten existing content (they only create new files and append to the history). The agent updates an app folder's README with its normal file tools; it may correct what is written but does not delete sections you wrote. Details are in [docs/workspace.en.md](docs/workspace.en.md).
 
 ## OpenWiki reference
 
@@ -197,7 +197,7 @@ RAPIA does not run OpenWiki or create or update the documents. Creating them and
 
 These protections apply only to calls that go through the RAPIA relay. RAPIA cannot stop an agent that can run programs from running the vsp executable directly, reading stored passwords, or changing RAPIA's files.
 
-The full list is in [docs/safety.md](docs/safety.md).
+The full list is in [docs/safety.en.md](docs/safety.en.md).
 
 ## Limits to know
 
@@ -209,7 +209,7 @@ The full list is in [docs/safety.md](docs/safety.md).
 - Read-only and extra-option changes made in the terminal take effect after reconnecting.
 - If the working folder is a network share (a path starting like `\\server\share`), the app folder tools refuse it. Keep the working folder on this PC's disk.
 
-The full list is in [docs/limits.md](docs/limits.md).
+The full list is in [docs/limits.en.md](docs/limits.en.md).
 
 ## Planned
 
@@ -220,11 +220,11 @@ The following are plans and are not included yet.
 
 ## Documentation (Korean)
 
-- [docs/commands.md](docs/commands.md): all terminal commands, PATH registration, logs, moving permissions, data locations
-- [docs/cts.md](docs/cts.md): creating CTSs, owner, target, `$TMP`, package creation
-- [docs/safety.md](docs/safety.md): all safeguards and what they cannot stop
-- [docs/limits.md](docs/limits.md): all known limits
-- [docs/workspace.md](docs/workspace.md): app folder location, README header, history file, subfolders, app folder tools, OpenWiki documents
+- [docs/commands.en.md](docs/commands.en.md): all terminal commands, PATH registration, logs, moving permissions, data locations
+- [docs/cts.en.md](docs/cts.en.md): creating CTSs, owner, target, `$TMP`, package creation
+- [docs/safety.en.md](docs/safety.en.md): all safeguards and what they cannot stop
+- [docs/limits.en.md](docs/limits.en.md): all known limits
+- [docs/workspace.en.md](docs/workspace.en.md): app folder location, README header, history file, subfolders, app folder tools, OpenWiki documents
 
 ## Development
 

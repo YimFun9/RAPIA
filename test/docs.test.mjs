@@ -6,18 +6,21 @@ import { USAGE } from '../src/cli.mjs';
 const read = (p) => fs.readFileSync(new URL(`../${p}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 // The README is the short guide; the details live in five doc files under docs/.
 const DOC_FILES = ['docs/commands.md', 'docs/cts.md', 'docs/safety.md', 'docs/limits.md', 'docs/workspace.md'];
-const docs = Object.fromEntries(['README.md', 'README.en.md', ...DOC_FILES, 'docs/spikes/2026-11-vsp.md'].map((p) => [p, read(p)]));
+// Each doc file has an English version next to it (docs/x.md -> docs/x.en.md).
+const EN_DOC_FILES = DOC_FILES.map((p) => p.replace(/\.md$/, '.en.md'));
+const docs = Object.fromEntries(['README.md', 'README.en.md', ...DOC_FILES, ...EN_DOC_FILES, 'docs/spikes/2026-11-vsp.md'].map((p) => [p, read(p)]));
 // "The documentation says X somewhere" (and negative checks): the README and the four doc files together.
 const guide = ['README.md', ...DOC_FILES].map((p) => docs[p]).join('\n');
-// The command and tool checks also cover the English README.
-const named = [guide, docs['README.en.md']].join('\n');
+// The command and tool checks also cover the English README and the English doc files.
+const named = [guide, docs['README.en.md'], ...EN_DOC_FILES.map((p) => docs[p])].join('\n');
 // Each key is the file where the text now belongs; each string must appear in that file.
 const expectIn = (where) => {
   for (const [name, list] of Object.entries(where)) for (const s of list) assert.ok(docs[name].includes(s), `${name}: ${s}`);
 };
 
 test('every rapia command in the README and the doc files exists in the usage text', () => {
-  const re = /\brapia (system|permissions|tools|vsp|log|doctor)(?: ([a-z][a-z-]*))?/g;
+  // An English word after the command ("rapia doctor in a terminal") is prose, not a subcommand.
+  const re = /\brapia (system|permissions|tools|vsp|log|doctor)(?: (?!(?:in|to|and|or|with|from|for|on|is|as|at)\b)([a-z][a-z-]*))?/g;
   let count = 0;
   for (const m of named.matchAll(re)) {
     const cmd = m[2] ? `rapia ${m[1]} ${m[2]}` : `rapia ${m[1]}`;
@@ -372,4 +375,42 @@ test('README languages: each README links the other on its first line, and the E
     }
   }
   for (const s of ['https://github.com/langchain-ai/openwiki', 'npm install -g openwiki', 'Dev/Openwiki/', 'rapia_wiki_find']) assert.ok(en.includes(s), s);
+});
+
+// Markdown without fenced code blocks; headings inside a block are file examples, not headings of the doc.
+const outsideFences = (t) => t.replace(/^```[^\n]*\n[\s\S]*?^```[^\n]*$/gm, '');
+const slug = (h) => h.trim().toLowerCase().replace(/[^\p{L}\p{N} -]/gu, '').replace(/ /g, '-');
+
+test('doc languages: each doc file and its English version link each other on the first line and keep the same headings', () => {
+  const heads = (t) => outsideFences(t).split('\n').filter((l) => /^#{1,4} /.test(l)).map((l) => l.match(/^#+/)[0].length);
+  for (const [i, ko] of DOC_FILES.entries()) {
+    const en = EN_DOC_FILES[i];
+    const base = (p) => p.slice('docs/'.length);
+    assert.equal(docs[ko].split('\n')[0], `**한국어** | [English](${base(en)})`, ko);
+    assert.equal(docs[en].split('\n')[0], `[한국어](${base(ko)}) | **English**`, en);
+    assert.deepEqual(heads(docs[en]), heads(docs[ko]), `${en}: same heading levels in the same order`);
+    // Tables keep their rows.
+    const rows = (t) => outsideFences(t).split('\n').filter((l) => l.startsWith('|')).length;
+    assert.equal(rows(docs[en]), rows(docs[ko]), `${en}: same number of table rows`);
+  }
+});
+
+test('doc languages: the English docs link English docs, every link resolves, and Hangul appears only in code', () => {
+  for (const p of EN_DOC_FILES) {
+    const t = docs[p];
+    const anchors = new Set(outsideFences(t).split('\n').filter((l) => /^#+ /.test(l)).map((l) => slug(l.replace(/^#+ /, ''))));
+    for (const [, target] of t.split('\n').slice(1).join('\n').matchAll(/\]\(([^)]+)\)/g)) {
+      if (/^https?:/.test(target)) continue;
+      const [file, anchor] = target.split('#');
+      if (!file) { assert.ok(anchors.has(anchor), `${p}: ${target}`); continue; }
+      assert.ok(fs.existsSync(new URL(`../docs/${file}`, import.meta.url)), `${p}: ${target}`);
+      // Another doc or the README: the English one. The vsp spike note exists only in Korean.
+      if (!file.startsWith('spikes/')) assert.match(file, /\.en\.md$/, `${p}: ${target}`);
+    }
+    const prose = outsideFences(t).split('\n').slice(1).join('\n').replace(/`[^`\n]*`/g, '');
+    assert.equal(/[가-힣ㄱ-ㆎ]/.test(prose), false, `${p}: Hangul outside code: ${prose.match(/.*[가-힣ㄱ-ㆎ].*/)?.[0]}`);
+  }
+  // The English README points to the English docs.
+  for (const p of EN_DOC_FILES) assert.ok(docs['README.en.md'].includes(`](${p})`), `README.en.md links to ${p}`);
+  for (const p of DOC_FILES) assert.equal(docs['README.en.md'].includes(`](${p})`), false, `README.en.md still links to ${p}`);
 });
