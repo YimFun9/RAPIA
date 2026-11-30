@@ -28,6 +28,16 @@ claude plugin marketplace update rapia
 claude plugin update rapia@rapia
 ```
 
+GitHub에 접속할 수 없고 npm만 쓸 수 있는 곳에서는 npm 패키지 `@rapia/rapia`로 설치합니다. npm은 파일을 내려받기만 하므로, 내려받은 폴더를 Claude Code에 등록하는 명령이 이어집니다(PowerShell 기준이며 macOS와 Linux에서는 경로의 `\`를 `/`로 씁니다).
+
+```
+npm install -g @rapia/rapia
+claude plugin marketplace add "$(npm root -g)\@rapia\rapia"
+claude plugin install rapia@rapia
+```
+
+이렇게 설치하면 플러그인은 npm 폴더의 파일을 그대로 읽습니다. 업데이트는 `npm install -g @rapia/rapia@latest`로 새 버전을 받은 뒤 위의 업데이트 명령 두 줄을 실행하고 다시 시작합니다.
+
 마지막으로 vsp를 설치합니다. 터미널에서 직접 하면 내려받기 전에 yes 확인을 받습니다.
 
 ```
