@@ -1,5 +1,5 @@
 {
-  "name": "rapia",
+  "name": "@rapia/rapia",
   "version": "0.9.0",
   "description": "SAP RAP 바이브코딩을 위한 Claude Code 플러그인 / Claude Code plugin for vibe coding on SAP RAP",
   "type": "module",
@@ -9,6 +9,7 @@
   "repository": { "type": "git", "url": "git+https://github.com/YimFun9/RAPIA.git" },
   "bugs": { "url": "https://github.com/YimFun9/RAPIA/issues" },
   "keywords": ["claude-code", "claude-code-plugin", "mcp", "sap", "abap", "rap", "vsp"],
+  "publishConfig": { "access": "public" },
   "engines": { "node": ">=20" },
   "files": [
     ".claude-plugin/",
