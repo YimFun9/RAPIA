@@ -14,8 +14,6 @@ RAPIA는 SAP 개발자를 위한 Claude Code 플러그인입니다. 등록해 �
 
 ## 설치
 
-저장소가 비공개이므로, 설치하는 사람은 GitHub의 `YimFun9/RAPIA`에 접근 권한이 있어야 하고 PC의 git이 그 GitHub 계정으로 로그인되어 있어야 합니다.
-
 ```
 claude plugin marketplace add YimFun9/RAPIA
 claude plugin install rapia@rapia
