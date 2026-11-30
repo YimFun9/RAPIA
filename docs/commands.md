@@ -1,3 +1,5 @@
+**한국어** | [English](commands.en.md)
+
 # 명령과 설정
 
 RAPIA의 터미널 명령 `rapia`와 Claude Code 안의 연결 방법을 자세히 적은 문서입니다. 처음 쓰는 경우에는 [README](../README.md)부터 보세요. CTS는 [cts.md](cts.md), 보호 장치는 [safety.md](safety.md), 한계는 [limits.md](limits.md)에 있습니다.
