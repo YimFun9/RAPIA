@@ -12,8 +12,9 @@ test('removeDir removes a folder whose empty subfolder is held by a running proc
   const held = path.join(root, 'a', 'run');
   fs.mkdirSync(held, { recursive: true });
   fs.writeFileSync(path.join(root, 'a', 'file.txt'), 'x');
-  const holder = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 1500)'], { cwd: held, stdio: 'ignore' });
-  await new Promise((r) => holder.once('spawn', r));
+  // The child says when it runs: only then is the folder surely its working folder ('spawn' can come earlier).
+  const holder = spawn(process.execPath, ['-e', "process.stdout.write('up'); setTimeout(() => {}, 1500)"], { cwd: held, stdio: ['ignore', 'pipe', 'ignore'] });
+  await new Promise((r) => holder.stdout.once('data', r));
   if (process.platform === 'win32') {
     // The case removeDir exists for: fs.rmSync gives up at once, even with maxRetries.
     assert.throws(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }), { code: 'EBUSY' });
