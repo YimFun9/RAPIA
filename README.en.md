@@ -16,8 +16,6 @@ If your customers' sources are documented with OpenWiki, questions about existin
 
 ## Installation
 
-The repository is private: whoever installs it needs access to `YimFun9/RAPIA` on GitHub, and git on that PC must be signed in to that GitHub account.
-
 ```
 claude plugin marketplace add YimFun9/RAPIA
 claude plugin install rapia@rapia

@@ -61,8 +61,11 @@ test('doc split: the README is short, links to the five doc files, and each exis
   }
 });
 
-test('README install: from the private GitHub repository, with the update commands, and a license section', () => {
+test('README install: from the public GitHub repository, with the update commands, and a license section', () => {
   const t = docs['README.md'];
+  // The repository is public: no README may tell installers they need access to it.
+  assert.equal(/비공개|접근 권한이 있어야/.test(t), false, 'README.md: private-repository note');
+  assert.equal(/repository is private|needs access to/i.test(docs['README.en.md']), false, 'README.en.md: private-repository note');
   for (const s of ['claude plugin marketplace add YimFun9/RAPIA', 'claude plugin install rapia@rapia',
     'claude plugin marketplace update rapia', 'claude plugin update rapia@rapia', 'rapia vsp install']) assert.ok(t.includes(s), s);
   assert.equal(t.includes('<이 저장소 폴더의 경로>'), false, 'local-folder install is in docs/commands.md');
