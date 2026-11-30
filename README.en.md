@@ -55,7 +55,7 @@ You run the registration commands yourself in PowerShell or Windows Terminal. Pa
 
 #### Password systems (saml, basic)
 
-1. Run `rapia system add` in a terminal and answer the questions: name, environment, address, client, authentication type, user ID.
+1. Run `rapia system add` in a terminal and answer the questions: name, environment, address, client, authentication type, login ID.
 2. The password is entered twice, hidden. A system whose environment is not DEV is registered read-only.
 3. Run `/rapia:list` in Claude Code to see the system's number.
 4. Connect with `/rapia:connect <number>`. A single line `<name> connected · SID/client · read-only or writable` means it is connected.
@@ -191,7 +191,7 @@ RAPIA does not run OpenWiki or create or update the documents. Creating them and
 | Work gate | Writes before the app folder and CTS are set, writes with another CTS, and unregistered new object names are refused. |
 | Tools blocked by default | Write tools that cannot take a CTS, and package creation, are blocked by default. |
 | Login failure block | After 2 failures the system is blocked to keep the SAP account from locking. |
-| Password only where registered | The password is sent only to the address and user ID it was registered with. |
+| Password only where registered | The password is sent only to the address and login ID it was registered with. |
 | Terminal-only commands | Commands that lift protections or change passwords and settings run only in a real terminal. |
 | vsp checks | Only allowed extra options are passed, and the vsp file's SHA-256 is checked before running it. |
 
@@ -218,7 +218,7 @@ The following are plans and are not included yet.
 - Object naming rules: rules for naming objects that the agent follows when creating new objects.
 - Source templates: source templates for common kinds of development.
 
-## Documentation (Korean)
+## Documentation
 
 - [docs/commands.en.md](docs/commands.en.md): all terminal commands, PATH registration, logs, moving permissions, data locations
 - [docs/cts.en.md](docs/cts.en.md): creating CTSs, owner, target, `$TMP`, package creation

@@ -33,7 +33,7 @@ The owner of the CTS's task is the registered SAP user ID (`sapUser`).
 - It is up to 12 letters, digits and underscores, and is stored in upper case.
 - It is a different value from the SAML login ID (usually an email address) and is not used for logging in.
 - With saml and cookie authentication, vsp cannot determine the owner from the login ID, so this value is needed. With basic authentication, the login ID is used as it is.
-- It is passed as `--user <SAP user ID>` only to the short vsp used to create a CTS. The password is not passed, so no basic login is attempted. It is not passed to the usual connection or to the auxiliary connection.
+- It is passed as `--user <SAP user ID>` only to the short vsp used to create a CTS. The password is not passed, so no basic login is attempted. It is not passed to the usual connection or to the secondary connection.
 
 When the value is empty
 

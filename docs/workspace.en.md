@@ -14,7 +14,7 @@ For each program, an app folder is kept under `Dev` in the working folder, and t
   - `<app name>` is asked of the user when the folder is created. The agent does not make it up.
 - Existing folders are never moved or renamed.
 - `Dev/Openwiki` is not an app folder. It holds each customer's OpenWiki documents in `Dev/Openwiki/<customer>/openwiki` (see "OpenWiki documents" below). `rapia_app_find` does not show this folder as an app folder, and the other app folder tools (`rapia_work_app`, `rapia_app_history`, `rapia_app_file`) refuse it with `Dev/Openwiki holds the OpenWiki documents, so it cannot be used as an app folder.` (They refuse it even when a link with another name points to `Dev/Openwiki`.)
-- The three app folder tools never change or shorten existing content (they only create new files and append entries to the history). The agent updates an app folder's README with its normal file tools; it may correct what is written but does not delete sections the user wrote. `rapia_app_file`, which moves verification data files, moves one file into `data` and gives it a name; it does not change the file's content and does not overwrite anything (section 6).
+- The three app folder tools never change or shorten existing content (they only create new files and append entries to the history). The agent updates an app folder's README with its normal file tools; it may correct what is written but does not delete sections the user wrote. `rapia_app_file`, which moves verification data files, moves one file into `data` and gives it a name; it does not change the file's content and does not overwrite anything (see "Verification data file names" below).
 - The working folder must be on this PC's disk. A network share (a path starting with two backslashes such as `\\server\share`, or a drive mapped to such a place) is refused: `A network share cannot be used as the working folder.`
 
 ## 2. README header
@@ -34,7 +34,7 @@ A README that RAPIA creates starts with the following header. This header links 
 - For a new development that has no program ID yet, the `- Program ID:` line is created empty. Once the ID is decided, the agent fills in that one line.
 - After the header come the empty sections `## Purpose`, `## Object structure`, `## Key filters and fields` and `## How to use`.
 - What links a folder to a program is only the `- Program ID:` line within the first 40 lines of the README. RAPIA reads the labels in both languages: the Korean header labels (`- 고객사:`, `- 프로그램 ID:`, `- 패키지:`, `- 이력 파일:`) are recognized as well as the English ones.
-- If a word shaped like a program ID appears elsewhere (in the first 40 lines), that folder is only a "link not confirmed" candidate. The shape is `Z` or `Y`, 2 to 4 letters, 3 to 5 digits, optionally followed by letters or `_` (case ignored, for example `ZSD0100`). If the ID being looked for starts with `Z`, `Y` or `/`, a folder that contains that ID as a whole word is also a candidate (for example `ZCL_SD_ORDER`). READMEs often mention programs that were consulted or copied from, so the user chooses among the candidates.
+- If a word shaped like a program ID appears elsewhere (in the first 40 lines), that folder is only a "link not confirmed" candidate. The shape is `Z` or `Y`, 2 to 4 letters, 3 to 5 digits, optionally followed by letters or `_` (case ignored, for example `ZSD0100`). If the ID being looked for starts with `Z`, `Y` or `/`, a folder whose README contains that ID as a whole word is also a candidate (for example `ZCL_SD_ORDER`). READMEs often mention programs that were consulted or copied from, so the user chooses among the candidates.
 - RAPIA does not fix a README that has no header by itself. The agent asks whether to add the header, and adds it at the top only if the user agrees.
 
 ## 3. History file
@@ -66,7 +66,7 @@ A README that RAPIA creates starts with the following header. This header links 
 | `design` | Design documents, improvement plans | `plan`, `refactoring` |
 | `source` | Backend source dumps, exports | `export-raw`, `import-ready`, `src` |
 | `frontend` | Screen sources, service metadata | |
-| `data` | Verification data, query results | `QA 검증데이터` |
+| `data` | Verification data, query results | `QA 검증데이터` (Korean for "QA verification data") |
 | `notes` | Problem-solving records, guides, reference material | `troubleshooting`, `guide`, `reference` |
 
 - A subfolder is created only when a file is put into it; no empty folders are created.
@@ -109,6 +109,7 @@ Every tool takes `root` (the absolute path of the working folder), and refuses w
 - `folder` is a path returned by another tool (for example `Dev/ACME-SalesSettlement`). If `date` is not given, it is today's date.
 - It refuses if `title`, `what` or `why` is empty. If `transport` is missing it writes `CTS: none`, and if `objects` is missing it writes `Objects: none`.
 - Existing lines are not changed. The file is opened only in append mode. Files that are not UTF-8 and files that are hard-linked are refused (section 3).
+- An entry is written in the language of the existing history file (a Korean file gets Korean labels such as `- 무엇을:`); a new file uses the display language.
 
 ### Log
 
@@ -118,7 +119,7 @@ Each call (including `rapia_app_file`) is left in the event log as one `app_fold
 
 If a customer's source is pulled into `Dev/Openwiki/<customer>/` with abapGit in Eclipse ADT and documented with OpenWiki (<https://github.com/langchain-ai/openwiki>), the documents appear in `Dev/Openwiki/<customer>/openwiki`. There is one repository and one wiki per customer. The three folder names (`Openwiki`, the customer, `openwiki`) are looked up without regard to case.
 
-For a question about a program, the agent reads these documents after the app folder and answers from them, and queries SAP only when the documents lack it or are not enough. Data checks and the source check before writing are done in SAP ("Referring to OpenWiki documents" in the workspace skill).
+For a question about a program, the agent reads these documents after the app folder and answers from them, and queries SAP only when the documents lack it or are not enough. Data checks and the source check before writing are done in SAP (the `OpenWiki 문서 참조` section of the workspace skill, which is written in Korean).
 
 ### `rapia_wiki_find { root, customer, query }`
 
@@ -153,6 +154,6 @@ A verification data file put into `data` (a spreadsheet exported from a screen, 
 
 ## 6. Setting the working app folder: `rapia_work_app { root, folder }` or `{ none: true }`
 
-SAP write tools are refused until this conversation's app folder is set (the "work gate" in [safety.en.md](safety.en.md)). The agent finds or creates an app folder and then sets it with `rapia_work_app`. `folder` goes through the same check as `rapia_app_history` (an existing folder directly under `<root>/Dev`). A successful `rapia_app_create` does not set it automatically. `none: true` is used only when the user said to work without a folder. Calling it again changes the setting.
+SAP write tools are refused until this conversation's app folder is set ("Work gate" in [safety.en.md](safety.en.md)). The agent finds or creates an app folder and then sets it with `rapia_work_app`. `folder` goes through the same check as `rapia_app_history` (an existing folder directly under `<root>/Dev`). A successful `rapia_app_create` does not set it automatically. `none: true` is used only when the user said to work without a folder. Calling it again changes the setting.
 
-After the app folder is set, each successful write carries the line `[RAPIA] When the work is done, record the history with rapia_app_history (<N> unrecorded writes).` in its result, and recording in that folder with `rapia_app_history` returns the number to 0.
+After the app folder is set, each successful write carries the line `[RAPIA] When the work is done, record the history with rapia_app_history (N unrecorded writes).` in its result, and recording in that folder with `rapia_app_history` returns the number to 0.

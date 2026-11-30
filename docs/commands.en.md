@@ -34,7 +34,7 @@ Inside a Claude Code session:
 
 You run the commands below yourself in your own terminal. A command that lifts a protection or changes passwords or settings does nothing when its input is not a real terminal (for example the Bash tool of Claude Code); it only answers "The user must run this command directly in a terminal."
 
-This check only blocks feeding answers through a pipe or automated input. It is not a device that stops an agent that can use a shell (see "What the protections cannot stop" in [safety.en.md](safety.en.md)).
+This check only blocks feeding answers through a pipe or automated input. It is not a safeguard against an agent that can use a shell (see "What the protections cannot stop" in [safety.en.md](safety.en.md)).
 
 In a terminal whose standard input is a pipe (for example Git Bash), these commands are refused even when you run them yourself. Run them in PowerShell or Windows Terminal instead ([limits.en.md](limits.en.md)).
 
@@ -44,7 +44,7 @@ The commands marked "terminal-only" in the lists below are the ones meant here.
 
 If this is your first time, run `/rapia:onboarding` in Claude Code. The agent asks one question at a time and goes through the following. Steps that are already done are skipped, so you can stop partway and run it again.
 
-1. Check the status: it calls `rapia_setup_status` (read-only, no arguments). The tool returns the following lines. It does not return passwords, cookie values or names, the contents of the cookie file, or login IDs.
+1. Check the status: it calls `rapia_setup_status` (read-only, no arguments). The tool returns the following lines. It does not return passwords, cookie values or cookie names, the contents of the cookie file, or login IDs.
    - `vsp: installed (v<version>)` (only when the vsp file exists) or `vsp: not installed`
    - `rapia command: can be used directly in a terminal` or `rapia command: not on the PATH (full path: <the start of the command to paste>)`
    - One more line, only when it is not on the PATH: `PATH registration command: <the setup path command starting with the full path>`. While it is not on the PATH, a command starting with `rapia` does not run, so the registration command is also shown in the full-path form that can be pasted as it is.
@@ -55,7 +55,7 @@ If this is your first time, run `/rapia:onboarding` in Claude Code. The agent as
 4. Password or cookies: you run `rapia system set-password <number>`, or `rapia system cookie <number>` or `rapia system login <number>`, in your terminal.
 5. You run `/rapia:list` and `/rapia:connect <number>` yourself, and the agent checks the connection with one read query.
 
-For a system that does not exist yet, `rapia_system_save` accepts `saml` or `cookie` as `auth`. The cookie file of a cookie system is always created as an empty file at the default location RAPIA decides (`cookies/<id>.txt`, the same as when you leave it empty in `rapia system add`); the tool cannot set the cookie file location. `basic` is not accepted. For a system that already exists, the auth method, environment, SID, client, address, read-only flag, cookie file, extra options and the confirmation state cannot be changed through the tool, as before. A new name that matches an existing name except for Unicode normalization, letter case or spacing is refused with `A system with a similar name already exists: <existing name>. Use a different name.`
+For a system that does not exist yet, `rapia_system_save` accepts `saml` or `cookie` as `auth`. The cookie file of a cookie system is always created as an empty file at the default location RAPIA decides (`cookies/<id>.txt`, the same as when you leave it empty in `rapia system add`); the tool cannot set the cookie file location. `basic` is not accepted. For a system that already exists, the auth method, environment, SID, client, address, read-only flag, cookie file, extra options and the confirmation state still cannot be changed through the tool. A new name that matches an existing name except for Unicode normalization, letter case or spacing is refused with `A system with a similar name already exists: <existing name>. Use a different name.`
 
 ### Confirming a system registered in conversation
 
@@ -64,7 +64,7 @@ A system created with `rapia_system_save` is "not yet confirmed", and until it i
 - `rapia system set-password`, `rapia system cookie` and `rapia system login` first show, for every system, the system, the address, `Client: <value>`, `System ID: <value or none>`, the environment (upper case), the auth method, and writable or read-only (the state after confirmation).
 - For an unconfirmed system they then ask `This system was registered in the conversation. Are the address and environment correct? (type yes)`. If the answer is not yes, they say `Cancelled.` and save nothing. If it is yes, they save the password or cookies and then mark the system confirmed (if saving fails it stays unconfirmed). For a cookie system whose system ID is not registered, `rapia system cookie` and `rapia system login` first read the cookies (for login, after the browser login too) and show the same screen again; if the cookies contain a system ID, it is shown as `System ID: <SID> (read from the cookies)` before the question. Nothing is saved before the yes.
 - For an unconfirmed system, `rapia system edit` shows the same content before the menu and asks the same question. If the answer is yes, the system becomes confirmed; otherwise it says `Not confirmed. Until it is confirmed it connects as read-only.` and goes on to the menu. A registration whose confirmation value is neither true nor false (broken by editing the file by hand) is refused when connecting, and that message names `rapia system edit "<name>"`. `rapia system edit` asks the same question in this case too and corrects the value to true on yes and to false otherwise.
-- When a confirmed state of an existing system would change, `rapia system import` shows it like the other protection items and asks for a yes for each system.
+- When the confirmation state of an existing system would change, `rapia system import` shows it like the other protection items and asks for a yes for each system.
 - For a cookie system with an empty system ID, if the session cookie names received by `rapia system cookie` or `rapia system login` contain a system ID, it is saved (`Read the system ID from the cookies and saved it: <SID>`). A registered system ID is not changed.
 
 When no system is registered, `rapia_systems` and `rapia_connect` answer `No systems are registered. If this is your first time, run /rapia:onboarding.`
@@ -154,7 +154,7 @@ When you do it yourself in a terminal, it asks for a yes before downloading.
 rapia vsp install
 ```
 
-You can also ask Claude Code to do it. In that case the agent calls `install` of `rapia_vsp`, and this tool downloads as soon as it is called. That the agent should ask the user first is only an instruction given to the agent; the tool does not ask.
+You can also ask Claude Code to do it. In that case the agent calls `install` of `rapia_vsp`, and this tool downloads as soon as it is called. Asking the user first is only an instruction given to the agent; the tool itself does not ask.
 
 vsp is downloaded from `oisee/vibing-steampunk` on GitHub and kept as a copy managed by RAPIA under the data folder. To use a file you downloaded yourself, set the environment variable `RAPIA_VSP_PATH` to its absolute path.
 
@@ -177,7 +177,7 @@ Ask Claude Code to call `rapia_status` to get the full path of the terminal comm
 
 ### Running by full path before registration
 
-Before registration, the agent shows the command with its full path, and you can run the `rapia ...` examples in this document by replacing them with that full path.
+Before registration, the agent shows the command with its full path, and you can run the `rapia ...` examples in this document by replacing `rapia` with that full path.
 
 - In PowerShell, a quoted path must be preceded by `& ` to run (without it there is a syntax error).
 - In cmd, run it without the leading `& `.
@@ -314,9 +314,9 @@ Registers the password with hidden input. Before receiving it, it shows the addr
 
 #### `rapia system cookie <number|name>`
 
-Saves the cookies of a cookie-method system. Terminal-only
+Saves the cookies of a cookie system. Terminal-only
 
-- Log in to that system in your browser, press Copy of the cookie extension, then run it; it reads from the clipboard (for example `rapia system cookie 1`).
+- Log in to that system in your browser, press Copy in the cookie extension, then run it; it reads from the clipboard (for example `rapia system cookie 1`).
 - If you saved a file with the extension's Export, add the location of that file after it and it reads from the file (for example `rapia system cookie 1 "C:\Users\me\Downloads\cookies.txt"`).
 - It keeps only the cookies of that system's address, and drops session cookies whose system ID or client differs from the registration (for example another client on the same server).
 - It does not save when there is no login session cookie, or when there are session cookies carrying a system ID and client but none of them matches the registration.
@@ -325,7 +325,7 @@ Saves the cookies of a cookie-method system. Terminal-only
 
 #### `rapia system login <number|name>`
 
-Logs in to a cookie-method system in a browser window. Terminal-only
+Logs in to a cookie system in a browser window. Terminal-only
 
 - When vsp opens a browser window (Edge first, Chrome if there is no Edge), you log in in that window (including two-factor authentication, up to 10 minutes). When it ends, RAPIA saves that session as the cookie file of this system.
 - The system keeps connecting by the cookie method, so you can use it alternately with `rapia system cookie` on the same system.
@@ -340,7 +340,7 @@ Logs in to a cookie-method system in a browser window. Terminal-only
 Changes the address and registers the password again. Terminal-only
 
 - If the password cannot be saved, the registration is restored exactly as before the command.
-- For a cookie-method system, it empties the cookie file except for the first line and says `The address changed, so the saved cookies were cleared. Get them again with rapia system cookie or rapia system login.` The same applies when you change the address with `rapia system add` and `rapia system edit`.
+- For a cookie system, it empties the cookie file except for the first line and says `The address changed, so the saved cookies were cleared. Get them again with rapia system cookie or rapia system login.` The same applies when you change the address with `rapia system add` and `rapia system edit`.
 - If another system uses the same cookie file, it says `The cookies of the other systems that use the same cookie file (<names>) were cleared too.`
 
 #### Other system commands
@@ -371,7 +371,7 @@ Changes the address and registers the password again. Terminal-only
 ### Log and checks
 
 - `rapia log [--today] [--all] [--errors] [--writes] [--system <name>] [--limit <number>]`: show the log (see "Log" below)
-- `rapia log verbose on|off`: turn the detailed log on (terminal-only) and off
+- `rapia log verbose on|off`: turn the verbose log on (terminal-only) and off
 - `rapia doctor`: check the environment. It does not change system registrations, passwords or login records. For passwords it only looks at whether they exist and does not take them out. It may record the time of the latest vsp version check and the hash of the vsp file in `vsp/state.json`. The `PATH registration` item is shown as a note, not as a failure.
 
 ### Settings
@@ -420,13 +420,13 @@ The default is `~/.rapia`, and you can change it with the environment variable `
 | --- | --- |
 | `systems.json` | Registered system information (without passwords) |
 | `secrets/` | Protected passwords per system (bound together with the address and login ID from the time of registration) |
-| `settings.json` | Settings (detailed log, log retention days, call timeout, secondary connection idle time, the list of unblocked tools, showing the tool list before connecting, and `pathOffer`, the answer to the PATH registration offer) |
+| `settings.json` | Settings (verbose log, log retention days, call timeout, secondary connection idle time, the list of unblocked tools, showing the tool list before connecting, and `pathOffer`, the answer to the PATH registration offer) |
 | `bin/` | `rapia.cmd` and `rapia`, which run the terminal command of the plugin installed now |
 | `logs/` | Log files per date |
 | `state/` | The record of login failure counts and its lock file |
 | `cache/` | The vsp tool list cache |
 | `vsp/` | The vsp copy managed by RAPIA, the kept previous versions, and the version and SHA-256 record (`state.json`) |
-| `cookies/` | The default cookie file location for cookie-method systems |
+| `cookies/` | The default cookie file location for cookie systems |
 | `browser/` | The browser profile used by `rapia system login` (the logged-in state stays), and the lock file and configuration folder that exist only during a login |
 
 Removing the plugin does not delete this folder. To get rid of the passwords and logs too, delete the folder yourself.
